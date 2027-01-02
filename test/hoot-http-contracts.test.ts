@@ -3,7 +3,14 @@ import type { z } from "zod";
 import { send } from "../src/http-contract";
 import { hootContracts as routes } from "../src/server";
 
-type Work = { item_id: string; key: string; status: string; url: string };
+type Work = {
+  item_id: string;
+  key: string;
+  status: string;
+  reason: string | null;
+  step: string | null;
+  url: string;
+};
 type Expected = {
   connection: { ok: true; creates: "paws_work" };
   current: { valid: true };
@@ -20,7 +27,9 @@ test("each Hoot operation preserves its JSON fields and checks failures", async 
   const work = {
     item_id: "01JZ0000000000000000000000",
     key: "APP-1",
-    status: "queued",
+    status: "open",
+    reason: null,
+    step: "implement",
     url: "https://paws.test/dashboard/issues/APP-1",
   };
   const replies: Expected = {

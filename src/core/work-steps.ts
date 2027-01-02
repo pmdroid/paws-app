@@ -1,8 +1,5 @@
+import { WORK_STEPS, type WorkStep } from "./work-said";
 import type { WorkflowRunState, WorkflowStepState } from "./workflow-states";
-
-/* Invariant: The steps that one piece of work goes through, and back. Steps of other kinds can stand between them. */
-export const WORK_STEPS = ["implement", "closeout", "pull_request", "merge"] as const;
-export type WorkStep = (typeof WORK_STEPS)[number];
 
 /* Invariant: What a workflow file calls each of the four, in their order. */
 export const BLOCK = [
@@ -11,6 +8,10 @@ export const BLOCK = [
   "paws/pull-request",
   "paws/merge",
 ] as const;
+
+/* Invariant: Null for a step of any other kind. */
+export const workStepOf = (use: string | undefined): WorkStep | null =>
+  WORK_STEPS[(BLOCK as readonly (string | undefined)[]).indexOf(use)] ?? null;
 
 type Ref = string | readonly string[];
 export const list = (ref: Ref) => (typeof ref === "string" ? [ref] : [...ref]);

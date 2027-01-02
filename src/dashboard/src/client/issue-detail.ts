@@ -1,3 +1,4 @@
+import type { Where } from "../../../core";
 import type { StatusRequest, StatusStateTimes, StatusUntrustedFeedback } from "../contract";
 import { ago, esc, safeHref } from "./format";
 import { viewOnCodeHost } from "./running-code-host";
@@ -14,12 +15,12 @@ export function detailLine(html: string, attrs = ""): string {
 
 export function timeInState(times: StatusStateTimes | undefined): string {
   if (!times) return "";
-  const duration = (...states: string[]) =>
+  const duration = (...states: Where[]) =>
     times.states.reduce((total, entry) => total + (states.includes(entry.state) ? entry.ms : 0), 0);
   const rows = [
-    { label: "Working", ms: duration("running") },
-    { label: "Closeout", ms: duration("verifying") },
-    { label: "Queue", ms: duration("queued", "merge_queue") },
+    { label: "Working", ms: duration("agent") },
+    { label: "Closeout", ms: duration("closeout") },
+    { label: "Queue", ms: duration("slot", "delivery") },
   ];
   const max = Math.max(1, ...rows.map(({ ms }) => ms));
   return `<h2>Time in state</h2><dl class="issue-facts-grid">${rows

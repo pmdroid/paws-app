@@ -1,3 +1,6 @@
+import { placeOf } from "../../core";
+import { isAt, type StatusPlace, type Where } from "../src/work-place";
+import { shown } from "./place";
 import {
   issueListItem,
   parseOverviewResponse,
@@ -35,24 +38,27 @@ import {
 import type { CloseoutView } from "../src/client/closeout";
 import type { Route } from "../src/client/route";
 
-type StatusFacts = Pick<StatusItem, "state" | "blockers" | "currentPhase"> & {
-  status?: WorkStatus | undefined;
-  workState?: string | undefined;
-};
+type StatusFacts = StatusPlace &
+  Pick<StatusItem, "blockers" | "currentPhase"> & {
+    status?: WorkStatus | undefined;
+  };
 const BUILD = "Build it";
 const CHECK = "Check and review it";
 const MERGE = "Merge the commit that passed";
-const SAID: Record<StatusItem["state"], readonly [Means, string, string, string | null]> = {
-  queued: ["not_started", "not_started", "Not started", null],
-  planning: ["working", "running", "Running", BUILD],
-  running: ["working", "running", "Running", BUILD],
-  verifying: ["working", "running", "Running", CHECK],
-  awaiting_input: ["person", "question", "Waiting for your answer", BUILD],
-  needs_human: ["person", "needs_human", "Stopped and needs a person", CHECK],
-  merge_queue: ["waiting", "merge_turn", "Waiting for its merge turn", MERGE],
+const SAID: Record<Where, readonly [Means, string, string, string | null]> = {
+  start: ["not_started", "not_started", "Not started", null],
+  slot: ["not_started", "not_started", "Not started", null],
+  nowhere: ["not_started", "not_started", "Not started", null],
+  agent: ["working", "running", "Running", BUILD],
+  interrupted: ["working", "running", "Running", BUILD],
+  closeout: ["working", "running", "Running", CHECK],
+  answer: ["person", "question", "Waiting for your answer", BUILD],
+  resume: ["paused", "paused", "Paused", null],
+  retry: ["person", "needs_human", "Stopped and needs a person", CHECK],
+  delivery: ["waiting", "merge_turn", "Waiting for its merge turn", MERGE],
   merged: ["done", "merged", "Merged", null],
-  completed: ["done", "completed", "Completed", null],
-  stopped: ["cancelled", "stopped", "Stopped", null],
+  finished: ["done", "completed", "Completed", null],
+  cancelled: ["cancelled", "stopped", "Stopped", null],
 };
 const KINDS: Record<StatusCurrentPhase["kind"], Means> = {
   ...({ working: "working", waiting: "waiting", attention: "person" } as const),
@@ -76,12 +82,10 @@ const stepNamed = (title: string) => ({ run: null, id: title, title, plugin: nul
 /* Why: The demo data says where the work stands. The server would say this about it. */
 export function statusFixture(work: StatusFacts): WorkStatus {
   if (work.status) return work.status;
-  const [means, code, line, title] = SAID[work.state];
-  const outcome = work.state === "merged" || work.state === "completed" ? work.state : null;
-  if (work.workState === "paused")
-    return workStatus({ means: "paused", code: "paused", line: "Paused" });
-  if (work.workState === "failed")
-    return workStatus({ means: "failed", code: "failed", line: "Failed" });
+  const where = placeOf(work);
+  const [means, code, line, title] = SAID[where];
+  const outcome = where === "merged" ? where : where === "finished" ? "completed" : null;
+  if (where === "resume") return workStatus({ means, code, line });
   const phase = work.currentPhase;
   if (phase)
     return workStatus({
@@ -89,7 +93,7 @@ export function statusFixture(work: StatusFacts): WorkStatus {
       outcome,
       ...{ since: phase.since, lastSignalAt: phase.lastSignalAt },
     });
-  if (work.state === "queued" && work.blockers.length)
+  if (where === "slot" && work.blockers.length)
     return workStatus({
       ...{ means: "waiting", code: "blocked", line: `Waiting for ${work.blockers.join(", ")}` },
     });
@@ -136,7 +140,7 @@ const FIXTURE: FullStatus = {
     item({
       id: "ENG-104",
       title: "Admin export UI",
-      state: "queued",
+      where: "slot",
       agent: "Gemini",
       assignee: "Aisha Khan",
       owner: "Aisha Khan",
@@ -150,7 +154,7 @@ const FIXTURE: FullStatus = {
     item({
       id: "ENG-103",
       title: "Signed URL delivery",
-      state: "awaiting_input",
+      where: "answer",
       agent: "Claude",
       assignee: "Jonas Berg",
       owner: "Jonas Berg",
@@ -164,7 +168,7 @@ const FIXTURE: FullStatus = {
     item({
       id: "ENG-102",
       title: "CSV / JSON formatters",
-      state: "running",
+      where: "agent",
       agent: "Gemini",
       assignee: "Aisha Khan",
       owner: "Aisha Khan",
@@ -178,7 +182,7 @@ const FIXTURE: FullStatus = {
     item({
       id: "ENG-101",
       title: "Export job worker",
-      state: "merge_queue",
+      where: "delivery",
       agent: "Codex",
       assignee: "Jonas Berg",
       owner: "Jonas Berg",
@@ -189,22 +193,22 @@ const FIXTURE: FullStatus = {
       runId: "r-101",
       pr: 479,
       timeline: [
-        step("2026-10-09T20:58:00.000Z", "queued", "running", "dispatched"),
-        step("2026-10-09T21:20:00.000Z", "running", "verifying", "turn_ended"),
+        step("2026-10-09T20:58:00.000Z", "slot", "agent", "dispatched"),
+        step("2026-10-09T21:20:00.000Z", "agent", "closeout", "turn_ended"),
         {
-          ...step("2026-10-09T21:31:00.000Z", "verifying", "queued", "restart"),
+          ...step("2026-10-09T21:31:00.000Z", "closeout", "slot", "restart"),
           kind: "restart",
           reason: "findings",
         },
-        step("2026-10-09T21:33:00.000Z", "queued", "running", "dispatched"),
-        step("2026-10-09T21:52:00.000Z", "running", "verifying", "turn_ended"),
-        step("2026-10-09T22:04:00.000Z", "verifying", "merge_queue", "closeout_accepted"),
+        step("2026-10-09T21:33:00.000Z", "slot", "agent", "dispatched"),
+        step("2026-10-09T21:52:00.000Z", "agent", "closeout", "turn_ended"),
+        step("2026-10-09T22:04:00.000Z", "closeout", "delivery", "closeout_accepted"),
       ],
     }),
     item({
       id: "ENG-100",
       title: "Retention policy enforcement job",
-      state: "awaiting_input",
+      where: "answer",
       agent: "Claude",
       assignee: "Jonas Berg",
       owner: "Jonas Berg",
@@ -218,7 +222,7 @@ const FIXTURE: FullStatus = {
     item({
       id: "ENG-99",
       title: "Audit event schema v2",
-      state: "merged",
+      where: "merged",
       agent: "Claude",
       assignee: "Jonas Berg",
       owner: "Jonas Berg",
@@ -563,7 +567,7 @@ export function issueList(full: FullStatus): IssueListResponse {
 function item(input: {
   id: string;
   title: string;
-  state: StatusItem["state"];
+  where: Where;
   agent: string;
   assignee: string;
   owner: string | null;
@@ -582,7 +586,7 @@ function item(input: {
   return {
     id: input.id,
     title: input.title,
-    state: input.state,
+    ...shown(input.where),
     agent: input.agent,
     assignee: input.assignee,
     owner: input.owner,
@@ -598,7 +602,7 @@ function item(input: {
   };
 }
 
-function step(at: string, from: string, to: string, event: string): StatusItemEvent {
+function step(at: string, from: Where, to: Where, event: string): StatusItemEvent {
   return { at, kind: "transition", from, to, event, reason: null, actor: null };
 }
 
@@ -864,10 +868,10 @@ export function questionReaders(
 }
 
 function inboxFixture(work: FixtureItem, at: string): OverviewIssue["inbox"] {
-  const { id, state, pr } = work;
-  if (state === "merged")
-    return { kind: state, id, at, text: pr ? `Merged #${pr.number}` : "Merged" };
-  if (!pr || state === "completed" || state === "stopped") return undefined;
+  const { id, pr } = work;
+  if (isAt(work, "merged"))
+    return { kind: "merged", id, at, text: pr ? `Merged #${pr.number}` : "Merged" };
+  if (!pr || isAt(work, "finished", "cancelled")) return undefined;
   return { kind: "pull", id: `${pr.number}`, at, text: `Pull request #${pr.number} is open` };
 }
 
@@ -898,7 +902,7 @@ export function overviewOf(full: FullStatus): OverviewResponse {
         mergedTimes: full.mergedTimes ?? null,
         trackerAlerts: full.trackerAlerts ?? [],
         pushOutages: full.pushOutages ?? [],
-        mergeQueueCount: full.items.filter((entry) => entry.state === "merge_queue").length,
+        mergeQueueCount: full.items.filter((entry) => isAt(entry, "delivery")).length,
       }),
     ),
   );

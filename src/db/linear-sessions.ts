@@ -1,8 +1,9 @@
+import { isAtSql } from "./work-at";
 import { storedRow } from "./stored-row";
 import { linearTurn as turnTable, type SessionTurnState } from "./schema-pg";
 import { pawsSessionIdOf } from "./item-key";
-import { and, asc, count, desc, eq, inArray, isNull, lte, notInArray, or, sql } from "drizzle-orm";
-import { JOB_KIND } from "../core";
+import { not, and, asc, count, desc, eq, inArray, isNull, lte, or, sql } from "drizzle-orm";
+import { UNDER_WAY, OVER, JOB_KIND } from "../core";
 import { type Db, type Q, type Steps } from "./db";
 import { mergeLaneSql } from "./jobs";
 import { advanceOutboxSessionSteps } from "./outbox";
@@ -139,10 +140,7 @@ function* bindLinearSessionTaskSteps(
         .select({ n: count() })
         .from(workItem)
         .where(
-          and(
-            eq(workItem.delegationId, current.delegationId),
-            notInArray(workItem.state, ["merged", "cancelled", "completed"]),
-          ),
+          and(eq(workItem.delegationId, current.delegationId), not(isAtSql(q, workItem, ...OVER))),
         ),
     );
     if (active?.n) throw new Error("Linear session already owns active work");
@@ -212,9 +210,9 @@ export function* workItemForSessionSteps(q: Q, sessionId: string): Steps<Session
       .where(eq(workItem.sessionKey, sessionId))
       .orderBy(
         sql`CASE
-          WHEN ${workItem.state} IN ('running','verifying','recovering','awaiting_input','paused','merge_queue') THEN 0
-          WHEN ${workItem.state} IN ('queued','planning') THEN 1
-          WHEN ${workItem.state} IN ('failed','manual') THEN 2
+          WHEN ${isAtSql(q, workItem, ...UNDER_WAY)} THEN 0
+          WHEN ${isAtSql(q, workItem, "slot")} THEN 1
+          WHEN ${isAtSql(q, workItem, "retry")} THEN 2
           ELSE 3 END`,
         desc(workItem.createdAt),
         desc(workItem.position),

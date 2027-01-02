@@ -1,5 +1,6 @@
 import { and, eq, gt, inArray, isNull, ne, sql } from "drizzle-orm";
 import {
+  isAt,
   isFailedCall,
   JOB_KIND,
   MAX_TRANSIENT_RETRIES,
@@ -195,8 +196,8 @@ export function* pausedItemSteps(
 ): Steps<WorkItemRecord | null> {
   const item = yield* getWorkItemSteps(q, itemId, true);
   if (item?.currentRunId === runId && !item.cancelRequested) {
-    if (item.state === "recovering") return yield* applyWorkItemEventSteps(q, itemId, "recovered");
-    if (item.state === "running") return item;
+    if (isAt(item, "interrupted")) return yield* applyWorkItemEventSteps(q, itemId, "recovered");
+    if (isAt(item, "agent")) return item;
   }
   const run = yield* getRunSteps(q, runId);
   if (run?.status === "active") yield* markRunSteps(q, runId, "ended", now);
@@ -214,9 +215,9 @@ export function* followedItemSteps(
   const item = yield* getWorkItemSteps(q, itemId, true);
   const turn = yield* itemTurnSteps(q, itemId);
   if (!item || turn?.id !== execution || turnRunId(turn) !== item.currentRunId) return null;
-  if (item.state === "recovering" && !item.cancelRequested)
+  if (isAt(item, "interrupted") && !item.cancelRequested)
     return yield* applyWorkItemEventSteps(q, itemId, "recovered");
-  if (!item.cancelRequested && (item.state === "running" || item.state === "awaiting_input")) {
+  if (!item.cancelRequested && isAt(item, "agent", "answer")) {
     yield* takeAgainSteps(q, turn);
     return item;
   }

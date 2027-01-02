@@ -1,9 +1,10 @@
+import { isAt } from "../work-place";
 import { matchesReviewer, reviewNotice } from "./agent-mark";
 import { pastAgentName } from "./agents";
 import { ArrowUp, ChevronDown, SlidersHorizontal, LoaderCircle } from "lucide-react";
 import { issueIcon } from "./issue-icons";
 import type {
-  ItemState,
+  StatusPlace,
   RunState,
   StatusActivity,
   StatusSessionTimeline,
@@ -395,12 +396,10 @@ export interface SteerView {
   placeholder: string;
 }
 
-const ENDED_ITEM_STATES: readonly ItemState[] = ["merged", "completed", "stopped"];
-
 export function steerFor(input: {
   paused: boolean;
   failed: boolean;
-  item: ItemState;
+  item: StatusPlace;
   run: RunState | undefined;
   messageItemId: string | null | undefined;
   conflict: boolean;
@@ -408,7 +407,7 @@ export function steerFor(input: {
 }): SteerView | null {
   const { messageItemId: itemId } = input;
   if (!itemId || input.run === undefined) return null;
-  if (ENDED_ITEM_STATES.includes(input.item)) return null;
+  if (isAt(input.item, "merged", "finished", "resume", "cancelled")) return null;
   const view = { itemId, prompt: "Steer the agent", reason: "" };
   if (input.paused)
     return {
@@ -418,7 +417,7 @@ export function steerFor(input: {
     };
   if (input.failed) return { ...view, placeholder: "Tell the agent how to fix the failure…" };
   if (input.conflict) return { ...view, placeholder: "Add guidance for resolving the conflict…" };
-  if (input.item === "verifying")
+  if (isAt(input.item, "closeout"))
     return {
       ...view,
       prompt: "Verifying the changes",

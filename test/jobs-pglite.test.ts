@@ -316,6 +316,7 @@ describePglite((open) => {
   test("a queued start waits for its reservation, and one item holds one lease", async () =>
     withDb(open, async (db) => {
       await insertWorkItem(db, "item");
+      await db.run((q) => placeWorkSteps(q, "item", "queued"));
       const start = await enqueue(db, {
         queue: JOB_KIND.start,
         payload: { itemId: "item" },

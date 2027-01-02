@@ -1,11 +1,14 @@
 import {
+  isAt,
   MERGE_WAITS,
   CLOSEOUT_WAITS,
   JOB_KIND,
   WAIT_INTERVAL,
   WAIT_QUESTION,
   WAIT_REASONS,
-  type WorkItemState,
+  OPEN_PLACES,
+  whereOf,
+  type Where,
 } from "../core";
 import {
   type Db,
@@ -52,7 +55,7 @@ import { itemDriversSteps } from "./drivers";
 import type { ItemDriver } from "./http-contracts";
 
 function* askDeadlineSteps(q: Q, item: WorkItemRecord, wait: WaitRecord, now: number) {
-  if (item.state === "merge_queue" && Object.hasOwn(MERGE_WAITS, wait.reason))
+  if (isAt(item, "delivery") && Object.hasOwn(MERGE_WAITS, wait.reason))
     return yield* askMergeDeadlineSteps(q, item, wait, now);
   const rule = WAIT_REASONS[wait.reason];
   const shared = rule.shared ? yield* sharedWaitQuestionSteps(q, wait) : null;
@@ -60,7 +63,7 @@ function* askDeadlineSteps(q: Q, item: WorkItemRecord, wait: WaitRecord, now: nu
     yield* updateWaitSteps(q, wait, { questionId: shared });
     return;
   }
-  const visual = item.state === "verifying" ? yield* pendingVisualReviewSteps(q, item) : null;
+  const visual = isAt(item, "closeout") ? yield* pendingVisualReviewSteps(q, item) : null;
   if (visual) yield* cancelVisualReviewQuestionSteps(q, visual.question.id, "cancelled", now);
   if (yield* openQuestionRowSteps(q, item.sessionId)) return;
   const runId = yield* itemWorkRunSteps(q, item);
@@ -128,11 +131,11 @@ function* remindSteps(q: Q, item: WorkItemRecord, wait: WaitRecord, now: number)
 
 function* checkItemSteps(q: Q, driver: ItemDriver, now: number, pickup: boolean) {
   const item = yield* getWorkItemSteps(q, driver.itemId, true);
-  if (!item || item.state !== driver.state || item.cancelRequested) return false;
+  if (!item || whereOf(item) !== whereOf(driver) || item.cancelRequested) return false;
   const waits = yield* listWaitsSteps(q, [item.id]);
   if (waitingForRetry(waits, yield* itemWorkRunSteps(q, item), now)) return false;
   let drive =
-    (driver.driver === "none" || (driver.driver === "question" && item.state === "verifying")) &&
+    (driver.driver === "none" || (driver.driver === "question" && isAt(item, "closeout"))) &&
     !waits.some((w) => w.detail.pausedAt === undefined && w.reason !== "item_clock");
   const failure = waits.find(
     (wait) => wait.atDeadline === "fail" && wait.deadlineAt !== null && wait.deadlineAt <= now,
@@ -205,7 +208,7 @@ export async function sweepLiveness(
   store: Db,
   now: number,
   options: {
-    pickup?: readonly WorkItemState[];
+    pickup?: readonly Where[];
     codeHostMissing?: boolean;
     closeout?: CloseoutMonitor;
   } = {},
@@ -213,29 +216,24 @@ export async function sweepLiveness(
   const pickedUp: string[] = [];
   const report = await store.run((q) => itemDriversSteps(q, now, options));
   const due = await store.run((q) => dueWaitsSteps(q, now));
-  const ids = new Set(
-    due
-      .filter(
-        (row) =>
-          (row.deadlineAt !== null && row.deadlineAt <= now) ||
-          options.pickup?.includes(row.itemState),
-      )
-      .map((row) => row.itemId),
-  );
   for (const driver of report.items) {
-    const pickup = options.pickup?.includes(driver.state) ?? false;
+    const pickup = isAt(driver, ...(options.pickup ?? []));
     const unowned =
-      driver.driver === "none" || (driver.driver === "question" && driver.state === "verifying");
+      driver.driver === "none" || (driver.driver === "question" && isAt(driver, "closeout"));
     try {
       if (
         options.closeout &&
-        driver.state === "verifying" &&
+        isAt(driver, "closeout") &&
         driver.stateAgeMs >= 15 * 60_000 &&
         driver.waitReason !== "usage_pause" &&
         !(driver.waitReason && Object.hasOwn(CLOSEOUT_WAITS, driver.waitReason))
       )
         await checkQuietCloseout(store, driver.itemId, now, options.closeout);
-      if (!ids.has(driver.itemId) && !(pickup && unowned)) continue;
+      const look = due.some(
+        ({ itemId, deadlineAt }) =>
+          itemId === driver.itemId && (pickup || (deadlineAt !== null && deadlineAt <= now)),
+      );
+      if (!look && !(pickup && unowned)) continue;
       const action = await store.transaction((q) => checkItemSteps(q, driver, now, pickup));
       if (action === "requeued") pickedUp.push(driver.itemId);
       if (action) emitJobReady(store);
@@ -261,14 +259,6 @@ export async function sweepLiveness(
   return { ...report, pickedUp, withoutRun: withoutRun.map(({ key }) => key) };
 }
 
-export const LIVENESS_STATES = [
-  "queued",
-  "running",
-  "recovering",
-  "verifying",
-  "merge_queue",
-] as const;
-
 export async function registerLiveness(
   jobs: JobLoop,
   requestExecution: () => void,
@@ -277,7 +267,7 @@ export async function registerLiveness(
   jobs.register(JOB_KIND.workLiveness, async () => {
     const result = await sweepLiveness(jobs.store, jobs.clock.now(), {
       ...options,
-      pickup: LIVENESS_STATES,
+      pickup: OPEN_PLACES,
     });
     if (result.pickedUp.length) requestExecution();
   });

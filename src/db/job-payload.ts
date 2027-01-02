@@ -1,3 +1,5 @@
+import { isAtSql } from "./work-at";
+import { alias } from "drizzle-orm/pg-core";
 import { and, eq, gt, sql } from "drizzle-orm";
 import { type Q } from "./db";
 import { itemVersionOf, jsonItemId, type Job } from "./jobs";
@@ -35,7 +37,8 @@ export function* refreshVerificationJobVersionSteps(q: Q, job: Job, runId: strin
         and(
           leased(q, job, now),
           sql`EXISTS(SELECT 1 FROM work_item i WHERE i.id=${itemId}
-              AND i.current_run_id=${runId} AND i.cancel_requested=0 AND i.state IN ('verifying','merge_queue'))`,
+              AND i.current_run_id=${runId} AND i.cancel_requested=0
+              AND ${isAtSql(q, alias(q.t.workItem, "i"), "closeout", "delivery")})`,
         ),
       )
       .returning({ id: jobTable.id }),

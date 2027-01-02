@@ -1,4 +1,4 @@
-import { getConfirmedRemoteMerge, listWorkItemsByStates } from "../../src/db";
+import { getConfirmedRemoteMerge, listWorkItemsAt } from "../../src/db";
 import { widgetAgent } from "./fixtures/widget-agent";
 import type { Proof } from "./harness";
 
@@ -30,7 +30,7 @@ export default {
     );
     await proof.sweepHandMerges();
     await proof.flushPosts();
-    const [item] = await listWorkItemsByStates(proof.store, ["merged"]);
+    const [item] = await listWorkItemsAt(proof.store, ["merged"]);
     const recorded = item && (await getConfirmedRemoteMerge(proof.store, item.id));
     const sent = proof.github.calls.filter(
       (call) => call.method === "PUT" && call.path.endsWith("/pulls/1/merge"),

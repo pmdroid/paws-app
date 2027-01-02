@@ -1,4 +1,6 @@
-import { and, eq, exists, gt, inArray, ne, not, or, sql } from "drizzle-orm";
+import { isAtSql } from "./work-at";
+import { OVER } from "../core";
+import { and, eq, exists, gt, ne, not, or, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import { type Q } from "./db";
 import type { AgentSessionSnapshotStatus } from "./schema-pg";
@@ -121,12 +123,7 @@ export function* discardStaleAgentSessionsSteps(q: Q) {
               q.orm
                 .select({ one: sql`1` })
                 .from(w)
-                .where(
-                  and(
-                    eq(w.id, s.itemId),
-                    inArray(w.state, ["completed", "merged", "cancelled", "failed"]),
-                  ),
-                ),
+                .where(and(eq(w.id, s.itemId), isAtSql(q, w, ...OVER, "retry"))),
             ),
           ),
         ),

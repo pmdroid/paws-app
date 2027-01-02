@@ -1,4 +1,4 @@
-import { bothChange, type RestartReason, type WorkItemState } from "../core";
+import { isAt, bothChange, type RestartReason, type WorkItemState, type WorkAt } from "../core";
 import {
   itemWaitSinceSteps,
   keepItemWaitsSteps,
@@ -35,6 +35,7 @@ type WaitItem = {
   identifier: string | null;
   position: number;
   state: WorkItemState;
+  at: WorkAt | null;
   version: number;
   cancelRequested: number;
   absent: number;
@@ -43,14 +44,7 @@ type WaitItem = {
   sessionId: string;
 };
 
-const BUSY: readonly WorkItemState[] = [
-  "running",
-  "verifying",
-  "recovering",
-  "awaiting_input",
-  "paused",
-  "merge_queue",
-];
+const BUSY = ["agent", "closeout", "interrupted", "answer", "resume", "delivery"] as const;
 
 function* restartReasonSteps(q: Q, itemId: string) {
   const last = yield* lastItemEventSteps(q, itemId);
@@ -84,15 +78,15 @@ export function* itemWaitsSteps(
         identifier: item.identifier,
         version: item.version,
       };
-      if (item.state === "paused") {
+      if (isAt(item, "resume")) {
         faces.push({ ...base, kind: "paused", by: yield* lastPausedBySteps(q, item.id) });
         continue;
       }
-      if (item.state === "recovering" && !item.liveJob) {
+      if (isAt(item, "interrupted") && !item.liveJob) {
         faces.push({ ...base, kind: "recovering" });
         continue;
       }
-      if (item.state !== "queued" || item.liveRun || item.liveJob) continue;
+      if (!isAt(item, "slot") || item.liveRun || item.liveJob) continue;
       const hold = held.get(item.id);
       if (hold?.reason === "blocked") {
         faces.push({ ...base, kind: "blocked", blockers: hold.blockers });
@@ -128,7 +122,7 @@ export function* itemWaitsSteps(
       members.some(
         (item) =>
           !shown.has(item.id) &&
-          (BUSY.includes(item.state) || Boolean(item.liveRun) || Boolean(item.liveJob)),
+          (isAt(item, ...BUSY) || Boolean(item.liveRun) || Boolean(item.liveJob)),
       )
     )
       continue;

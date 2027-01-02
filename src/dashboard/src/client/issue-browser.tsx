@@ -1,3 +1,4 @@
+import { isAt } from "../work-place";
 import { useEffect, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import {
   Archive,
@@ -122,9 +123,10 @@ function duration(ms: number) {
           : Math.floor(mins / 1440) + "d";
 }
 
-function controlOf({ state, workState }: IssueListItem): Work["control"] {
-  if (workState === "paused") return "resume";
-  return state === "running" ? "pause" : state === "needs_human" ? "restart_failed" : undefined;
+function controlOf(row: IssueListItem): Work["control"] {
+  if (isAt(row, "resume")) return "resume";
+  if (isAt(row, "retry")) return "restart_failed";
+  return isAt(row, "agent", "interrupted") ? "pause" : undefined;
 }
 
 function workRows({ list, merge, newWork, viewer, local }: Props): Work[] {
@@ -139,7 +141,7 @@ function workRows({ list, merge, newWork, viewer, local }: Props): Work[] {
     const detail = statusText(status);
     return {
       key: row.id,
-      blocker: row.state === "queued" ? blockers[0] : undefined,
+      blocker: isAt(row, "slot") ? blockers[0] : undefined,
       title: row.title,
       ...{ means, status },
       row,
@@ -152,14 +154,12 @@ function workRows({ list, merge, newWork, viewer, local }: Props): Work[] {
       elapsed,
       age: duration(elapsed),
       time: statusTime(status, list.generatedAt),
-      check: row.state === "verifying",
+      check: isAt(row, "closeout"),
       result: row.finishedAt ? detail : undefined,
       canArchive: local && row.archivable && row.version !== undefined,
       control: controlOf(row),
       canControl:
-        local &&
-        row.version !== undefined &&
-        (row.state === "running" || row.workState !== undefined),
+        local && row.version !== undefined && isAt(row, "agent", "interrupted", "resume", "retry"),
     };
   });
   const saved: Work[] = (newWork.saved ?? []).map((proposal) => ({

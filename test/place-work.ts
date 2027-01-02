@@ -1,6 +1,15 @@
 import { and, eq, isNull } from "drizzle-orm";
 import type { PgUpdateSetSource } from "drizzle-orm/pg-core";
-import { isTerminalWorkItemState, stepsAt, type WorkItemState, type WorkStep } from "../src/core";
+import {
+  isTerminalWorkItemState,
+  isWorkPlace,
+  stepsAt,
+  WORK_ITEM_STATES,
+  WORK_STEPS,
+  workAtPlace,
+  type WorkItemState,
+  type WorkStep,
+} from "../src/core";
 import { holdTurnSteps, insertStartedRunSteps, type pgSchema, type Db, type Q } from "../src/db";
 
 const AT: Partial<Record<WorkItemState, WorkStep>> = {
@@ -26,7 +35,8 @@ export function* placeWorkSteps(
 ) {
   const { workItem, workflowRun: run, workflowStep: step } = q.t;
   // Why: Waiting work has a turn that waits, and everybody else has none.
-  if (state !== "queued") yield* holdTurnSteps(q, itemId, state, 0);
+  if (state !== "queued")
+    yield* holdTurnSteps(q, itemId, workAtPlace({ state, step: at ?? null }), 0);
   yield* q.exec(
     q.orm
       .update(workItem)
@@ -53,6 +63,19 @@ export function* placeWorkSteps(
         .set({ closed, state: closed ?? "done", endedAt: 0 })
         .where(eq(run.id, found.id)),
     );
+  // Why: Only the step where the work is can lose its turn.
+  const interrupted = state === "recovering";
+  yield* q.exec(
+    q.orm
+      .update(step)
+      .set({ interrupted })
+      .where(
+        and(
+          eq(step.runId, found.id),
+          interrupted ? (at ? eq(step.workStep, at) : eq(step.state, "running")) : undefined,
+        ),
+      ),
+  );
   const steps = stepsAt({ state, step: at ?? null }, false);
   if (!steps) return;
   // Why: The flow lets the pull request and the merge begin a moment after the event.
@@ -69,7 +92,8 @@ export function* placeWorkSteps(
         .set({ state: to })
         .where(and(eq(step.runId, found.id), eq(step.name, name))),
     );
-  if (state === "queued") yield* holdTurnSteps(q, itemId, state, 0);
+  if (state === "queued")
+    yield* holdTurnSteps(q, itemId, workAtPlace({ state, step: at ?? null }), 0);
 }
 
 export const placeWork = (
@@ -94,3 +118,19 @@ export function* setWorkSteps(q: Q, itemId: string, { state, ...set }: Changes) 
 }
 export const setWork = (db: Db, itemId: string, set: Changes): Promise<void> =>
   db.transaction((q) => setWorkSteps(q, itemId, set));
+
+/* Why: Every old word with every step it can be at. */
+export const WORK_PLACES = WORK_ITEM_STATES.flatMap((state) =>
+  [null, ...WORK_STEPS]
+    .filter((step) => isWorkPlace({ state, step }))
+    .map((step) => ({ state, step })),
+);
+
+/* Why: The steps of waiting work stay where they were, so the work has to get there first. */
+export async function walkTo(db: Db, itemId: string, state: WorkItemState, step: WorkStep | null) {
+  if (step === "closeout") await placeWork(db, itemId, "verifying");
+  else if (step === "pull_request" || step === "merge")
+    await placeWork(db, itemId, "merge_queue", {}, step);
+  else if (step) await placeWork(db, itemId, "running");
+  await placeWork(db, itemId, state, {}, step ?? undefined);
+}

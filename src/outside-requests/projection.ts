@@ -1,4 +1,5 @@
 import { readHostAddress } from "../core";
+import { isShownAt } from "../dashboard";
 import { dashboardIssuePath } from "../dashboard-links";
 import type { MemberEvent, MemberEvidence, MemberQuestion, MemberWorkChecks } from "../plugins";
 import { RUNTIME_LIMITS, STALE_AFTER_MS, type WorkDetail, type WorkSummary } from "./contract";
@@ -15,8 +16,9 @@ type Execution = WorkSummary["execution"];
 type Wait = NonNullable<WorkSummary["wait"]>;
 type CheckOutcome = MemberWorkChecks["attempts"][number]["checks"][number]["outcome"];
 
-const FINISHED = new Set(["merged", "completed", "stopped"]);
-const IN_FLIGHT = new Set(["running", "verifying"]);
+export const isFinished = (item: WorkFacts) =>
+  isShownAt(item, "merged", "finished", "cancelled", "resume");
+const isUnderWay = (item: WorkFacts) => isShownAt(item, "agent", "interrupted", "closeout");
 
 export function clip(text: string, max: number = RUNTIME_LIMITS.maxTextChars): string {
   return text.length <= max ? text : `${text.slice(0, max - 1)}…`;
@@ -70,7 +72,7 @@ export function repositoryOf(item: WorkFacts): string | null {
 /* Why: What Paws can prove about execution. A live runner lease or a claimed job, as the dashboard's `doing` reports them, is the only proof of `executing`. An in-flight engine state without that proof is `unknown`, so a stale `running` row never reads as work in progress. */
 export function executionOf(item: WorkFacts, now: number): Execution {
   const nowIso = new Date(now).toISOString();
-  if (FINISHED.has(item.state)) {
+  if (isFinished(item)) {
     const at =
       item.pr?.mergedAt ?? (item.stateTimes?.current === null ? item.stateTimes.until : null);
     return {
@@ -85,7 +87,7 @@ export function executionOf(item: WorkFacts, now: number): Execution {
   const doing = item.doing;
   if (doing === undefined) {
     const waiting = item.queue !== undefined || item.held !== undefined;
-    if (waiting && !IN_FLIGHT.has(item.state)) {
+    if (waiting && !isUnderWay(item)) {
       return {
         state: "waiting",
         proof: null,
@@ -96,12 +98,12 @@ export function executionOf(item: WorkFacts, now: number): Execution {
       };
     }
     return {
-      state: IN_FLIGHT.has(item.state) ? "unknown" : "not_executing",
+      state: isUnderWay(item) ? "unknown" : "not_executing",
       proof: null,
       runner: null,
       phase: null,
       since: null,
-      evidence: IN_FLIGHT.has(item.state)
+      evidence: isUnderWay(item)
         ? { state: "unknown", observedAt: null, missing: ["execution"] }
         : { state: "fresh", observedAt: nowIso },
     };
@@ -148,9 +150,9 @@ const HELD_WAIT: Record<NonNullable<WorkFacts["held"]>["reason"], Wait["kind"]> 
 };
 
 export function waitOf(item: WorkFacts): Wait | null {
-  if (FINISHED.has(item.state)) return null;
+  if (isFinished(item)) return null;
   const blockers = item.blockers.slice(0, 20);
-  if (item.state === "awaiting_input" || item.doing?.kind === "person")
+  if (isShownAt(item, "answer") || item.doing?.kind === "person")
     return { kind: "person", blockers: [] };
   if (item.usageWait !== undefined || item.doing?.kind === "paused")
     return { kind: "quota", blockers: [] };
@@ -162,7 +164,7 @@ export function waitOf(item: WorkFacts): Wait | null {
     return { kind: waitingFor === "slots" ? "slot" : waitingFor, blockers: [] };
   if (item.queue !== undefined || item.doing?.kind === "slot")
     return { kind: "slot", blockers: [] };
-  if (item.state === "merge_queue")
+  if (isShownAt(item, "delivery"))
     return { kind: item.pr?.ci?.state === "pending" ? "ci" : "merge", blockers: [] };
   return blockers.length > 0 ? { kind: "blocked", blockers } : null;
 }
@@ -203,7 +205,7 @@ export function summaryOf(item: WorkFacts, now: number): WorkSummary {
       receivedAt: item.stateTimes?.since ?? null,
     },
     engine: {
-      state: item.state,
+      ...{ state: item.state, reason: item.reason, step: item.step },
       since: lastEventAt(item) ?? item.stateTimes?.since ?? null,
       version: item.version ?? null,
     },

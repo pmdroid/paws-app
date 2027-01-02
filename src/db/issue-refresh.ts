@@ -1,5 +1,6 @@
-import { and, asc, desc, eq, notExists, notInArray, or, sql } from "drizzle-orm";
-import { TERMINAL_WORK_ITEM_STATES, type WorkBrief } from "../core";
+import { isAtSql, workAt } from "./work-at";
+import { not, and, asc, desc, eq, notExists, or, sql } from "drizzle-orm";
+import { isOver, OVER, type WorkAt, type WorkBrief, type WorkItemState } from "../core";
 import { freezeAcceptance } from "./acceptance";
 import type { Q, Steps } from "./db";
 import type { ProposedWorkScope } from "./work-start";
@@ -7,7 +8,8 @@ import type { ProposedWorkScope } from "./work-start";
 export type SourceIssueWork = {
   itemId: string;
   workspaceId: string;
-  state: string;
+  state: WorkItemState;
+  at: WorkAt | null;
   brief: WorkBrief | null;
 };
 
@@ -15,13 +17,13 @@ export function* sourceIssueHistorySteps(q: Q, instance: string, externalId: str
   const { workItem } = q.t;
   const rows = yield* q.all(
     q.orm
-      .select({ state: workItem.state, createdAt: workItem.createdAt })
+      .select({ state: workItem.state, at: workAt(q), createdAt: workItem.createdAt })
       .from(workItem)
       .where(and(eq(workItem.issueInstance, instance), eq(workItem.issueExternalId, externalId)))
       .orderBy(desc(workItem.createdAt)),
   );
   return {
-    open: rows.some((row) => !TERMINAL_WORK_ITEM_STATES.some((state) => state === row.state)),
+    open: rows.some((row) => !isOver(row)),
     latest: rows[0] ?? null,
   };
 }
@@ -32,12 +34,7 @@ export function* sourceWorkOpenSteps(q: Q, instance: string): Steps<boolean> {
     q.orm
       .select({ id: workItem.id })
       .from(workItem)
-      .where(
-        and(
-          eq(workItem.issueInstance, instance),
-          notInArray(workItem.state, [...TERMINAL_WORK_ITEM_STATES]),
-        ),
-      )
+      .where(and(eq(workItem.issueInstance, instance), not(isAtSql(q, workItem, ...OVER))))
       .limit(1),
   );
   return row !== undefined;
@@ -59,7 +56,7 @@ export function* openIssueKeySteps(
           eq(workStart.workspaceId, wanted.workspaceId),
           eq(workItem.issueInstance, wanted.instance),
           or(eq(workItem.issueKey, wanted.issue), eq(workItem.issueExternalId, wanted.issue)),
-          notInArray(workItem.state, [...TERMINAL_WORK_ITEM_STATES]),
+          not(isAtSql(q, workItem, ...OVER)),
         ),
       )
       .orderBy(desc(workItem.createdAt))
@@ -102,7 +99,7 @@ export function* openSourceIssueWorkSteps(
       .select({
         itemId: workItem.id,
         workspaceId: workStart.workspaceId,
-        state: workItem.state,
+        ...{ state: workItem.state, at: workAt(q) },
         brief: workItem.brief,
       })
       .from(workItem)
@@ -111,7 +108,7 @@ export function* openSourceIssueWorkSteps(
         and(
           eq(workItem.issueInstance, issue.instance),
           eq(workItem.issueExternalId, issue.externalId),
-          notInArray(workItem.state, [...TERMINAL_WORK_ITEM_STATES]),
+          not(isAtSql(q, workItem, ...OVER)),
         ),
       )
       .orderBy(asc(workItem.id))

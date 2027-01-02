@@ -1,5 +1,5 @@
 import { NO_CODE_HOST } from "../code-host";
-import { isLocalRepository, repositoryIdOf } from "../core";
+import { isAt, isLocalRepository, repositoryIdOf, type Work } from "../core";
 import {
   type CheckHold,
   type Job,
@@ -45,7 +45,7 @@ function parkedJobWait(
 }
 
 function firstDriver(
-  state: ItemDriver["state"],
+  item: Work,
   stateSince: number,
   { jobs: [job], questions: [question], execution }: StepLife,
   work: { live: boolean; acknowledgedAt: number | null } | undefined,
@@ -55,8 +55,7 @@ function firstDriver(
   if (work?.live) return { driver: "runner", since: work.acknowledgedAt ?? stateSince };
   if (question) return { driver: "question", since: question.createdAt };
   if (wait) return { driver: "wait", since: wait.since };
-  if (state === "proposed" || state === "paused" || state === "planning")
-    return { driver: "person", since: stateSince };
+  if (isAt(item, "start", "resume")) return { driver: "person", since: stateSince };
   // Why: The scheduler drives a turn that has no command yet, so that one still needs somebody who wakes it.
   if (execution && !execution.held)
     return { driver: execution.state === "away" ? "runner" : "job", since: execution.createdAt };
@@ -67,7 +66,7 @@ export function* itemDriversSteps(
   q: Q,
   now: number,
   options: { workspaceId?: string; codeHostMissing?: boolean } = {},
-): Steps<StuckWork> {
+): Steps<Pick<StuckWork, "counts"> & { items: ItemDriver[] }> {
   const counts = { job: 0, runner: 0, question: 0, wait: 0, person: 0, none: 0 };
   const items: ItemDriver[] = [];
   const ids = yield* unfinishedItemIdsSteps(q, options.workspaceId);
@@ -104,7 +103,8 @@ export function* itemDriversSteps(
       },
     );
     for (const item of group) {
-      const { id, state } = item;
+      const { id, state, at } = item;
+      const queued = isAt(item, "slot");
       const stateSince = item.stateSince ?? item.createdAt;
       const phase = phases.get(id)?.currentPhase;
       const work = sources.work.get(id);
@@ -119,7 +119,6 @@ export function* itemDriversSteps(
       const waiting = () => {
         const record = life.waits.find(
           (row) =>
-            row.itemState === state &&
             row.detail.pausedAt === undefined &&
             row.reason !== "item_clock" &&
             row.reason !== sources.holds.get(id)?.reason,
@@ -128,11 +127,10 @@ export function* itemDriversSteps(
           return wait(record.reason, record.since, phase.text);
         if (record) return wait(record.reason, record.since, record.line || null);
         const setup = sources.setupHolds.get(id);
-        if (state === "queued" && setup)
-          return wait("runner_setup", setup.since, phase?.text ?? null);
+        if (queued && setup) return wait("runner_setup", setup.since, phase?.text ?? null);
         const binding = bindings.get(id);
         const repo = binding ? repositoryIdOf(binding).toLowerCase() : "";
-        if (state === "queued" && repo) {
+        if (queued && repo) {
           if (options.codeHostMissing && !isLocalRepository(repo))
             return wait("code_host_missing", stateSince, NO_CODE_HOST);
           const outage = outages.get(repo);
@@ -149,7 +147,7 @@ export function* itemDriversSteps(
           const parked = parkedJobWait(job, checks);
           if (parked) return parked;
         }
-        if (state !== "queued") return null;
+        if (!queued) return null;
         if (
           phase?.code.startsWith("issue_vm_") &&
           !["issue_vm_ready", "issue_vm_online", "issue_vm_failed"].includes(phase.code)
@@ -165,13 +163,14 @@ export function* itemDriversSteps(
         return null;
       };
       const parked = waiting();
-      const { driver, since } = firstDriver(state, stateSince, life, work, parked);
+      const { driver, since } = firstDriver(item, stateSince, life, work, parked);
       const signal = phase?.lastSignalAt ? Date.parse(phase.lastSignalAt) : stateSince;
       counts[driver]++;
       items.push({
         itemId: id,
         key: item.identifier,
         state,
+        at,
         stateSince,
         stateAgeMs: Math.max(0, now - stateSince),
         driver,

@@ -1,3 +1,4 @@
+import { shown } from "../src/dashboard/test/place";
 import { afterEach, expect, test } from "bun:test";
 import { and, eq } from "drizzle-orm";
 import { JOB_KIND, type CloseoutResult, type SlotWait } from "../src/core";
@@ -194,7 +195,7 @@ const at = (seconds: number) => new Date(NOW + seconds * 1_000).toISOString();
 
 const page = (issueVm: StatusIssueVm, attempts: StatusIssueVmAttempt[]) => {
   const input = {
-    state: "queued" as const,
+    ...shown("slot"),
     run: undefined,
     generatedAt: at(60),
     issueVm,
@@ -235,7 +236,7 @@ test.each(WORDS)("the VM setup page reads the limit and the timeout from fields:
   };
   /* Invariant: The provider can change every line of the page, and what the page shows stays the same. */
   const made = { ...attempt, state: "creating", endedAt: null, failure: null } as const;
-  const shown = (phase: NonNullable<StatusIssueVm["phase"]>, line: string) => {
+  const saidAt = (phase: NonNullable<StatusIssueVm["phase"]>, line: string) => {
     const { view, setup } = page({ ...none, state: "creating", phase, line }, [made]);
     const { label, ...status } = view.status;
     const now = setup.attempts[0]!.steps.find((step) => step.state === "current")!;
@@ -251,7 +252,7 @@ test.each(WORDS)("the VM setup page reads the limit and the timeout from fields:
     "installing",
   ] as const;
   for (const phase of [...stages, "connecting"] as const)
-    expect(shown(phase, words)).toEqual(shown(phase, "Boat makes the VM"));
+    expect(saidAt(phase, words)).toEqual(saidAt(phase, "Boat makes the VM"));
   const failed = { ...none, provider: "hetzner", state: "failed", phase: "failed" } as const;
   expect(page(failed, [{ ...attempt, timedOut: true }]).view).toMatchObject({
     heading: expect.stringMatching(/ timed out$/),

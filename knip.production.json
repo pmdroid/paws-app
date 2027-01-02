@@ -15,5 +15,6 @@
   "src/dashboard/src/client/react-roots.ts": "React test cleanup",
   "src/dashboard/src/client/settle-react.ts": "Waits for React updates in dashboard client tests",
   "src/dashboard/test/fixtures.ts": "Dashboard fixtures and UI verification",
-  "src/dashboard/test/issue-records.ts": "Dashboard fixtures and UI verification"
+  "src/dashboard/test/issue-records.ts": "Dashboard fixtures and UI verification",
+  "src/dashboard/test/place.ts": "Dashboard fixtures and UI verification"
 }

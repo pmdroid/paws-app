@@ -1,3 +1,4 @@
+import { isAt } from "../core";
 import {
   emitJobReady,
   getWorkItemSteps,
@@ -75,7 +76,7 @@ export async function askCloseoutHelp(
   const rules = input.rules ?? [];
   const linked = await store.transaction(function* (q) {
     const item = yield* getWorkItemSteps(q, help.itemId);
-    if (!item || item.state === "cancelled") return false;
+    if (!item || isAt(item, "cancelled")) return false;
     const review = input.reason === "reviewer_fault";
     const retry = !review && !input.unfinished && retryCloseoutOffered(help, input);
     const block = retry ? input.policyBlock : undefined;

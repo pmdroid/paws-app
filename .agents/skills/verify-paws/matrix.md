@@ -170,24 +170,24 @@ Use the routing criteria below for acceptance. The linked checks exercise accoun
 
 ## Dashboard labels
 
-Compare the work item with the dashboard response. Seed the legacy planning state directly. Check which controls are enabled after reloading the item.
+Compare the work item with the dashboard response. Open work also names its step, and says when it waits for its turn. Seed the legacy planning state directly. Check which controls are enabled after reloading the item.
 
-| Stored           | Dashboard        | What to check                                                                                              |
-| ---------------- | ---------------- | ---------------------------------------------------------------------------------------------------------- |
-| `planning`       | `planning`       | Legacy stored row. No incoming edge. Seed only for compatibility tests.                                    |
-| `proposed`       | `planning`       | Saved work awaiting a start.                                                                               |
-| `queued`         | `queued`         | Waiting for dispatch. May have a hold.                                                                     |
-| `running`        | `running`        | Active execution or repair.                                                                                |
-| `paused`         | `stopped`        | Suspended, resumable.                                                                                      |
-| `awaiting_input` | `awaiting_input` | Blocking question or approval.                                                                             |
-| `recovering`     | `running`        | Attempt recovery in progress.                                                                              |
-| `verifying`      | `verifying`      | Verifying a candidate.                                                                                     |
-| `failed`         | `needs_human`    | Recoverable failure. Restart, take over or cancel.                                                         |
-| `merge_queue`    | `merge_queue`    | Waiting for or performing automatic integration.                                                           |
-| `manual`         | `needs_human`    | Taken over after failure. Only cancel can leave this state.                                                |
-| `completed`      | `completed`      | Responses, verified local work before or after acceptance, and a handed-off split parent can all complete. |
-| `merged`         | `merged`         | Terminal. Confirmed integration.                                                                           |
-| `cancelled`      | `stopped`        | Terminal. Distinct from a paused run or answered Stop.                                                     |
+| Stored           | Dashboard       | What to check                                                                                              |
+| ---------------- | --------------- | ---------------------------------------------------------------------------------------------------------- |
+| `planning`       | waiting, start  | Legacy stored row. No incoming edge. Seed only for compatibility tests.                                    |
+| `proposed`       | waiting, start  | Saved work awaiting a start.                                                                               |
+| `queued`         | open            | Waiting for dispatch. May have a hold.                                                                     |
+| `running`        | open            | Active execution or repair.                                                                                |
+| `paused`         | waiting, resume | Suspended, resumable.                                                                                      |
+| `awaiting_input` | waiting, answer | Blocking question or approval.                                                                             |
+| `recovering`     | open            | Attempt recovery in progress.                                                                              |
+| `verifying`      | open            | Verifying a candidate.                                                                                     |
+| `failed`         | waiting, retry  | Recoverable failure. Restart, take over or cancel.                                                         |
+| `merge_queue`    | open            | Waiting for or performing automatic integration.                                                           |
+| `manual`         | waiting, retry  | Taken over after failure. Only cancel can leave this state.                                                |
+| `completed`      | done, finished  | Responses, verified local work before or after acceptance, and a handed-off split parent can all complete. |
+| `merged`         | done, merged    | Terminal. Confirmed integration.                                                                           |
+| `cancelled`      | cancelled       | Terminal. Distinct from a paused run or answered Stop.                                                     |
 
 ## State transitions
 

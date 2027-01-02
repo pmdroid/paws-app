@@ -1,6 +1,6 @@
 import { mergeWaitsSteps, clearWaitSteps } from "../db";
 import { journal, journalCaught } from "../journal";
-import { errorSummary, hostAddress, sleep, type RepositoryBinding } from "../core";
+import { isAt, errorSummary, hostAddress, sleep, type RepositoryBinding } from "../core";
 import {
   askDeliverySteps,
   MERGE_EXECUTION,
@@ -166,7 +166,7 @@ export async function observeHeldCi(
     if (
       current === null ||
       current.version !== item.version ||
-      current.state !== "merge_queue" ||
+      !isAt(current, "delivery") ||
       current.cancelRequested ||
       (yield* mergeStopRequestedSteps(q, item.id))
     )
@@ -654,8 +654,7 @@ export async function mergeThroughGitHubQueue(
   }
   if (result.outcome === "merged") {
     await store.transaction(function* (q) {
-      const state = (yield* getWorkItemSteps(q, item.id, true))?.state;
-      if (state !== "merge_queue" && state !== "cancelled") return;
+      if (!isAt(yield* getWorkItemSteps(q, item.id, true), "delivery", "cancelled")) return;
       yield* recordConfirmedRemoteMergeSteps(q, {
         itemId: item.id,
         repositoryOwner: repository.owner,

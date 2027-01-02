@@ -1,5 +1,7 @@
 import { and, asc, eq, gte, inArray, isNotNull, lt, lte, max, min } from "drizzle-orm";
+import type { Work } from "../core";
 import { type Q, type Steps } from "./db";
+import { workAt } from "./work-at";
 
 export type StartupVmRow = {
   provider: string;
@@ -14,8 +16,7 @@ export type StartupVmRow = {
   awakeAt: number[];
 };
 
-export type StartupItemRow = {
-  state: string;
+export type StartupItemRow = Work & {
   createdAt: number;
   receivedAt: number | null;
   acknowledgedAt: number | null;
@@ -53,7 +54,7 @@ export function* startupItemsSteps(
   const itemIds = q.orm.select({ id: w.id }).from(w).where(inWindow);
   const items = yield* q.all(
     q.orm
-      .select({ id: w.id, state: w.state, createdAt: w.createdAt })
+      .select({ id: w.id, state: w.state, at: workAt(q), createdAt: w.createdAt })
       .from(w)
       .where(inWindow)
       .orderBy(asc(w.createdAt), asc(w.id)),
@@ -169,6 +170,7 @@ export function* startupItemsSteps(
   );
   return items.map((item) => ({
     state: item.state,
+    at: item.at,
     createdAt: item.createdAt,
     receivedAt: received.get(item.id) ?? null,
     acknowledgedAt: acknowledged.get(item.id) ?? null,

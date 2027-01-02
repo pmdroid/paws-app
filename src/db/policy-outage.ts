@@ -1,3 +1,4 @@
+import { isAtSql } from "./work-at";
 import { and, count, eq, sql } from "drizzle-orm";
 import type { PolicyOutageReason } from "../core";
 import { repositoryIdSql } from "./repository-id";
@@ -64,7 +65,7 @@ export function* policyOutageAlertFactsSteps(q: Q) {
       .leftJoin(repo, eq(sql`lower(${repositoryIdSql(repo)})`, sql`lower(${outage.repository})`))
       .leftJoin(
         item,
-        and(eq(item.id, repo.itemId), eq(item.state, "queued"), eq(item.cancelRequested, 0)),
+        and(eq(item.id, repo.itemId), isAtSql(q, item, "slot"), eq(item.cancelRequested, 0)),
       )
       .groupBy(outage.repository, outage.startedAt, outage.error, outage.reason, outage.path),
   );

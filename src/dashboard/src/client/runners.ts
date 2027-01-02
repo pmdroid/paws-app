@@ -1,3 +1,4 @@
+import { isAt } from "../work-place";
 import type { RunnerStatus } from "../../../core";
 import type { ViewStatus } from "./issue-tracker";
 import { createElement } from "react";
@@ -1243,10 +1244,7 @@ export function createRunners(report?: (value: ViewStatus) => void) {
       allowance = issueVmListing?.allowance?.limit ?? allowance;
       if (current !== generation) return;
       work = issues;
-      queued =
-        target === null
-          ? (issues?.filter((w) => w.state === "queued" && !w.workState) ?? null)
-          : null;
+      queued = target === null ? (issues?.filter((w) => isAt(w, "slot")) ?? null) : null;
       runners = listedRunners(list.runners);
       loaded = true;
       serverVersion = list.serverVersion ?? null;

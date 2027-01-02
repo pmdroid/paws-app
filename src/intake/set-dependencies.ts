@@ -1,4 +1,4 @@
-import { IN_FLIGHT_ITEM_STATES, isTerminalWorkItemState, type WorkItemState } from "../core";
+import { isOver, isAt, UNDER_WAY, saidOf, type Said } from "../core";
 import {
   auditWorkspaceAccessSteps,
   bumpWorkRelationsVersionSteps,
@@ -26,7 +26,6 @@ import {
 import { leaveFlowSteps } from "../issue-flows";
 import { blockingIssuesSteps } from "./readiness";
 
-const ACTIVE_STATES: ReadonlySet<WorkItemState> = new Set([...IN_FLIGHT_ITEM_STATES, "planning"]);
 const itemRefs = (ids: readonly string[]) => ids.map((ref) => ({ kind: ITEM_DEPENDENCY, ref }));
 
 export const MAX_WORK_DEPENDENCIES = 20;
@@ -47,7 +46,7 @@ export type SetWorkDependenciesInput = {
 };
 
 export type SetWorkDependenciesResult =
-  | { ok: true; itemId: string; blockers: { key: string; state: WorkItemState }[] }
+  | { ok: true; itemId: string; blockers: (Said & { key: string })[] }
   | { ok: false; reason: WorkDependenciesRefusal };
 
 export function* setWorkDependenciesSteps(
@@ -68,7 +67,7 @@ export function* setWorkDependenciesSteps(
   if (!visible(target) || (target.startedBy ?? target.proposedBy) !== input.userId)
     return { ok: false, reason: "not_found" };
   if (!native(target)) return { ok: false, reason: "managed_relation" };
-  if (isTerminalWorkItemState(target.state)) return { ok: false, reason: "work_finished" };
+  if (isOver(target)) return { ok: false, reason: "work_finished" };
   if (wanted.includes(input.key)) return { ok: false, reason: "dependency_cycle" };
   const blockers = wanted.map((key) => found.get(key));
   if (!blockers.every(visible)) return { ok: false, reason: "not_found" };
@@ -99,7 +98,7 @@ export function* setWorkDependenciesSteps(
   return {
     ok: true,
     itemId: target.itemId,
-    blockers: blockers.map(({ key, state }) => ({ key, state })),
+    blockers: blockers.map((blocker) => ({ key: blocker.key, ...saidOf(blocker) })),
   };
 }
 
@@ -143,7 +142,7 @@ const native = (item: Pick<KeyedWorkItem, "linearIssueId" | "issueProvider">) =>
 
 function* workWaitsSteps(q: Q, itemId: string): Steps<boolean> {
   const item = yield* getWorkItemSteps(q, itemId);
-  return item?.state === "proposed" && (yield* openFlowSteps(q, itemId)) !== null;
+  return isAt(item, "start") && (yield* openFlowSteps(q, itemId)) !== null;
 }
 
 function* relationsResultSteps(q: Q, input: SetWorkRelationsInput): Steps<SetWorkRelationsResult> {
@@ -167,8 +166,8 @@ function* relationsResultSteps(q: Q, input: SetWorkRelationsInput): Steps<SetWor
   if (item.issue !== null || item.linearIssueId !== null)
     return { ok: false, reason: "managed_relation" };
   if (start.version !== input.version) return { ok: false, reason: "stale_version" };
-  if (isTerminalWorkItemState(item.state)) return { ok: false, reason: "work_finished" };
-  if (ACTIVE_STATES.has(item.state)) return { ok: false, reason: "unsafe_change" };
+  if (isOver(item)) return { ok: false, reason: "work_finished" };
+  if (isAt(item, ...UNDER_WAY)) return { ok: false, reason: "unsafe_change" };
   if (wantedKeys.length > MAX_WORK_DEPENDENCIES)
     return { ok: false, reason: "too_many_dependencies" };
 

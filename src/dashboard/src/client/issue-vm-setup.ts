@@ -1,10 +1,12 @@
+import { isAt } from "../work-place";
 import type {
-  ItemState,
   StatusIssueVm,
+  StatusPlace,
   StatusIssueVmAttempt,
   StatusItem,
   StatusRun,
 } from "../contract";
+import type { Mark } from "./ui/design";
 import { durationLabel, esc, utcClock } from "./format";
 import { detailGlyph } from "./issue-detail";
 import { issueVmPhaseLabel, issueVmProviderLabel } from "./issue-vms";
@@ -36,7 +38,7 @@ export interface IssueVmAttemptView {
   runner: string | null;
   host: string | null;
   label: string;
-  tone: ItemState;
+  tone: Mark;
   failure: string | null;
   steps: IssueVmStep[];
 }
@@ -49,22 +51,12 @@ export interface IssueVmSetupView {
   attempts: IssueVmAttemptView[];
 }
 
-type SetupInput = Pick<StatusItem, "state"> & {
+type SetupInput = StatusPlace & {
   issueVm?: StatusIssueVm | undefined;
   attempts: readonly StatusIssueVmAttempt[];
   run: Pick<StatusRun, "startedAt"> | undefined;
   generatedAt: string;
 };
-
-const ENDED_ITEM_STATES: readonly ItemState[] = ["completed", "merged", "stopped", "needs_human"];
-const AGENT_STATES: readonly ItemState[] = [
-  "running",
-  "verifying",
-  "awaiting_input",
-  "merge_queue",
-  "completed",
-  "merged",
-];
 
 const ACTIVE_STEP: Partial<Record<NonNullable<StatusIssueVm["phase"]>, IssueVmStepId>> = {
   waiting: "waiting",
@@ -142,7 +134,7 @@ const OPTIONAL: readonly IssueVmStepId[] = ["packages", "runner_install", "wakin
 function attemptSteps(
   attempt: StatusIssueVmAttempt,
   current: StatusIssueVm | undefined,
-  item: Pick<StatusItem, "state">,
+  item: StatusPlace,
   run: Pick<StatusRun, "startedAt"> | undefined,
   generatedAt: string,
 ): IssueVmStep[] {
@@ -160,7 +152,8 @@ function attemptSteps(
   const phase = live ? current.phase : undefined;
   const agentDone =
     agentAt !== null ||
-    (phase === "ready" && AGENT_STATES.includes(item.state)) ||
+    (phase === "ready" &&
+      isAt(item, "agent", "interrupted", "closeout", "answer", "delivery", "finished", "merged")) ||
     phase === "asleep" ||
     phase === "sleeping" ||
     phase === "waking";
@@ -213,12 +206,12 @@ function attemptSteps(
 function attemptTone(
   attempt: StatusIssueVmAttempt,
   current: StatusIssueVm | undefined,
-): [ItemState, string] {
+): [Mark, string] {
   if (attempt.state === "failed") return ["needs_human", "Failed"];
   if (attempt.state === "deleted") return ["stopped", "Removed"];
   if (current?.phase && attempt.endedAt === null) {
     const label = issueVmPhaseLabel(current.phase);
-    const tone: ItemState =
+    const tone: Mark =
       current.phase === "ready"
         ? "running"
         : current.phase === "online" || current.phase === "waiting"
@@ -283,7 +276,7 @@ export function issueVmSetupView(input: SetupInput): IssueVmSetupView | null {
     });
   }
   const failedCount = attempts.filter((attempt) => attempt.state === "failed").length;
-  const ended = ENDED_ITEM_STATES.includes(input.state);
+  const ended = isAt(input, "finished", "merged", "resume", "cancelled", "retry");
   const shownLatest = views.at(-1)!;
   const latestFailed = latest?.state === "failed" && !waiting;
   const replacement =
@@ -312,7 +305,7 @@ export function issueVmSetupView(input: SetupInput): IssueVmSetupView | null {
 }
 
 function stepRow(step: IssueVmStep): string {
-  const glyph: ItemState =
+  const glyph: Mark =
     step.state === "done"
       ? "merged"
       : step.state === "failed"
@@ -389,7 +382,7 @@ export interface IssueVmPhaseRow {
   ms: number | null;
 }
 
-type IssueStatus = { kind: "failed" | "waiting" | "working"; glyph: ItemState; label: string };
+type IssueStatus = { kind: "failed" | "waiting" | "working"; glyph: Mark; label: string };
 
 export interface IssueVmPageView {
   index: number;
@@ -471,11 +464,11 @@ export function issueVmPageView(input: PageInput): IssueVmPageView | null {
     : failed
       ? Math.max(1, recorded)
       : ((issueVm?.phase ? PHASE_INDEX[issueVm.phase] : undefined) ?? Math.max(1, recorded));
-  const queued = input.timeline?.findLast((event) => event.to === "queued")?.at ?? null;
+  const queued = input.timeline?.findLast((event) => event.to === "slot")?.at ?? null;
   const previous = attempts.at(waiting ? -1 : -2);
   const firstQueued = latest
     ? (input.timeline?.findLast(
-        (event) => event.to === "queued" && Date.parse(event.at) <= Date.parse(latest.requestedAt),
+        (event) => event.to === "slot" && Date.parse(event.at) <= Date.parse(latest.requestedAt),
       )?.at ?? null)
     : null;
   starts[0] = waiting
@@ -569,7 +562,7 @@ export function issueVmPageView(input: PageInput): IssueVmPageView | null {
             .map(([at, text]) => `${clock(at)} UTC  ${text}`),
         }
       : null;
-  const glyph: ItemState = failed
+  const glyph: Mark = failed
     ? "needs_human"
     : index === 7
       ? "merged"
@@ -622,7 +615,7 @@ export function issueVmPageView(input: PageInput): IssueVmPageView | null {
   };
 }
 
-const ROW_GLYPH: Record<IssueVmPhaseStatus, ItemState> = {
+const ROW_GLYPH: Record<IssueVmPhaseStatus, Mark> = {
   done: "merged",
   in_progress: "running",
   waiting: "queued",

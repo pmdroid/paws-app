@@ -1,19 +1,7 @@
-import {
-  and,
-  asc,
-  desc,
-  eq,
-  inArray,
-  isNotNull,
-  isNull,
-  lt,
-  ne,
-  notInArray,
-  or,
-  sql,
-} from "drizzle-orm";
+import { isAtSql } from "./work-at";
+import { not, and, asc, desc, eq, inArray, isNotNull, isNull, lt, ne, or, sql } from "drizzle-orm";
 import { z } from "zod";
-import { TERMINAL_WORK_ITEM_STATES, type PluginKind } from "../core";
+import { OVER, type PluginKind } from "../core";
 import { journalCaught } from "../journal";
 import type { Q, Steps } from "./db";
 import { githubConnectionSteps } from "./github-oauth";
@@ -226,7 +214,7 @@ export function* pluginInUseSteps(q: Q, kind: string, pluginId: string): Steps<b
           .leftJoin(c, eq(c.repository, sql`lower(${b.owner} || '/' || ${b.repo})`))
           .where(
             and(
-              notInArray(w.state, [...TERMINAL_WORK_ITEM_STATES, "failed"]),
+              not(isAtSql(q, w, ...OVER, "retry")),
               sql`${c.summary}->'stages' @> jsonb_build_array(${pluginId}::text)`,
             ),
           )

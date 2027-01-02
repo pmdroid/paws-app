@@ -31,7 +31,7 @@ const issue = (id: string, title: string, agent: string): IssueListItem => ({
   id,
   title,
   agent,
-  state: "queued",
+  ...{ state: "open", reason: null, step: "implement", turnWaits: true },
   project: null,
   blockers: [],
   status: workStatus({ means: "not_started", line: "Not started" }),

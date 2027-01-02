@@ -1,6 +1,6 @@
 import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import { type Db, type Q, type Steps } from "./db";
-import { JOB_KIND, type Checkpoint, type StartupDecision } from "../core";
+import { isAt, JOB_KIND, type Checkpoint, type StartupDecision } from "../core";
 import {
   applyWorkItemEventSteps,
   getWorkItemSteps,
@@ -71,7 +71,7 @@ function* applyResumeSteps(
   runAt: number,
   reattach: boolean,
 ): Steps<boolean> {
-  if (!reattach && (item.state === "running" || item.state === "verifying")) {
+  if (!reattach && isAt(item, "agent", "closeout")) {
     yield* applyWorkItemEventSteps(q, item.id, "lease_expired");
   }
   if (!reattach) yield* markResumedSteps(q, item.id, now);
@@ -103,8 +103,7 @@ function* applyResumeSteps(
 }
 
 function* applyAskRestartSteps(q: Q, item: WorkItemRecord, now: number): Steps<boolean> {
-  if (item.state === "running" || item.state === "verifying")
-    yield* applyWorkItemEventSteps(q, item.id, "lease_expired");
+  if (isAt(item, "agent", "closeout")) yield* applyWorkItemEventSteps(q, item.id, "lease_expired");
   const held = (yield* getWorkItemSteps(q, item.id)) ?? item;
   yield* holdRestartSteps(q, held, now);
   if (yield* restartQuestionStandsSteps(q, held)) return false;
@@ -129,7 +128,7 @@ function* applyReverifySteps(
   if (item.checkpoint?.phase === "merge_queue") {
     yield* saveCheckpointSteps(q, item.id, { ...item.checkpoint, phase: "verifying" });
   }
-  if (item.state === "merge_queue") yield* applyWorkItemEventSteps(q, item.id, "lease_expired");
+  if (isAt(item, "delivery")) yield* applyWorkItemEventSteps(q, item.id, "lease_expired");
   const refreshed = (yield* getWorkItemSteps(q, item.id)) ?? item;
   return (yield* enqueueJobOnceSteps(q, {
     queue: JOB_KIND.reverify,

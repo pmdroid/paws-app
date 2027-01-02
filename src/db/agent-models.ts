@@ -1,3 +1,4 @@
+import { isAtSql } from "./work-at";
 import { requireAgentId } from "./agent-id";
 import {
   and,
@@ -114,7 +115,7 @@ export function* issueVmModelTargetsSteps(q: Q, runnerId?: string) {
           inArray(v.state, ["creating", "awake"]),
           or(
             and(isNotNull(v.executionId), isNull(v.releasedAt)),
-            and(inArray(item.state, ["queued", "running"]), eq(item.cancelRequested, 0)),
+            and(isAtSql(q, item, "slot", "agent"), eq(item.cancelRequested, 0)),
           ),
         ),
       )

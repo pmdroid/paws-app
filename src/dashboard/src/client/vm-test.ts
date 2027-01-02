@@ -4,7 +4,7 @@ import { journalCaught } from "../journal";
 import { readCsrfToken } from "./csrf";
 import { durationLabel, esc, httpsHref } from "./format";
 import { issueVmPhaseLabel, issueVmProviderLabel } from "./issue-vms";
-import type { ItemState } from "../contract";
+import type { Mark } from "./ui/design";
 import { settingsStatus } from "./settings-markup";
 import { settingsAreEditable } from "./settings-pages";
 import { renderMarkup } from "./theme";
@@ -52,7 +52,7 @@ type DebugResult = {
   } | null;
 };
 
-const PHASE_STATES: Readonly<Record<string, ItemState>> = {
+const PHASE_STATES: Readonly<Record<string, Mark>> = {
   waiting: "queued",
   asleep: "stopped",
   failed: "needs_human",

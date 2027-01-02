@@ -1,3 +1,4 @@
+import { isAt } from "../work-place";
 import {
   useEffect,
   useState,
@@ -173,7 +174,7 @@ function savedOrder(): Order {
 function destination(item: OverviewIssue | undefined, action?: Action): Lane | undefined {
   if (!item || !action) return;
   if (action === "pause") return "paused";
-  return item.state === "queued" ? "waiting" : "active";
+  return isAt(item, "slot") ? "waiting" : "active";
 }
 
 function useActions(overview: OverviewResponse, enabled: boolean) {
@@ -183,10 +184,10 @@ function useActions(overview: OverviewResponse, enabled: boolean) {
       enabled &&
       issue.workItemId &&
       issue.version !== undefined &&
-      (issue.workState === "paused" || ["queued", "running", "verifying"].includes(issue.state)),
+      isAt(issue, "resume", "slot", "agent", "interrupted", "closeout"),
   );
   function signature(item: OverviewIssue) {
-    return [item.workItemId, item.version, item.state, item.workState].join("/");
+    return [item.workItemId, item.version, item.state, item.reason].join("/");
   }
 
   useEffect(() => {
@@ -201,7 +202,7 @@ function useActions(overview: OverviewResponse, enabled: boolean) {
             signal: abort.signal,
           });
           const data = res.ok ? await res.json() : null;
-          const expected = item.workState === "paused" ? "resume" : "pause";
+          const expected = isAt(item, "resume") ? "resume" : "pause";
           if (data?.available && Array.isArray(data.actions) && data.actions.includes(expected))
             action = expected;
         } catch (error) {

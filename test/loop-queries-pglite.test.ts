@@ -230,6 +230,7 @@ describeSharedPglite((store) => {
     await item(db, "first", {
       linearIssueId: "issue",
       branchName: "shared",
+      state: "queued",
     });
     await item(db, "second", {
       linearIssueId: "issue",
@@ -257,6 +258,7 @@ describeSharedPglite((store) => {
         id: "first",
         identifier: "first",
         state: "queued",
+        at: { step: "implement", turnWaits: true, interrupted: false },
         sessionKey: "session",
         organizationId: "org",
       },

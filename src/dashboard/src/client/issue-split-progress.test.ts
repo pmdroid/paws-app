@@ -3,13 +3,8 @@ import { Window } from "happy-dom";
 import { createElement, Fragment } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { fullStatusFixture, pageData, statusFixture, workStatus } from "../../test/fixtures";
-import type {
-  ItemState,
-  StatusQuestion,
-  StatusSplit,
-  StatusSplitChild,
-  StatusSplitDraft,
-} from "../contract";
+import { shown } from "../../test/place";
+import type { StatusQuestion, StatusSplit, StatusSplitChild, StatusSplitDraft } from "../contract";
 import { issueQuestions } from "./issue-questions";
 import { splitCard } from "./issue-split";
 import {
@@ -28,6 +23,7 @@ import {
 import { submitQuestionAnswer } from "./question-answer-submit";
 import { render } from "./render";
 import { themedMarkup } from "./theme";
+import type { Where } from "../work-place";
 
 const draft = (title: string, waitsFor: number[] = []): StatusSplitDraft => ({
   title,
@@ -57,7 +53,7 @@ const filed = (
 
 const child = (
   position: number,
-  state: ItemState | undefined,
+  where: Where | undefined,
   change: Partial<StatusSplitChild> = {},
 ): StatusSplitChild => {
   const identifier = `ENG-${201 + position}`;
@@ -66,13 +62,13 @@ const child = (
     identifier,
     url: `https://linear.app/acme/issue/${identifier}`,
     merged: false,
-    ...(state === undefined
+    ...(where === undefined
       ? {}
       : {
           path: `/dashboard/issues/${identifier}`,
-          state,
+          ...shown(where),
           questions: [],
-          status: statusFixture({ state, blockers: [] }),
+          status: statusFixture({ ...shown(where), blockers: [] }),
         }),
     ...change,
   };
@@ -109,10 +105,7 @@ const row = (html: string, index: number) =>
 
 test("a child that waits for its flow says so and links to its run", () => {
   const flow = { title: "Ask first", file: "default.yaml", why: "default" as const, waits: [] };
-  const split = filed([
-    child(0, "planning", { flow: { ...flow, run: "run-1" } }),
-    child(1, "queued"),
-  ]);
+  const split = filed([child(0, "start", { flow: { ...flow, run: "run-1" } }), child(1, "slot")]);
   expect(splitTally(split).kinds).toEqual(new Map([["flow", 1] as const, ["waiting", 1] as const]));
   const html = card(split);
   expect(html).toMatch(
@@ -125,7 +118,7 @@ test("a child that waits for its flow says so and links to its run", () => {
 
 describe("merged count and Done", () => {
   test("no child merged", () => {
-    const split = filed([child(0, "running"), child(1, "queued")]);
+    const split = filed([child(0, "agent"), child(1, "slot")]);
     const branch = splitBranch(split);
     expect(branch).toContain('data-split-merged="0" data-split-total="2"');
     expect(text(branch)).toContain("Split approved");
@@ -136,7 +129,7 @@ describe("merged count and Done", () => {
   test("one child merged", () => {
     const split = filed([
       child(0, "merged", { merged: true, mergedAt: "2026-12-21T21:52:00.000Z" }),
-      child(1, "verifying"),
+      child(1, "closeout"),
     ]);
     expect(splitTally(split)).toMatchObject({ total: 2, merged: 1 });
     expect(text(splitBranch(split))).toContain("1 of 2 merged");
@@ -174,7 +167,7 @@ describe("merged count and Done", () => {
   });
 
   test("an item that finished without a merge is not counted as merged", () => {
-    const split = filed([child(0, "completed")]);
+    const split = filed([child(0, "finished")]);
     expect(childProgress(split, 0)).toMatchObject({
       kind: "completed",
       label: "Completed",
@@ -185,7 +178,7 @@ describe("merged count and Done", () => {
 
 describe("children", () => {
   test("parallel children run side by side", () => {
-    const split = filed([child(0, "queued"), child(1, "queued")]);
+    const split = filed([child(0, "slot"), child(1, "slot")]);
     const html = card(split);
     expect(text(row(html, 0))).toContain("Runs in parallel.");
     expect(text(row(html, 1))).toContain("Runs in parallel.");
@@ -193,7 +186,7 @@ describe("children", () => {
   });
 
   test("failed and stopped children say so and stop their stages", () => {
-    const split = filed([child(0, "needs_human"), child(1, "stopped")]);
+    const split = filed([child(0, "retry"), child(1, "cancelled")]);
     const html = card(split);
     expect(text(row(html, 0))).toContain("Implementation Needs you Verification Not reached");
     expect(childProgress(split, 0)).toMatchObject({
@@ -209,7 +202,7 @@ describe("children", () => {
   });
 
   test("each child opens its own Paws page, without a tracker link", () => {
-    const html = card(filed([child(0, "running", { url: null })]));
+    const html = card(filed([child(0, "agent", { url: null })]));
     expect(row(html, 0)).toMatch(/href="[^"]*\/issues\/ENG-201">/);
     expect(text(row(html, 0))).toContain("ENG-201 Build it · Running Open issue →");
     expect(row(html, 0)).not.toContain("linear.app");
@@ -227,7 +220,7 @@ describe("children", () => {
   test("a downstream child stays blocked until its dependency merges, naming it", () => {
     const drafts = [draft("Move the reader"), draft("Move the writer", [0])];
     const status = workStatus({ means: "waiting", line: "Waiting for ENG-201" });
-    const waiting = filed([child(0, "running"), child(1, "queued", { status })], drafts);
+    const waiting = filed([child(0, "agent"), child(1, "slot", { status })], drafts);
     expect(childProgress(waiting, 1)).toMatchObject({
       kind: "blocked",
       label: "Waiting for ENG-201",
@@ -239,10 +232,10 @@ describe("children", () => {
       "Execution Sequential Dependencies ENG-202 waits for ENG-201. Paws starts it when that change merges.",
     );
 
-    const recording = filed([child(0, "merged"), child(1, "queued")], drafts);
+    const recording = filed([child(0, "merged"), child(1, "slot")], drafts);
     expect(childProgress(recording, 1).kind).toBe("blocked");
 
-    const unblocked = filed([child(0, "merged", { merged: true }), child(1, "queued")], drafts);
+    const unblocked = filed([child(0, "merged", { merged: true }), child(1, "slot")], drafts);
     expect(childProgress(unblocked, 1)).toMatchObject({ kind: "waiting", waitsOn: [] });
     expect(text(row(card(unblocked), 1))).toContain("Waited for ENG-201, now merged.");
   });
@@ -257,8 +250,8 @@ describe("children", () => {
 describe("children's questions", () => {
   test("several open questions show above the list, each naming its child", () => {
     const split = filed([
-      child(0, "awaiting_input", { questions: [question("q-a", "ENG-201")] }),
-      child(1, "awaiting_input", {
+      child(0, "answer", { questions: [question("q-a", "ENG-201")] }),
+      child(1, "answer", {
         questions: [question("q-b", "ENG-202"), question("q-c", "ENG-202")],
       }),
     ]);
@@ -284,14 +277,14 @@ describe("children's questions", () => {
         decisions: ["continue", "stop"],
       } as unknown as StatusQuestion["linkAsk"],
     });
-    const html = card(filed([child(0, "awaiting_input", { questions: [ask] })]));
+    const html = card(filed([child(0, "answer", { questions: [ask] })]));
     expect(html).not.toContain('data-question-answer="q-limit"');
     expect(html).toMatch(/href="[^"]*\/issues\/ENG-201#[^"]+"/);
   });
 
   test("a typed draft survives a repaint and shows on the child's own page", () => {
     const ask = question("q-draft", "ENG-201");
-    const split = filed([child(0, "awaiting_input", { questions: [ask] })]);
+    const split = filed([child(0, "answer", { questions: [ask] })]);
     setQuestionAnswerDraft("q-draft", "Keep the reader's, and drop the writer's copy");
     card(split);
     expect(card(split)).toContain(
@@ -304,12 +297,12 @@ describe("children's questions", () => {
 
   test("a question answered elsewhere keeps the unsent reply on the parent", () => {
     const ask = question("q-elsewhere", "ENG-201");
-    const split = filed([child(0, "awaiting_input", { questions: [ask] })]);
+    const split = filed([child(0, "answer", { questions: [ask] })]);
     card(split);
     setQuestionAnswerDraft("q-elsewhere", "Keep the writer's");
     const after = card({
       ...split,
-      children: [child(0, "running", { questions: [] })],
+      children: [child(0, "agent", { questions: [] })],
     });
     expect(after).toContain('data-closed-question="q-elsewhere"');
     expect(text(after)).toContain("This question closed before your reply was sent.");
@@ -319,10 +312,10 @@ describe("children's questions", () => {
 
   test("a sent reply shows on the parent and on the child's page once its question closes", () => {
     const ask = question("q-sent", "ENG-201");
-    const split = filed([child(0, "awaiting_input", { questions: [ask] })]);
+    const split = filed([child(0, "answer", { questions: [ask] })]);
     card(split);
     setQuestionAnswerSent("q-sent", "Keep the reader's");
-    const answered = { ...split, children: [child(0, "running", { questions: [] })] };
+    const answered = { ...split, children: [child(0, "agent", { questions: [] })] };
     expect(text(card(answered))).toContain(
       "Reply sent to ENG-201 Which cache does ENG-201 keep? Keep the reader",
     );
@@ -337,11 +330,11 @@ describe("children's questions", () => {
 describe("the parent issue page", () => {
   const parent = (split: StatusSplit, mode?: "simple" | "detailed") => {
     const data = pageData(fullStatusFixture(), { view: "issues", id: "ENG-102" });
-    data.issue!.issue.state = "completed";
+    Object.assign(data.issue!.issue, shown("finished"));
     data.issue!.issue.status =
       split.closedAt === null
         ? workStatus({ means: "waiting", line: "Waiting for its sub-issues" })
-        : statusFixture({ state: "completed", blockers: [] });
+        : statusFixture({ ...shown("finished"), blockers: [] });
     data.issue!.questions = [];
     data.issue!.split = split;
     return render({
@@ -355,7 +348,7 @@ describe("the parent issue page", () => {
 
   for (const mode of ["simple", "detailed", undefined] as const)
     test(`waits for open sub-issues instead of showing Done (${mode ?? "legacy"} view)`, () => {
-      const html = parent(filed([child(0, "running"), child(1, "merged", { merged: true })]), mode);
+      const html = parent(filed([child(0, "agent"), child(1, "merged", { merged: true })]), mode);
       expect(text(html)).toContain("Waiting for its sub-issues");
       if (mode) {
         expect(html).not.toContain('data-issue-status="done"');
@@ -371,7 +364,7 @@ describe("the parent issue page", () => {
 
   test("a child's question leads the parent's page", () => {
     const html = parent(
-      filed([child(0, "awaiting_input", { questions: [question("q-next", "ENG-201")] })]),
+      filed([child(0, "answer", { questions: [question("q-next", "ENG-201")] })]),
       "simple",
     );
     expect(html).toContain('data-issue-status="waiting"');
@@ -383,7 +376,7 @@ describe("the parent issue page", () => {
 
   test("the family page goes through the dashboard's markup renderer", () => {
     const html = parent(
-      filed([child(0, "merged", { merged: true }), child(1, "verifying")]),
+      filed([child(0, "merged", { merged: true }), child(1, "closeout")]),
       "detailed",
     );
     const themed = renderToStaticMarkup(createElement(Fragment, null, themedMarkup(html)));
@@ -412,7 +405,7 @@ describe("the sub-issue page", () => {
     },
     draft("Save the edit", [0]),
   ];
-  const parentSplit = filed([child(0, "running"), child(1, "queued")], drafts);
+  const parentSplit = filed([child(0, "agent"), child(1, "slot")], drafts);
 
   test("names its parent, its draft and the sub-issue it waits for", () => {
     const first = {
@@ -502,8 +495,8 @@ describe("replying to a child", () => {
   test("the reply posts once to the targeted child's question through the answer route", async () => {
     const run = crypto.randomUUID();
     const split = filed([
-      child(0, "awaiting_input", { questions: [question(`q-first-${run}`, "ENG-201")] }),
-      child(1, "awaiting_input", { questions: [question(`q-second-${run}`, "ENG-202")] }),
+      child(0, "answer", { questions: [question(`q-first-${run}`, "ENG-201")] }),
+      child(1, "answer", { questions: [question(`q-second-${run}`, "ENG-202")] }),
     ]);
     window.document.body.innerHTML = card(split);
     const form = window.document.querySelector('form[data-split-question-child="ENG-202"]')!;

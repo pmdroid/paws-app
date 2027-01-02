@@ -1,3 +1,4 @@
+import { shown } from "../../src/dashboard/test/place";
 import { fullStatusFixture, issueResource } from "../../src/dashboard/test/fixtures";
 import { statusApi, type Screen } from "./screen";
 
@@ -55,7 +56,8 @@ function api(answer: unknown): Record<string, unknown> {
   const full = fullStatusFixture();
   const item = full.items.find((entry) => entry.id === ID)!;
   Object.assign(item, {
-    ...{ title: "Print a label for each shelf", state: "completed", pr: null, blockers: [] },
+    ...{ title: "Print a label for each shelf", pr: null, blockers: [] },
+    ...shown("finished"),
   });
   const resource = issueResource(full, ID);
   return {

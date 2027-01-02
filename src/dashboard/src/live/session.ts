@@ -1,4 +1,4 @@
-import type { WorkBrief } from "../../../core";
+import { isAt, isOver, type WorkAt, type WorkBrief, type WorkItemState } from "../../../core";
 import {
   itemMirroredSteps,
   itemQuestionRowsSteps,
@@ -16,7 +16,6 @@ import {
 import type { StatusSessionTimeline } from "../contract";
 
 const QUESTION_STATUSES = new Set(["queued", "open", "answered"]);
-const TERMINAL = new Set(["completed", "merged", "cancelled"]);
 const iso = (at: number) => new Date(at).toISOString();
 
 export function isPawsSession(item: Parameters<typeof sessionTimelineSteps>[1]) {
@@ -29,7 +28,8 @@ export function* sessionTimelineSteps(
     id: string;
     sessionKey: string | null;
     linearIssueId: string | null;
-    state: string;
+    state: WorkItemState;
+    at: WorkAt | null;
     issue?: { provider: string } | null;
     brief?: WorkBrief | null;
   },
@@ -42,14 +42,14 @@ export function* sessionTimelineSteps(
     ? own
     : // Why: Paws' own notices have no author, and the page would show them under the agent's name.
       own.filter((entry) => entry.author !== null);
-  const finished = TERMINAL.has(item.state);
+  const finished = isOver(item);
   // Invariant: A dismissed proposal is terminal but never started: it has no finished session to continue.
   const start = finished ? yield* workStartSteps(q, item.id) : null;
   // Invariant: A merged change has reached its issue, so work of an issue ends there.
   const startable =
     finished &&
     (start === null || start.startedAt !== null) &&
-    (item.state !== "merged" || issue === null);
+    (!isAt(item, "merged") || issue === null);
   const questions = yield* itemQuestionRowsSteps(q, item.id);
   const delivery = yield* questionDeliverySteps(
     q,

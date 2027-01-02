@@ -182,7 +182,7 @@ describe("the split proposal on the parent issue", () => {
         url: "https://linear.app/acme/issue/ENG-2",
         merged: false,
         path: "/dashboard/issues/ENG-2",
-        state: "queued",
+        ...{ state: "open", reason: null, step: "implement", turnWaits: true },
         status: expect.objectContaining({ means: "waiting" }),
         questions: [],
       },
@@ -248,7 +248,7 @@ describe("the split proposal on the parent issue", () => {
     });
     const issue = await detail(db, "ENG-1");
     const [filedChild] = issue.split!.children;
-    expect(filedChild).toMatchObject({ identifier: "ENG-2", state: "awaiting_input" });
+    expect(filedChild).toMatchObject({ identifier: "ENG-2", state: "waiting", reason: "answer" });
     expect(filedChild!.questions!.map((entry) => [entry.id, entry.itemId])).toEqual([
       ["q-child", "ENG-2"],
     ]);

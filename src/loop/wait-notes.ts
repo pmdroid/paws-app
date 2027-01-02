@@ -1,4 +1,4 @@
-import { JOB_KIND, RunnerModelUnavailable } from "../core";
+import { isAt, JOB_KIND, RunnerModelUnavailable } from "../core";
 import {
   getWorkItemSteps,
   hasOpenItemJobSteps,
@@ -35,7 +35,7 @@ export async function noteWaits(
   for (const id of blocked)
     await state.store.transaction(function* (q) {
       const item = yield* getWorkItemSteps(q, id, true);
-      if (item?.state === "queued" && !item.cancelRequested)
+      if (item && isAt(item, "slot") && !item.cancelRequested)
         yield* askStoppedBlockersSteps(q, item, state.now(), origin);
     });
 
@@ -67,7 +67,7 @@ export async function noteQueued(
   for (const id of itemIds)
     await state.store.transaction(function* (q) {
       const item = yield* getWorkItemSteps(q, id);
-      if (!item || item.state !== "queued" || item.cancelRequested) return;
+      if (!item || !isAt(item, "slot") || item.cancelRequested) return;
       if (yield* hasOpenItemJobSteps(q, JOB_KIND.start, item.id)) return;
       yield* queuedNoticeSteps(q, item.id, now);
     });

@@ -1,6 +1,6 @@
+import { isAt } from "../work-place";
 import type {
   IssueDetailResponse,
-  ItemState,
   StatusQuestion,
   StatusSplit,
   StatusSplitChild,
@@ -11,7 +11,7 @@ import { detailGlyph } from "./issue-detail";
 import { flowHref, waitText } from "./issue-flow";
 import { closedQuestionNotices, trackQuestions, questionOptions } from "./issue-questions";
 import { MEANING, statusLine } from "./meaning";
-import type { GlyphState } from "./ui/design";
+import type { GlyphState, Mark } from "./ui/design";
 import { LINK_ASK_ACTIONS, LINK_ASK_ANCHORS } from "./link-ask";
 import {
   questionAnswerDraft,
@@ -145,68 +145,35 @@ export function childProgress(split: StatusSplit, position: number): ChildProgre
       ...(says ?? { label: "Merged", glyph: "merged" }),
       stages: stagesAt(3, ""),
     };
-  const state = child.state;
-  if (state === undefined || !says) {
+  if (child.state === undefined || !says) {
     if (waitsOn.length) return blocked();
     return { ...base, kind: "unseen", label: "Filed", glyph: "queued", stages: [] };
   }
   const own = { ...base, ...says };
   const now = MEANING[child.status!.means].label;
-  if (state === "awaiting_input" || (child.questions?.length ?? 0) > 0)
+  if (isAt(child, "answer") || (child.questions?.length ?? 0) > 0)
     return {
       ...own,
       kind: "question",
-      stages: stagesAt(state === "verifying" ? 1 : state === "merge_queue" ? 2 : 0, now),
+      stages: stagesAt(isAt(child, "closeout") ? 1 : isAt(child, "delivery") ? 2 : 0, now),
     };
   if (child.flow) return { ...own, kind: "flow", label: waitText(child.flow), stages: [] };
-  switch (state) {
-    case "queued":
-    case "planning":
-      return waitsOn.length ? blocked() : { ...own, kind: "waiting", stages: stagesAt(-1, "") };
-    case "running":
-      return {
-        ...own,
-        kind: "working",
-        stages: stagesAt(0, now),
-      };
-    case "verifying":
-      return {
-        ...own,
-        kind: "checking",
-        stages: stagesAt(1, now),
-      };
-    case "merge_queue":
-      return {
-        ...own,
-        kind: "merging",
-        stages: stagesAt(2, now),
-      };
-    case "merged":
-      // Invariant: The item merged but the split has not recorded it yet: not done until it does.
-      return {
-        ...own,
-        kind: "merging",
-        stages: stagesAt(2, now),
-      };
-    case "completed":
-      return {
-        ...own,
-        kind: "completed",
-        stages: [...stagesAt(2, "", true).slice(0, 2), notMerged()],
-      };
-    case "stopped":
-      return {
-        ...own,
-        kind: "stopped",
-        stages: stagesAt(0, now, true),
-      };
-    case "needs_human":
-      return {
-        ...own,
-        kind: "failed",
-        stages: stagesAt(0, now, true),
-      };
-  }
+  if (isAt(child, "slot", "start"))
+    return waitsOn.length ? blocked() : { ...own, kind: "waiting", stages: stagesAt(-1, "") };
+  if (isAt(child, "closeout")) return { ...own, kind: "checking", stages: stagesAt(1, now) };
+  /* Invariant: The item merged but the split has not recorded it yet: not done until it does. */
+  if (isAt(child, "delivery", "merged"))
+    return { ...own, kind: "merging", stages: stagesAt(2, now) };
+  if (isAt(child, "finished"))
+    return {
+      ...own,
+      kind: "completed",
+      stages: [...stagesAt(2, "", true).slice(0, 2), notMerged()],
+    };
+  if (isAt(child, "resume", "cancelled"))
+    return { ...own, kind: "stopped", stages: stagesAt(0, now, true) };
+  if (isAt(child, "retry")) return { ...own, kind: "failed", stages: stagesAt(0, now, true) };
+  return { ...own, kind: "working", stages: stagesAt(0, now) };
 }
 
 function notMerged(): ChildStage {
@@ -405,7 +372,7 @@ function childQuestions(split: StatusSplit, tracker: string | null): string {
   return `<div class="issue-family-questions" data-split-questions="${entries.length}">${cards}${notices}</div>`;
 }
 
-function event(glyph: ItemState, title: string, text: string, at?: string): string {
+function event(glyph: Mark, title: string, text: string, at?: string): string {
   return `<li class="issue-family-event">${detailGlyph(glyph)}<b>${esc(title)}</b>${at ? `<time datetime="${esc(at)}">${esc(utcClock(at))}</time>` : ""}${text ? `<p>${esc(text)}</p>` : ""}</li>`;
 }
 

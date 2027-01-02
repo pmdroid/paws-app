@@ -1,12 +1,15 @@
 import { storedRow } from "./stored-row";
+import { workAt } from "./work-at";
 import { itemKeySql } from "./item-key";
 import { and, asc, eq, exists, inArray, isNotNull, isNull, ne, not, or, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import {
+  isAt,
   COMPLETE_WITHOUT_CHANGE,
   NOTHING_TO_PUBLISH_REASON,
   type Delivery,
   type WorkItemState,
+  type WorkAt,
 } from "../core";
 import { type Q } from "./db";
 import { jsonText } from "./json-text";
@@ -17,6 +20,7 @@ export type ItemDependencyTarget = {
   delegationId: string;
   key: string;
   state: WorkItemState;
+  at: WorkAt | null;
   cancelRequested: number;
   issue: DependencyNode | null;
 };
@@ -30,6 +34,7 @@ export function* readItemDependencyTargetSteps(q: Q, itemId: string) {
         delegationId: workItem.delegationId,
         key: itemKeySql(workItem),
         state: workItem.state,
+        at: workAt(q),
         cancelRequested: workItem.cancelRequested,
         issueProvider: workItem.issueProvider,
         issueExternalId: workItem.issueExternalId,
@@ -181,8 +186,8 @@ export function* landedItemBlockersSteps(q: Q, itemId: string) {
   const nodes = yield* listItemBlockerNodesSteps(q, { id: itemId });
   const found = yield* listDependencyBlockerItemsSteps(q, nodes, itemId);
   const landed = [...found.values()].flatMap((items) => {
-    const latest = items.findLast((item) => item.state !== "cancelled");
-    return latest?.state === "merged" || latest?.state === "completed" ? [latest.id] : [];
+    const latest = items.findLast((item) => !isAt(item, "cancelled"));
+    return latest && isAt(latest, "merged", "finished") ? [latest.id] : [];
   });
   if (landed.length === 0) return [];
   const rows = yield* q.all(

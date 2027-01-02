@@ -14,17 +14,15 @@ import {
 } from "./index";
 import { seed } from "../../test/pglite-fixtures";
 import { tempStore } from "../../test/pglite";
+import { setWork } from "../../test/place-work";
 
 type ItemChange = { state?: "merge_queue" | "running" | "verifying"; cancelRequested?: number };
 
-function updateItem(db: Db, id: string, change: ItemChange, bump = false) {
-  return seed(db, (q) =>
-    q.orm
-      .update(q.t.workItem)
-      .set({ ...change, ...(bump ? { version: sql`${q.t.workItem.version} + 1` } : {}) })
-      .where(eq(q.t.workItem.id, id)),
-  );
-}
+const updateItem = (db: Db, id: string, change: ItemChange, bump = false) =>
+  setWork(db, id, {
+    ...change,
+    ...(bump ? { version: sql`work_item.version + 1` } : {}),
+  });
 
 test("clearing a leased job's wait bookkeeping preserves its item-version fence and claim", async () => {
   const { db, close } = await tempStore();

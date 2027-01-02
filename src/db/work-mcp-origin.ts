@@ -1,6 +1,7 @@
-import { and, eq, inArray, isNotNull, isNull, notInArray, sql } from "drizzle-orm";
+import { isAtSql } from "./work-at";
+import { not, and, eq, inArray, isNotNull, isNull, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
-import { TERMINAL_WORK_ITEM_STATES } from "../core";
+import { OVER } from "../core";
 import type { Q, Steps } from "./db";
 import { traceWorkSteps } from "./person-merge";
 import { claimSettingSteps, readSettingSteps } from "./settings";
@@ -182,11 +183,7 @@ export function* unfinishedMcpWorkCountSteps(
       .innerJoin(g, eq(g.id, o.grantId))
       .innerJoin(w, eq(w.id, o.itemId))
       .where(
-        and(
-          eq(o.workspaceId, workspaceId),
-          eq(g.userId, userId),
-          notInArray(w.state, [...TERMINAL_WORK_ITEM_STATES]),
-        ),
+        and(eq(o.workspaceId, workspaceId), eq(g.userId, userId), not(isAtSql(q, w, ...OVER))),
       ),
   );
   return Number(row?.count ?? 0);

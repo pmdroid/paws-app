@@ -1,6 +1,7 @@
 import { freezeAcceptance } from "./acceptance";
 import { and, eq, exists, inArray, isNotNull, isNull, like, not, or, sql } from "drizzle-orm";
 import {
+  isAt,
   isIssueKey,
   isLocalRepository,
   LINEAR_PROVIDER,
@@ -27,6 +28,7 @@ import { resolveMcpStartRequestSteps } from "./mcp-start-requests";
 import type { workStart as workStartTable } from "./schema-pg";
 import { ITEM_DEPENDENCY } from "./task-blocks";
 import { itemVisibleWith } from "./visible-items";
+import { isAtSql, workAt } from "./work-at";
 
 export type WorkStartRecord = {
   itemId: string;
@@ -94,10 +96,10 @@ export function* bumpWorkRelationsVersionSteps(
       .update(workItem)
       .set({ version: sql`${workItem.version} + 1` })
       .where(eq(workItem.id, itemId))
-      .returning({ version: workItem.version, state: workItem.state }),
+      .returning({ version: workItem.version, state: workItem.state, at: workAt(q) }),
   );
   const next = bumped[0];
-  if (next && (next.state === "verifying" || next.state === "merge_queue")) {
+  if (next && isAt(next, "closeout", "delivery")) {
     const { job } = q.t;
     yield* q.exec(
       q.orm
@@ -214,7 +216,7 @@ export function* linkProposedWorkSteps(
       .where(
         and(
           eq(workItem.id, itemId),
-          eq(workItem.state, "proposed"),
+          isAtSql(q, workItem, "start"),
           isNull(workItem.issueExternalId),
         ),
       )
@@ -333,7 +335,7 @@ export function* reviseProposedWorkSteps(
           isNull(workStart.startedAt),
           ...(expectedVersion !== undefined ? [eq(workStart.version, expectedVersion)] : []),
           ...(actorAllowed !== undefined ? [actorAllowed] : []),
-          sql`EXISTS (SELECT 1 FROM ${workItem} WHERE ${workItem.id} = ${itemId} AND ${workItem.state} = 'proposed')`,
+          sql`EXISTS (SELECT 1 FROM ${workItem} WHERE ${workItem.id} = ${itemId} AND ${isAtSql(q, workItem, "start")})`,
         ),
       )
       .returning({ itemId: workStart.itemId }),
@@ -354,7 +356,7 @@ export function* reviseProposedWorkSteps(
             ? { proposedPriority: patch.proposedPriority }
             : {}),
         })
-        .where(and(eq(workItem.id, itemId), eq(workItem.state, "proposed")))
+        .where(and(eq(workItem.id, itemId), isAtSql(q, workItem, "start")))
         .returning({ id: workItem.id }),
     );
     if (updated.length === 0) return false;
@@ -408,7 +410,7 @@ export function* markWorkStartedSteps(
           eq(workStart.itemId, input.itemId),
           eq(workStart.version, input.version),
           isNull(workStart.startedAt),
-          sql`EXISTS (SELECT 1 FROM ${workItem} WHERE ${workItem.id} = ${input.itemId} AND ${workItem.state} = 'proposed')`,
+          sql`EXISTS (SELECT 1 FROM ${workItem} WHERE ${workItem.id} = ${input.itemId} AND ${isAtSql(q, workItem, "start")})`,
         ),
       )
       .returning({ itemId: workStart.itemId }),
@@ -422,7 +424,7 @@ export function* markWorkStartedSteps(
         ownerUserId: input.startedBy,
         acceptanceSnapshot: freezeAcceptance(input.brief),
       })
-      .where(and(eq(workItem.id, input.itemId), eq(workItem.state, "proposed"))),
+      .where(and(eq(workItem.id, input.itemId), isAtSql(q, workItem, "start"))),
   );
   return true;
 }
@@ -438,7 +440,7 @@ export function* claimProposedWorkSteps(q: Q, itemId: string, version?: number):
           eq(workStart.itemId, itemId),
           isNull(workStart.startedAt),
           ...(version !== undefined ? [eq(workStart.version, version)] : []),
-          sql`EXISTS (SELECT 1 FROM ${workItem} WHERE ${workItem.id} = ${itemId} AND ${workItem.state} = 'proposed')`,
+          sql`EXISTS (SELECT 1 FROM ${workItem} WHERE ${workItem.id} = ${itemId} AND ${isAtSql(q, workItem, "start")})`,
         ),
       )
       .returning({ itemId: workStart.itemId }),
@@ -461,7 +463,7 @@ export function* proposedWorkSteps(q: Q, workspaceId: string) {
       .where(
         and(
           eq(workStart.workspaceId, workspaceId),
-          eq(workItem.state, "proposed"),
+          isAtSql(q, workItem, "start"),
           isNull(workStart.startedAt),
           /* Invariant: The same rule as `unfinishedForm`. */
           or(

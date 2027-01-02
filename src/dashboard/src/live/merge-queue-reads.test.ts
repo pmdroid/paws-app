@@ -223,7 +223,7 @@ test("reports the merge phase and current CI checks across dashboard reads", asy
     logSource: null,
   });
   const detail = await provider.issue("PAS-4");
-  expect(detail?.issue).toMatchObject({ state: "merge_queue", mergePhase: "ci" });
+  expect(detail?.issue).toMatchObject({ state: "open", step: "pull_request", mergePhase: "ci" });
   expect(detail?.mergeQueue[0]?.ciWait).toEqual(ciWait);
   expect(overview.issues.find((issue) => issue.id === "PAS-4")?.ciWait).toEqual(ciWait);
   expect(entry("PAS-5").ciWait).toMatchObject({ checks: [], passed: 0, total: 0 });

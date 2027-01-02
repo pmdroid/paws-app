@@ -18,16 +18,30 @@ A connection gets `paws:work:write` or `paws:work:control` only when the client 
 
 Every connection can use these read-only tools:
 
-| Tool               | Answers                                                                                            |
-| ------------------ | -------------------------------------------------------------------------------------------------- |
-| `list_work`        | Work you can see, with its state, [status](#the-status-of-work) and proven execution               |
-| `get_work`         | One work item: intake, engine state and version, status with its steps, attempt, head and Closeout |
-| `get_work_events`  | A work item's state changes, restarts, questions and CI re-runs                                    |
-| `get_work_checks`  | Closeout's checks for each attempt, and GitHub's required CI                                       |
-| `get_capacity`     | Runner slots, online runners and agent account limits, as totals                                   |
-| `list_questions`   | Open questions on work you can see, oldest first                                                   |
-| `list_attachments` | The files of one work item, with a link on its page                                                |
-| `get_attachment`   | One file's details, and the start of a text file on work you started                               |
+| Tool               | Answers                                                                                                      |
+| ------------------ | ------------------------------------------------------------------------------------------------------------ |
+| `list_work`        | Work you can see, with [where it is](#where-work-is), its [status](#the-status-of-work) and proven execution |
+| `get_work`         | One work item: intake, where it is and its version, status with its steps, attempt, head and Closeout        |
+| `get_work_events`  | A work item's state changes, restarts, questions and CI re-runs                                              |
+| `get_work_checks`  | Closeout's checks for each attempt, and GitHub's required CI                                                 |
+| `get_capacity`     | Runner slots, online runners and agent account limits, as totals                                             |
+| `list_questions`   | Open questions on work you can see, oldest first                                                             |
+| `list_attachments` | The files of one work item, with a link on its page                                                          |
+| `get_attachment`   | One file's details, and the start of a text file on work you started                                         |
+
+### Where work is
+
+`engine` says where the work is. Use it to act, and `status` to tell someone about the work.
+
+| Field     | Holds                                                                                                     |
+| --------- | --------------------------------------------------------------------------------------------------------- |
+| `state`   | `open`, `waiting`, `done` or `cancelled`                                                                  |
+| `reason`  | Waiting work: `start`, `answer`, `resume` or `retry`. Done work: `merged` or `finished`. Otherwise `null` |
+| `step`    | The step of the workflow the work is at: `implement`, `closeout`, `pull_request` or `merge`               |
+| `since`   | When it got there                                                                                         |
+| `version` | The number that the tools below take as `expected_version`                                                |
+
+Each change that `get_work_events` lists names one place before it and one after it: `start`, `slot` (it waits for its turn), `agent`, `interrupted`, `closeout`, `delivery` (the pull request and the merge), `answer`, `resume`, `retry`, `merged`, `finished` or `cancelled`.
 
 ### The status of work
 

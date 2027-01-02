@@ -1,5 +1,11 @@
+import { OVER, statesAt } from "./states";
+
 export function delegationHasOpenWork(delegationIdSql: string): string {
-  return `EXISTS (SELECT 1 FROM work_item open_delegation WHERE open_delegation.delegation_id = ${delegationIdSql} AND open_delegation.state NOT IN ('completed', 'merged', 'cancelled'))`;
+  return `EXISTS (SELECT 1 FROM work_item open_delegation WHERE open_delegation.delegation_id = ${delegationIdSql} AND open_delegation.state NOT IN (${OVER.flatMap(
+    statesAt,
+  )
+    .map((state) => `'${state}'`)
+    .join(", ")}))`;
 }
 
 export function delegationIssueIdSql(item: string): string {

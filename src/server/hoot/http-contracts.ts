@@ -1,12 +1,15 @@
 import { z } from "zod";
-import { WORK_ITEM_STATES } from "../../core";
+import { WORK_LIVES, WORK_REASONS, WORK_STEPS } from "../../core";
 import { errorBody, route, type RouteContract } from "../../http-contract";
 
 const errors = { 400: errorBody, 401: errorBody, 404: errorBody, 405: errorBody, 503: errorBody };
 const work = z.object({
   item_id: z.string(),
   key: z.string(),
-  status: z.union([z.enum(WORK_ITEM_STATES).exclude(["proposed"]), z.literal("not_started")]),
+  /* Invariant: `not_started` is a proposal. Else these are the words of `saidOf`. */
+  status: z.enum([...WORK_LIVES, "not_started"]),
+  reason: z.enum(WORK_REASONS).nullable(),
+  step: z.enum(WORK_STEPS).nullable(),
   url: z.string(),
   /* Invariant: There when the work waits before its agent starts. `url` is the page where a person goes on. */
   waits: z.object({ message: z.string(), url: z.string().nullable() }).optional(),

@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { workIn } from "../../test/work-in";
 import { decideStartup } from "./recovery";
 import type { Checkpoint } from "./types";
 
@@ -13,7 +14,7 @@ describe("startup recovery", () => {
   test("resumes a running item once from its checkpoint", () => {
     expect(
       decideStartup({
-        itemState: "running",
+        work: workIn("running"),
         recoveryAttempts: 0,
         checkpoint: checkpoint("running"),
       }),
@@ -23,7 +24,7 @@ describe("startup recovery", () => {
   test("reattaches without spending the resume attempt while a runner still holds the work", () => {
     expect(
       decideStartup({
-        itemState: "recovering",
+        work: workIn("recovering"),
         recoveryAttempts: 1,
         checkpoint: checkpoint("running"),
         runnerHoldsWork: true,
@@ -39,14 +40,14 @@ describe("startup recovery", () => {
   test("re-verifies the recorded candidate of a verifying item nothing holds", () => {
     expect(
       decideStartup({
-        itemState: "verifying",
+        work: workIn("verifying"),
         recoveryAttempts: 0,
         checkpoint: checkpoint("verifying"),
       }),
     ).toEqual({ type: "reverify", resumed: true });
     expect(
       decideStartup({
-        itemState: "verifying",
+        work: workIn("verifying"),
         recoveryAttempts: 1,
         checkpoint: checkpoint("verifying"),
         sinceResumeMs: 1_000,
@@ -57,11 +58,11 @@ describe("startup recovery", () => {
   test("a verifying item without a recorded candidate resumes as before", () => {
     for (const saved of [null, { phase: "verifying" as const }, checkpoint("running")])
       expect(
-        decideStartup({ itemState: "verifying", recoveryAttempts: 0, checkpoint: saved }),
+        decideStartup({ work: workIn("verifying"), recoveryAttempts: 0, checkpoint: saved }),
       ).toEqual({ type: "resume", freshSession: true, checkpoint: saved });
     expect(
       decideStartup({
-        itemState: "recovering",
+        work: workIn("recovering"),
         recoveryAttempts: 0,
         checkpoint: checkpoint("verifying"),
       }),
@@ -71,7 +72,7 @@ describe("startup recovery", () => {
   test("re-verifies a verifying item whose runner still holds its Closeout work", () => {
     expect(
       decideStartup({
-        itemState: "verifying",
+        work: workIn("verifying"),
         recoveryAttempts: 1,
         checkpoint: checkpoint("verifying"),
         runnerHoldsWork: true,
@@ -82,7 +83,7 @@ describe("startup recovery", () => {
   test("asks whether to start again when the item was already resumed", () => {
     expect(
       decideStartup({
-        itemState: "recovering",
+        work: workIn("recovering"),
         recoveryAttempts: 1,
         checkpoint: checkpoint("verifying"),
       }),
@@ -92,7 +93,7 @@ describe("startup recovery", () => {
   test("resumes again when the earlier resume was long enough ago to rule out a crash loop", () => {
     expect(
       decideStartup({
-        itemState: "recovering",
+        work: workIn("recovering"),
         recoveryAttempts: 1,
         checkpoint: checkpoint("running"),
         sinceResumeMs: 45 * 60_000,
@@ -100,7 +101,7 @@ describe("startup recovery", () => {
     ).toEqual({ type: "resume", freshSession: true, checkpoint: checkpoint("running") });
     expect(
       decideStartup({
-        itemState: "recovering",
+        work: workIn("recovering"),
         recoveryAttempts: 1,
         checkpoint: checkpoint("running"),
         sinceResumeMs: 5 * 60_000,
@@ -109,23 +110,25 @@ describe("startup recovery", () => {
   });
 
   test("starts the item again without a checkpoint, once", () => {
-    expect(decideStartup({ itemState: "running", recoveryAttempts: 0, checkpoint: null })).toEqual({
+    expect(
+      decideStartup({ work: workIn("running"), recoveryAttempts: 0, checkpoint: null }),
+    ).toEqual({
       type: "resume",
       freshSession: true,
       checkpoint: null,
     });
     expect(
-      decideStartup({ itemState: "recovering", recoveryAttempts: 1, checkpoint: null }),
+      decideStartup({ work: workIn("recovering"), recoveryAttempts: 1, checkpoint: null }),
     ).toEqual({ type: "ask_restart" });
   });
 
   test("an item waiting in the merge queue keeps its place; one with an active run re-verifies", () => {
     expect(
-      decideStartup({ itemState: "merge_queue", recoveryAttempts: 0, checkpoint: null }),
+      decideStartup({ work: workIn("merge_queue"), recoveryAttempts: 0, checkpoint: null }),
     ).toEqual({ type: "keep_place", mergeCallInFlight: false });
     expect(
       decideStartup({
-        itemState: "merge_queue",
+        work: workIn("merge_queue"),
         recoveryAttempts: 0,
         checkpoint: checkpoint("merge_queue"),
         mergeCallInFlight: true,
@@ -133,7 +136,7 @@ describe("startup recovery", () => {
     ).toEqual({ type: "keep_place", mergeCallInFlight: true });
     expect(
       decideStartup({
-        itemState: "merge_queue",
+        work: workIn("merge_queue"),
         recoveryAttempts: 0,
         checkpoint: checkpoint("merge_queue"),
         runActive: true,
@@ -144,7 +147,7 @@ describe("startup recovery", () => {
   test("a re-verify of a queued item cut short by the restart starts again", () => {
     expect(
       decideStartup({
-        itemState: "verifying",
+        work: workIn("verifying"),
         recoveryAttempts: 0,
         checkpoint: checkpoint("merge_queue"),
       }),
@@ -154,7 +157,7 @@ describe("startup recovery", () => {
   test("leaves a parked question where it is", () => {
     expect(
       decideStartup({
-        itemState: "awaiting_input",
+        work: workIn("awaiting_input"),
         recoveryAttempts: 0,
         checkpoint: checkpoint("awaiting_input"),
       }),

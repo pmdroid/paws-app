@@ -1,3 +1,4 @@
+import { shown } from "../../src/dashboard/test/place";
 import type { Page } from "@playwright/test";
 import type {
   StatusQuestion,
@@ -79,7 +80,7 @@ const question: StatusQuestion = {
 function apiFor(value: StatusSplit): Record<string, unknown> {
   const full = fullStatusFixture();
   if (value.status === "asked") {
-    for (const entry of full.items) if (entry.id === ID) entry.state = "awaiting_input";
+    for (const entry of full.items) if (entry.id === ID) Object.assign(entry, shown("answer"));
     for (const run of full.runs) if (run.itemId === ID) run.state = "awaiting_input";
     full.questions.push(structuredClone(question));
   }

@@ -4,12 +4,12 @@ import type {
   EvidenceKind,
   EvidenceListResponse,
   EvidenceMetadataResponse,
-  ItemState,
   StatusEvidence,
   StatusEvidenceUpload,
   StatusRun,
   VerdictDecision,
 } from "../contract";
+import type { Mark } from "./ui/design";
 
 export type RunEvidenceSource = {
   runs: readonly StatusRun[];
@@ -153,7 +153,7 @@ export function evidenceSlot(data: RunEvidenceSource, runId: string): string {
     : "";
 }
 
-const VERDICTS: Record<VerdictDecision, [ItemState, string]> = {
+const VERDICTS: Record<VerdictDecision, [Mark, string]> = {
   accepted: ["merged", "Accepted"],
   rejected: ["needs_human", "Rejected"],
   exhausted: ["needs_human", "Out of attempts"],
@@ -168,7 +168,7 @@ function verdictGlyph(evidence: StatusEvidence): string {
   return statusGlyph({ state, label });
 }
 
-const UPLOADS: Record<StatusEvidenceUpload["state"], [ItemState, string]> = {
+const UPLOADS: Record<StatusEvidenceUpload["state"], [Mark, string]> = {
   waiting: ["queued", "Waiting to upload"],
   sending: ["running", "Uploading"],
   confirmed: ["merged", "Uploaded"],

@@ -91,7 +91,7 @@ describe("follow-ups on the issue page", () => {
         title: "Fix the cache",
         url: null,
         started: true,
-        state: "running",
+        ...{ state: "open", reason: null, step: "implement" },
         path: "/dashboard/issues/ENG-2",
         status: expect.objectContaining({ means: "unknown", code: "no_activity" }),
       },

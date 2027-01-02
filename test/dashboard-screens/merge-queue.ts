@@ -1,5 +1,6 @@
+import type { Where } from "../../src/dashboard/src/work-place";
+import { shown } from "../../src/dashboard/test/place";
 import type {
-  StatusItem,
   StatusMergeEntry,
   StatusMergeOutcome,
   StatusMergeSettings,
@@ -41,11 +42,11 @@ function build() {
     mergeQueue: [],
     mergeHistory: [],
   };
-  const add = (lane: Lane, id: string, title: string, pr: number, state: StatusItem["state"]) =>
+  const add = (lane: Lane, id: string, title: string, pr: number, where: Where) =>
     full.items.push({
       id,
       title,
-      state,
+      ...shown(where),
       agent: "Claude",
       assignee: lane.owner,
       owner: lane.owner,
@@ -64,7 +65,7 @@ function build() {
       [id, title, pr, minutes]: [string, string, number, number],
       entry: Partial<StatusMergeEntry> & Pick<StatusMergeEntry, "waitingFor">,
     ) {
-      add(lane, id, title, pr, "merge_queue");
+      add(lane, id, title, pr, "delivery");
       full.mergeQueue.push({
         position: null,
         itemId: id,
@@ -84,7 +85,7 @@ function build() {
       [id, title, pr, minutes]: [string, string, number, number],
       reason: StatusMergeOutcome["reason"] = null,
     ) {
-      add(lane, id, title, pr, reason ? "running" : "merged");
+      add(lane, id, title, pr, reason ? "agent" : "merged");
       full.mergeHistory!.push({
         itemId: id,
         repository: lane.repository,

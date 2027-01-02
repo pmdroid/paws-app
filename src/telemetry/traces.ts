@@ -8,6 +8,8 @@ import {
   type Db,
 } from "../db";
 import type { ItemTrace, MonitoringSettings, TraceSpan } from "../plugins";
+import { isAt, movesOf, whereOf, type Where, type Work } from "../core";
+import { placeOf } from "./items";
 import type { Telemetry } from "./telemetry";
 
 export const TRACES_EXPORT_JOB = "traces.export";
@@ -16,37 +18,38 @@ const TRACES_SINCE_KEY = "telemetry.traces.since";
 const BATCH = 50;
 const MAX_SPANS = 500;
 const HOUR_MS = 3_600_000;
-const STAGE_SPANS: Record<string, string> = {
-  queued: "paws.queue",
-  awaiting_input: "paws.question",
-  merge_queue: "paws.merge_queue",
+const STAGE_SPANS: Partial<Record<Where, string>> = {
+  slot: "paws.queue",
+  answer: "paws.question",
+  delivery: "paws.merge_queue",
 };
 
-type Item = { id: string; identifier: string; state: string; createdAt: number; endedAt: number };
+type Item = Work & { id: string; identifier: string; createdAt: number; endedAt: number };
 type Rows = ReturnType<typeof itemTraceRowsSteps> extends Generator<unknown, infer R> ? R : never;
 
 function wanted(settings: MonitoringSettings["traces"], item: Item, hash: string): boolean {
   if (settings.which === "all") return true;
   if (settings.which === "sample_25") return Number.parseInt(hash.slice(32, 40), 16) % 4 === 0;
-  if (item.state === "failed" || item.state === "cancelled") return true;
+  if (isAt(item, "retry", "cancelled")) return true;
   return item.endedAt - item.createdAt > settings.slowHours * HOUR_MS;
 }
 
 function children(item: Item, rows: Rows, withChecks: boolean): TraceSpan[] {
   const spans: TraceSpan[] = [];
-  const stage = (state: string, start: number, end: number) => {
-    const name = STAGE_SPANS[state];
+  const stage = (place: Where, start: number, end: number) => {
+    const name = STAGE_SPANS[place];
     if (name !== undefined && end > start) spans.push({ name, start, end, attributes: {} });
   };
-  let state = rows.events[0]?.fromState ?? item.state;
+  const moves = movesOf(rows.events);
+  let place = moves[0]?.from ?? whereOf(item);
   let since = item.createdAt;
-  for (const event of rows.events) {
-    if (event.toState === state) continue;
-    stage(state, since, event.at);
-    state = event.toState;
-    since = event.at;
+  for (const move of moves) {
+    if (move.to === place) continue;
+    stage(place, since, move.at);
+    place = move.to;
+    since = move.at;
   }
-  stage(state, since, item.endedAt);
+  stage(place, since, item.endedAt);
   for (const run of rows.runs)
     spans.push({
       name: "paws.run",
@@ -83,7 +86,7 @@ const rootOf = (item: Item): ItemTrace["root"] => ({
   attributes: {
     "paws.item.id": item.id,
     "paws.item.identifier": item.identifier,
-    "paws.item.state": item.state,
+    ...placeOf("paws.item.state", item),
   },
 });
 

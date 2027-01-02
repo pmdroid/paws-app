@@ -1,3 +1,4 @@
+import { isAt } from "../core";
 import {
   closeExpiredRunnerLeasesSteps,
   emitJobReady,
@@ -17,7 +18,7 @@ import {
 import { journal } from "../journal";
 import type { IssueVmDrivers } from "./dispatch";
 import { issueVmOwner, type IssueVmDriver, type IssueVmFound } from "./lifecycle";
-import { ENDED_ITEM_STATES, retireForReplacementSteps } from "./replace";
+import { ENDED_PLACES, retireForReplacementSteps } from "./replace";
 
 const MINUTE = 60_000;
 export const ISSUE_VM_TURN_OVERTIME_MS = 10 * MINUTE;
@@ -99,7 +100,7 @@ export function createIssueVmOvertime(
       yield* recordSessionActivitySteps(q, {
         sessionId: item.sessionId,
         // Why: Without the item the note shows in Paws only. A tracker would reopen an ended session for it.
-        itemId: ENDED_ITEM_STATES.includes(item.state) ? null : item.id,
+        itemId: isAt(item, ...ENDED_PLACES) ? null : item.id,
         kind: "thought",
         body: MESSAGE[due.rule](minutes),
         sourceKey: `issue-vm-overtime:${vm.id}`,

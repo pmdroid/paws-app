@@ -105,7 +105,7 @@ import {
   workStartSteps,
   workItemParentSteps,
   listWorkItemFactsSteps,
-  listWorkItemsByStatesSteps,
+  listWorkItemsAtSteps,
   listItemBlockerNodesSteps,
   listDependencyBlockerItemsSteps,
   managedRelationsSteps,
@@ -135,13 +135,19 @@ import { sessionTimelineSteps } from "./session";
 import { splitFor, splitParentFor } from "./issue-split";
 import { pullFactsFor, pullState, withPullFacts } from "./pull-facts";
 import {
+  isAt,
+  isOver,
+  movesOf,
+  saidOf,
+  whereOf,
+  type Where,
+  type Work,
   hostAddress,
   checkCounts,
   closeoutResult,
   type CloseoutResult,
   hostDiskFullReason,
   mergeWaitFact,
-  isTerminalWorkItemState,
   JOB_KIND,
   readHostAddress,
   riskCarryOverReason,
@@ -149,7 +155,6 @@ import {
   VERIFY_STAGE_PREFIX,
   githubQueueLine,
   type ApprovalItem,
-  WORK_ITEM_STATES,
 } from "../../../core";
 import { mediaKind } from "../../../evidence";
 import { linkAnswererId } from "../../../questions";
@@ -190,7 +195,7 @@ import {
   type QuestionCard,
   type QuestionDetailResponse,
   type QuestionListResponse,
-  type ItemState,
+  type StatusPlace,
   type MergeQueueIssue,
   type MergeQueueResponse,
   type OverviewResponse,
@@ -241,14 +246,14 @@ const MERGE_QUEUE = JOB_KIND.merge;
 const RESUME_QUEUE = "run.resume";
 const REVERIFY_QUEUE = "run.reverify";
 const DAY_MS = 24 * 60 * 60 * 1000;
-const BACK_WITH_AGENT_STATES = new Set<string>([
-  "queued",
-  "running",
-  "paused",
-  "awaiting_input",
-  "recovering",
-  "verifying",
-]);
+const BACK_WITH_AGENT_STATES = [
+  "slot",
+  "agent",
+  "resume",
+  "answer",
+  "interrupted",
+  "closeout",
+] as const;
 const MAX_CLOSEOUT_ATTEMPTS = 3;
 
 const MERGE_STEPS = ["Rebase onto main", "Re-run Closeout", "Squash merge"] as const;
@@ -405,7 +410,7 @@ async function readIssueList(store: Db, options: LiveStatusOptions): Promise<Iss
   const native = records.filter(isNativeWorkItem);
   const ids = native.map((item) => item.id);
   const repositories = await store.run((q) => itemRepositoryNamesSteps(q, ids));
-  const states = new Map(native.map((item) => [item.id, item.state]));
+  const owned = new Set(ids);
   return {
     source: scope.source,
     generatedAt: scope.generatedAt,
@@ -413,14 +418,12 @@ async function readIssueList(store: Db, options: LiveStatusOptions): Promise<Iss
     issues: scope.items.map((item) => {
       const row = issueListItem(item);
       const id = item.workItemId;
-      if (!id || !states.has(id)) return row;
-      const state = states.get(id);
-      const repository = repositories.get(id);
+      const repository = id && repositories.get(id);
+      if (!id || !owned.has(id)) return row;
       return {
         ...row,
         ...(repository ? { repository } : {}),
         ...(item.owner ? { owner: item.owner } : {}),
-        ...(state === "paused" || state === "failed" ? { workState: state } : {}),
       };
     }),
   };
@@ -565,7 +568,7 @@ async function readMergeQueue(store: Db, options: LiveStatusOptions): Promise<Me
 }
 
 const shownItemsSteps = (q: Q, sessionKeys: readonly string[] | undefined) =>
-  listWorkItemsByStatesSteps(q, WORK_ITEM_STATES, {
+  listWorkItemsAtSteps(q, "all", {
     ...(sessionKeys ? { sessionKeys } : {}),
     unreadable: "skip",
   });
@@ -636,7 +639,7 @@ async function readApprovalAsks(store: Db, options: LiveStatusOptions, questionI
         record.issue === null
           ? yield* sourcelessItemDeciderSteps(q, { ...viewer, itemId: record.id })
           : member.role === "admin" || row.answerers.includes(linkAnswererId(member));
-      mayAnswer.set(row.questionId, allowed && row.open && record.state !== "paused");
+      mayAnswer.set(row.questionId, allowed && row.open && !isAt(record, "resume"));
     }
     return {
       trail: yield* reviewTrailSteps(q, [...found.keys()], now.getTime()),
@@ -656,7 +659,7 @@ async function readApprovalAsks(store: Db, options: LiveStatusOptions, questionI
     const record = records.get(ask.itemId)!;
     const { visualReviews: reviews = [] } = visualReviewsOf(trail, record);
     const review = reviews.find((entry) => entry.questionId === ask.questionId);
-    const ended = record.cancelRequested || isTerminalWorkItemState(record.state);
+    const ended = record.cancelRequested || isOver(record);
     if (review === undefined || (ended && questionId === undefined)) return [];
     const row: StatusApprovalRow = {
       questionId: ask.questionId,
@@ -789,7 +792,7 @@ export async function listedRecords(
       .filter(
         (record) =>
           record.archivedAt === null &&
-          isTerminalWorkItemState(record.state) &&
+          isOver(record) &&
           (!allNativeFinished || !isNativeWorkItem(record)),
       )
       .map((record) => ({
@@ -804,9 +807,7 @@ export async function listedRecords(
   return visible.filter((record) =>
     record.archivedAt !== null
       ? includeArchived
-      : !isTerminalWorkItemState(record.state) ||
-        (allNativeFinished && isNativeWorkItem(record)) ||
-        recent.has(record.id),
+      : !isOver(record) || (allNativeFinished && isNativeWorkItem(record)) || recent.has(record.id),
   );
 }
 
@@ -1494,7 +1495,7 @@ async function readIssueScope(
         now: now.getTime(),
       },
       reads.activity.get(record.id)!,
-      record.state === "running" && active !== undefined ? (active ? "agent" : "preparing") : null,
+      isAt(record, "agent") && active !== undefined ? (active ? "agent" : "preparing") : null,
       phases.get(record.id),
     );
     const ownerId = facts.get(record.id)?.ownerId;
@@ -1577,20 +1578,19 @@ async function readIssueScope(
     )) {
       const own = commands.filter((command) => command.itemId === record.id);
       const linked = withReviewRuns(found, own);
-      const live =
-        record.state === "verifying" || record.state === "running"
-          ? await withCheckActivity(
-              store,
-              record,
-              linked,
-              own,
-              progressFor(record, progress)?.updatedAt ?? null,
-              reads.activity.get(record.id)!,
-              (head) => ciUrl(record.id, "candidate", head),
-              now.getTime(),
-              options.checkActivity,
-            )
-          : linked;
+      const live = isAt(record, "closeout", "agent")
+        ? await withCheckActivity(
+            store,
+            record,
+            linked,
+            own,
+            progressFor(record, progress)?.updatedAt ?? null,
+            reads.activity.get(record.id)!,
+            (head) => ciUrl(record.id, "candidate", head),
+            now.getTime(),
+            options.checkActivity,
+          )
+        : linked;
       const verdict = runId === undefined ? live : { ...live, runId };
       verdicts.push(
         only === undefined
@@ -1825,12 +1825,7 @@ async function evidenceFor(
   );
 }
 
-const NO_CONTROL_STATES: readonly WorkItemRecord["state"][] = [
-  "completed",
-  "merged",
-  "cancelled",
-  "failed",
-];
+const NO_CONTROL_STATES = ["finished", "merged", "cancelled", "retry"] as const;
 
 /* Why: The reviews of these items with the files, marks and running previews that they show. */
 function* reviewTrailSteps(q: Q, itemIds: readonly string[], now: number) {
@@ -1891,7 +1886,7 @@ function* itemReadsSteps(
     merges: yield* listConfirmedMergeShasSteps(q, blockers),
     repositories: yield* itemRepositoryNamesSteps(
       q,
-      records.filter(({ state }) => state === "merge_queue").map(({ id }) => id),
+      records.filter((record) => isAt(record, "delivery")).map(({ id }) => id),
     ),
     events: yield* listWorkItemEventRowsForItemsSteps(q, ids, HISTORY_LIMIT),
     reruns: yield* listCiRerunsForItemsSteps(q, ids),
@@ -1926,7 +1921,7 @@ function* flowsSteps(
   return new Map([...found].filter(([, { run }]) => shown.has(run)));
 }
 
-const EDITABLE_RELATION_STATES = new Set(["proposed", "queued", "failed", "manual"]);
+const EDITABLE_RELATION_STATES = ["start", "slot", "retry"] as const;
 
 function* relationsForRecordsSteps(
   q: Q,
@@ -1957,17 +1952,16 @@ function* relationsForRecordsSteps(
     const allowed = workspaceMemberUsable(member) && ["admin", "member"].includes(member.role);
     let readiness: StatusWorkRelations["readiness"] = "ready";
     if (blocking.length > 0 || hiddenUnmet) readiness = "blocked";
-    if (record.state === "completed" || record.state === "merged") readiness = "finished";
-    if (record.cancelRequested || record.state === "cancelled") readiness = "cancelled";
+    if (isAt(record, "finished", "merged")) readiness = "finished";
+    if (record.cancelRequested || isAt(record, "cancelled")) readiness = "cancelled";
     let reason: string | null = null;
     if (viewerId === undefined) reason = "Sign in to Paws to edit relationships.";
     else if (!allowed) reason = "Only active workspace members can edit relationships.";
     else if (start.startedBy !== viewerId && start.proposedBy !== viewerId)
       reason =
         "Only the person who added this work, or who started it, can edit its relationships.";
-    else if (isTerminalWorkItemState(record.state))
-      reason = "Finished work can't change its relationships.";
-    else if (!EDITABLE_RELATION_STATES.has(record.state))
+    else if (isOver(record)) reason = "Finished work can't change its relationships.";
+    else if (!isAt(record, ...EDITABLE_RELATION_STATES))
       reason = "The work is in progress and can't change its relationships safely.";
     found.set(record.id, {
       version: start.version,
@@ -1993,7 +1987,7 @@ function originOf(reads: ItemReads, record: WorkItemRecord): Pick<StatusItem, "o
           owner: origin.owner,
           startedAt: new Date(origin.startedAt).toISOString(),
         }
-      : origin.startRequestedAt !== null && record.state === "proposed"
+      : origin.startRequestedAt !== null && isAt(record, "start")
         ? { state: "requested", requestedAt: new Date(origin.startRequestedAt).toISOString() }
         : undefined;
   return {
@@ -2008,7 +2002,7 @@ function usageWaitOf(
   queue: ReadonlyMap<string, QueuePosition>,
 ): Pick<StatusItem, "usageWait"> {
   const pause = reads.pauses.get(reads.works.get(record.id) ?? "");
-  const held = record.state === "queued" ? queue.get(record.id)?.waitingFor : null;
+  const held = isAt(record, "slot") ? queue.get(record.id)?.waitingFor : null;
   const wait = pause
     ? { agent: pause.agent, until: pause.resetsAt ?? pause.resumeAt }
     : held?.kind === "quota" && held.agent
@@ -2041,19 +2035,15 @@ function toItem(
   const runId = linkedRunId(record, runs);
   const pr = pullRequest(record, rows, repo);
   const fact = facts.get(record.id);
-  const mergeQueue =
-    record.state === "merge_queue" || record.state === "verifying"
-      ? merging.get(record.id)
-      : undefined;
-  const githubQueue =
-    record.state === "merge_queue"
-      ? githubQueueOf(
-          mergeJob(record.id, jobs),
-          reads.repositories.get(record.id) ?? pullRepository(pr?.url) ?? repo ?? "",
-        )
-      : undefined;
+  const mergeQueue = isAt(record, "delivery", "closeout") ? merging.get(record.id) : undefined;
+  const githubQueue = isAt(record, "delivery")
+    ? githubQueueOf(
+        mergeJob(record.id, jobs),
+        reads.repositories.get(record.id) ?? pullRepository(pr?.url) ?? repo ?? "",
+      )
+    : undefined;
   const blockers = blockersFrom(reads, record);
-  const noControls = NO_CONTROL_STATES.includes(record.state) && !reads.blocked.has(record.id);
+  const noControls = isAt(record, ...NO_CONTROL_STATES) && !reads.blocked.has(record.id);
   const visualReviews = visualReviewsOf(reads, record);
   const riskCarryOver = riskCarryOverOf(reads, record);
   const origin = originOf(reads, record);
@@ -2062,7 +2052,7 @@ function toItem(
   return {
     id,
     title: textOr(record.title, id),
-    state: itemState(record.state),
+    ...shownPlace(record),
     agent: runs.find((run) => run.id === runId)?.agent ?? "Paws",
     assignee: "Unassigned",
     owner: ownerName(fact) ?? (origin.start?.state === "started" ? origin.start.owner : null),
@@ -2095,7 +2085,7 @@ function hostDiskFullOf(
   record: WorkItemRecord,
   jobs: readonly Job[],
 ): Pick<StatusItem, "hostDiskFull"> {
-  if (isTerminalWorkItemState(record.state)) return {};
+  if (isOver(record)) return {};
   const last = newest(jobs.filter((job) => readString(job.payload, "itemId") === record.id));
   const pending = last?.status === "pending" ? readString(last.payload, "lastError") : null;
   const reason = hostDiskFullReason(last?.lastError ?? pending);
@@ -2106,7 +2096,7 @@ export function queueOf(
   record: WorkItemRecord,
   queue: ReadonlyMap<string, QueuePosition>,
 ): Pick<StatusItem, "queue"> {
-  const waiting = record.state === "queued" ? queue.get(record.id) : undefined;
+  const waiting = isAt(record, "slot") ? queue.get(record.id) : undefined;
   if (waiting === undefined) return {};
   return {
     queue: {
@@ -2163,14 +2153,14 @@ export function historyFrom(
   if (rows.length === 0 && reruns.length === 0) return stateTimes;
   const events: StatusItemEvent[] = [];
   const pending = [...reruns];
-  const pushReruns = (until: number, state: string) => {
+  const pushReruns = (until: number, where: Where) => {
     while (pending.length && pending[0]!.at < until) {
       const rerun = pending.shift()!;
       events.push({
         at: iso(rerun.at),
         kind: "ci_rerun",
-        from: state,
-        to: state,
+        from: where,
+        to: where,
         event: "ci_rerun",
         reason: rerun.reason,
         actor: "agent",
@@ -2178,19 +2168,19 @@ export function historyFrom(
       });
     }
   };
-  for (const row of rows) {
-    pushReruns(row.at, row.fromState);
+  for (const row of movesOf(rows)) {
+    pushReruns(row.at, row.from);
     events.push({
       at: iso(row.at),
       kind: row.kind,
-      from: row.fromState,
-      to: row.toState,
+      from: row.from,
+      to: row.to,
       event: row.event,
       reason: row.reason,
       actor: row.actor,
     });
   }
-  pushReruns(Number.POSITIVE_INFINITY, rows.at(-1)?.toState ?? record.state);
+  pushReruns(Number.POSITIVE_INFINITY, movesOf(rows).at(-1)?.to ?? whereOf(record));
   return {
     timeline: events.slice(-TIMELINE_LIMIT),
     ...stateTimes,
@@ -2203,7 +2193,12 @@ function totalsOf(
   rows: readonly WorkItemEventRow[],
   now: number,
 ): StateTotals {
-  return stateTotals(Math.min(created, rows[0]?.at ?? created), rows, record.state, now);
+  return stateTotals(
+    Math.min(created, rows[0]?.at ?? created),
+    movesOf(rows),
+    whereOf(record),
+    now,
+  );
 }
 
 export async function mergedTimesFor(
@@ -2219,7 +2214,7 @@ export async function mergedTimesFor(
   const history = await store.run((q) =>
     listWorkItemEventRowsForItemsSteps(
       q,
-      recent.flatMap((record) => (record.state === "merged" ? record.id : [])),
+      recent.flatMap((record) => (isAt(record, "merged") ? record.id : [])),
       HISTORY_LIMIT,
     ),
   );
@@ -2227,7 +2222,7 @@ export async function mergedTimesFor(
   for (const record of visible) {
     const created = facts.get(record.id)?.createdAt;
     const last = changed.get(record.id);
-    if (record.state !== "merged" || created === undefined || last === undefined || last < since)
+    if (!isAt(record, "merged") || created === undefined || last === undefined || last < since)
       continue;
     merged.push(totalsOf(record, created, history.get(record.id) ?? [], now));
   }
@@ -2242,7 +2237,7 @@ export function doingFrom(
   phase: DoingPhase | null,
   currentPhase?: StatusCurrentPhase,
 ): Pick<StatusItem, "doing" | "activeMs"> {
-  const doing = doingOf({ ...input, state: record.state, facts, phase, currentPhase });
+  const doing = doingOf({ ...input, where: whereOf(record), facts, phase, currentPhase });
   const activeMs = Math.max(0, Math.round(record.awakeMs));
   return doing === undefined ? { activeMs } : { doing, activeMs };
 }
@@ -2264,7 +2259,7 @@ export function heldOf(
   record: WorkItemRecord,
   holds: ReadonlyMap<string, ItemHold>,
 ): { held?: StatusHeld } {
-  const hold = record.state === "queued" ? holds.get(record.id) : undefined;
+  const hold = isAt(record, "slot") ? holds.get(record.id) : undefined;
   return hold
     ? {
         held: {
@@ -2762,7 +2757,7 @@ export async function questionsFor(
   const reads = await store.run(function* (q) {
     const commentsWaiting = new Map<string, string | null>();
     for (const { record } of asked)
-      if (record.state === "awaiting_input")
+      if (isAt(record, "answer"))
         commentsWaiting.set(record.id, yield* commentsWaitingLineSteps(q, record.id));
     return {
       trackerLabels: q.trackerLabels,
@@ -3237,7 +3232,7 @@ function toVerdict(record: WorkItemRecord, candidate: VerdictCandidate): StatusV
 }
 
 function impliedVerdict(record: WorkItemRecord): StatusVerdict | null {
-  const decision = impliedDecision(record.state);
+  const decision = impliedDecision(record);
   if (decision === null) return null;
   const summary =
     decision === "running"
@@ -3260,16 +3255,9 @@ function impliedVerdict(record: WorkItemRecord): StatusVerdict | null {
   };
 }
 
-function impliedDecision(state: WorkItemRecord["state"]): VerdictDecision | null {
-  switch (state) {
-    case "verifying":
-      return "running";
-    case "merge_queue":
-    case "merged":
-      return "accepted";
-    default:
-      return null;
-  }
+function impliedDecision(record: WorkItemRecord): VerdictDecision | null {
+  if (isAt(record, "closeout")) return "running";
+  return isAt(record, "delivery", "merged") ? "accepted" : null;
 }
 
 type MergeQueueInput = {
@@ -3320,25 +3308,23 @@ async function mergeQueueFor(store: Db, input: MergeQueueInput) {
   );
   const waiting: StatusMergeEntry[] = [];
   for (const record of input.listed ?? records) {
-    if (record.state !== "merge_queue" && !(record.state === "verifying" && places.has(record.id)))
-      continue;
+    if (!isAt(record, "delivery") && !(isAt(record, "closeout") && places.has(record.id))) continue;
     const job = mergeJob(record.id, jobs);
     const place = places.get(record.id);
     const wait = reads.waits.get(record.id);
-    const reason =
-      record.state === "verifying"
-        ? "closeout"
-        : place?.nextItemId
-          ? "ahead"
-          : wait?.reason === "review_unreadable" || wait?.reason === "github_review"
-            ? "review"
-            : wait?.reason === "branch_update" ||
-                wait?.reason === "review" ||
-                wait?.reason === "rate_limit" ||
-                wait?.reason === "flow" ||
-                wait?.reason === "ahead"
-              ? wait.reason
-              : "ci";
+    const reason = isAt(record, "closeout")
+      ? "closeout"
+      : place?.nextItemId
+        ? "ahead"
+        : wait?.reason === "review_unreadable" || wait?.reason === "github_review"
+          ? "review"
+          : wait?.reason === "branch_update" ||
+              wait?.reason === "review" ||
+              wait?.reason === "rate_limit" ||
+              wait?.reason === "flow" ||
+              wait?.reason === "ahead"
+            ? wait.reason
+            : "ci";
     const ahead = place?.nextItemId
       ? records.find((candidate) => candidate.id === place.nextItemId)
       : undefined;
@@ -3386,7 +3372,7 @@ async function mergeQueueFor(store: Db, input: MergeQueueInput) {
   const since = input.now - DAY_MS;
   const history: StatusMergeOutcome[] = [];
   for (const record of input.listed ?? records) {
-    if (record.state === "merged" || record.state === "completed") {
+    if (isAt(record, "merged", "finished")) {
       const merge = reads.merges.get(record.id);
       if (!merge || merge.confirmedAt < since) continue;
       history.push({
@@ -3399,7 +3385,7 @@ async function mergeQueueFor(store: Db, input: MergeQueueInput) {
       });
       continue;
     }
-    if (!BACK_WITH_AGENT_STATES.has(record.state) || places.has(record.id)) continue;
+    if (!isAt(record, ...BACK_WITH_AGENT_STATES) || places.has(record.id)) continue;
     const back = backWithAgent(record.id, jobs);
     if (!back || back.at < since) continue;
     const repository = repositoryOf(record);
@@ -3519,7 +3505,7 @@ export function* mergeStatusesSteps(
 ) {
   const statuses = new Map<string, MergeStatus>();
   for (const record of records) {
-    if (record.state !== "merge_queue") continue;
+    if (!isAt(record, "delivery")) continue;
     const job = mergeJob(record.id, jobs);
     const merging =
       mergeSteps(job).every((step) => step.state === "done") ||
@@ -3750,48 +3736,18 @@ function teamFrom(records: readonly WorkItemRecord[]): string {
   return best || "Paws";
 }
 
-export function itemState(state: WorkItemRecord["state"]): ItemState {
-  switch (state) {
-    case "planning":
-    case "proposed":
-      return "planning";
-    case "queued":
-      return "queued";
-    case "running":
-    case "recovering":
-      return "running";
-    case "awaiting_input":
-      return "awaiting_input";
-    case "verifying":
-      return "verifying";
-    case "merge_queue":
-      return "merge_queue";
-    case "merged":
-      return "merged";
-    case "completed":
-      return "completed";
-    case "paused":
-    case "cancelled":
-      return "stopped";
-    case "failed":
-    case "manual":
-      return "needs_human";
-  }
-}
+export const shownPlace = (work: Work): StatusPlace => ({
+  ...saidOf(work),
+  ...(work.at?.turnWaits ? { turnWaits: true } : {}),
+  ...(work.at?.interrupted ? { interrupted: true } : {}),
+});
 
 function runState(record: WorkItemRecord, status: string): RunState {
-  if (record.state === "awaiting_input") return "awaiting_input";
-  if (record.state === "paused") return "paused";
-  if (status === "lost" || record.state === "cancelled" || record.state === "failed")
-    return "stopped";
-  if (record.state === "verifying" || record.checkpoint?.phase === "verifying") return "verifying";
-  if (
-    status === "ended" ||
-    record.state === "completed" ||
-    record.state === "merged" ||
-    record.state === "merge_queue" ||
-    record.state === "manual"
-  ) {
+  if (isAt(record, "answer")) return "awaiting_input";
+  if (isAt(record, "resume")) return "paused";
+  if (status === "lost" || isAt(record, "cancelled", "retry")) return "stopped";
+  if (isAt(record, "closeout") || record.checkpoint?.phase === "verifying") return "verifying";
+  if (status === "ended" || isAt(record, "finished", "merged", "delivery", "retry")) {
     return "done";
   }
   return "running";

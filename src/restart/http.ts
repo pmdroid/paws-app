@@ -2,7 +2,7 @@ import { send } from "../http-contract";
 import { restartContracts } from "./http-contracts";
 import {
   auditWorkspaceAccessSteps,
-  listWorkItemsByStatesSteps,
+  listWorkItemsAtSteps,
   liveInstancesSteps,
   ownerGoneSteps,
   workspaceMemberSteps,
@@ -61,7 +61,7 @@ export async function handleRestart(
       refusal,
       instance: instanceId,
       live: live.filter((id) => !gone(id)),
-      working: (yield* listWorkItemsByStatesSteps(q, ["running", "verifying"])).length,
+      working: (yield* listWorkItemsAtSteps(q, ["agent", "closeout"])).length,
     } satisfies RestartState;
   });
   if (request.method === "GET") return send(contract, 200, state);

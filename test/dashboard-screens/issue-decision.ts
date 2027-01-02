@@ -123,8 +123,8 @@ function reviewRounds(): FullStatus {
     {
       at: "2026-10-09T21:35:00.000Z",
       kind: "restart",
-      from: "verifying",
-      to: "queued",
+      from: "closeout",
+      to: "slot",
       event: "restart",
       reason: "findings",
       actor: null,
@@ -132,8 +132,8 @@ function reviewRounds(): FullStatus {
     {
       at: ASKED_AT,
       kind: "ask",
-      from: "verifying",
-      to: "awaiting_input",
+      from: "closeout",
+      to: "answer",
       event: "blocking_question",
       reason: "link:rounds",
       actor: null,

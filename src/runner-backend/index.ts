@@ -165,6 +165,7 @@ import {
   type FailoverLedger,
 } from "./failover";
 import {
+  isAt,
   AgentHungError,
   errorSummary,
   RemoteRunTimedOut,
@@ -2701,7 +2702,7 @@ export function createRemoteAgentRunner(options: {
                 return;
               yield* deleteRunnerWorkGrantsSteps(q, assigned.runId);
               const item = yield* getWorkItemSteps(q, itemId);
-              if (item?.currentRunId === assigned.runId && item.state === "running")
+              if (item?.currentRunId === assigned.runId && isAt(item, "agent"))
                 yield* applyWorkItemEventSteps(q, itemId, "lease_expired");
             });
             command = undefined;
@@ -2757,7 +2758,7 @@ export function createRemoteAgentRunner(options: {
             !complete.timedOut &&
             !interruption.retried &&
             !signal.aborted &&
-            (await store.run((q) => getWorkItemSteps(q, itemId)))?.state === "running"
+            isAt(await store.run((q) => getWorkItemSteps(q, itemId)), "agent")
           ) {
             interruption.retried = true;
             journal(
@@ -2870,16 +2871,15 @@ export function createRemoteAgentRunner(options: {
         } finally {
           if (starting) await phaseStep(starting.end);
           try {
-            const state = (await store.run((q) => getWorkItemSteps(q, itemId)))?.state;
+            const item = await store.run((q) => getWorkItemSteps(q, itemId));
             const detached =
               claimLost ||
               away !== undefined ||
               (signal.reason instanceof PawsShutdown &&
                 command !== undefined &&
                 (closeoutWork
-                  ? state === "verifying"
-                  : command.checkpoint !== false &&
-                    (state === "running" || state === "awaiting_input")));
+                  ? isAt(item, "closeout")
+                  : command.checkpoint !== false && isAt(item, "agent", "answer")));
             if (!detached)
               await phaseStep(async () => {
                 await restoring.end();
@@ -3004,8 +3004,7 @@ export function createRemoteAgentRunner(options: {
             turnNeeds(input).workspace === "branch" &&
             (await limitedCommand(runId))
           ) {
-            const running =
-              (await store.run((q) => getWorkItemSteps(q, itemId)))?.state === "running";
+            const running = isAt(await store.run((q) => getWorkItemSteps(q, itemId)), "agent");
             if (running && (await reachTimeLimit(store, itemId, mono(), now())).capped)
               throw new RemoteRunTimedOut();
           }

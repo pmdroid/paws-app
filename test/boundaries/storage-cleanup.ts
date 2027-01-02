@@ -1,1 +1,1 @@
-export default ["config", "db", "journal", "runner-protocol"];
+export default ["core", "config", "db", "journal", "runner-protocol"];

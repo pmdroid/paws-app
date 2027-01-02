@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { issueVmWaitKind, OWNER_CAP_WAIT, WAIT_REASONS, type WorkItemState } from "../core";
+import { type Where, whereOf, isAt, issueVmWaitKind, OWNER_CAP_WAIT, WAIT_REASONS } from "../core";
 import {
   itemPhaseSourcesSteps,
   runnerVerdictsMissingLine,
@@ -43,21 +43,21 @@ type Selected = {
   subject?: unknown;
 };
 
-const INACTIVE: Partial<Record<WorkItemState, string>> = {
-  planning: "Planning",
-  proposed: "Not started",
-  paused: "Paused",
-  manual: "Handed over for manual work",
-  completed: "Completed",
-  merged: "Merged",
-  cancelled: "Cancelled",
+type Word = Pick<Selected, "code" | "text">;
+
+const INACTIVE: Partial<Record<Where, Word>> = {
+  start: { code: "not_started", text: "Not started" },
+  resume: { code: "paused", text: "Paused" },
+  finished: { code: "completed", text: "Completed" },
+  merged: { code: "merged", text: "Merged" },
+  cancelled: { code: "cancelled", text: "Cancelled" },
 };
 
-const WORKING: Partial<Record<WorkItemState, string>> = {
-  running: "Running",
-  recovering: "Recovering an interrupted turn",
-  verifying: "Verifying the work",
-  merge_queue: "Waiting for merge turn",
+const WORKING: Partial<Record<Where, Word>> = {
+  agent: { code: "agent", text: "Running" },
+  interrupted: { code: "interrupted", text: "Recovering an interrupted turn" },
+  closeout: { code: "closeout", text: "Verifying the work" },
+  delivery: { code: "delivery", text: "Waiting for merge turn" },
 };
 
 const HOLD_TEXT: Record<Exclude<ItemHoldReason, "blocked" | "overlap" | "slot">, string> = {
@@ -355,21 +355,20 @@ function statePhase(
   vm: ItemVmPhase | null,
 ): Selected {
   const wait = sources.closeoutWaits.get(item.id);
-  if (wait && (item.state === "verifying" || item.state === "merge_queue"))
+  if (wait && isAt(item, "closeout", "delivery"))
     return {
       code: wait.reason,
       text: (fullDetail(audience) ? wait.line : WAIT_REASONS[wait.reason].line) || PLAIN.waiting,
       kind: "waiting",
       since: wait.since,
     };
-  const turn =
-    item.state === "running" || item.state === "recovering"
-      ? turnPhase(audience, item, sources, now)
-      : item.state === "verifying"
-        ? observedPhase(audience, item, sources, ["start:"])
-        : null;
+  const turn = isAt(item, "agent", "interrupted")
+    ? turnPhase(audience, item, sources, now)
+    : isAt(item, "closeout")
+      ? observedPhase(audience, item, sources, ["start:"])
+      : null;
   if (turn) return turn;
-  if (sources.work.get(item.id)?.live === false && turnStates.has(item.state))
+  if (sources.work.get(item.id)?.live === false && isAt(item, ...turnStates))
     return {
       code: "no_activity",
       text: "No current activity reported",
@@ -377,17 +376,14 @@ function statePhase(
       since: null,
       lastSignalAt: item.stateSince ?? item.createdAt,
     };
-  const entered =
-    item.state === "planning" || item.state === "proposed"
-      ? item.createdAt
-      : (item.stateSince ?? item.createdAt);
-  const inactive = INACTIVE[item.state];
-  if (inactive)
-    return { code: item.state, text: inactive, kind: "inactive", since: entered } as const;
-  const working = WORKING[item.state];
+  const entered = isAt(item, "start") ? item.createdAt : (item.stateSince ?? item.createdAt);
+  const where = whereOf(item);
+  const inactive = INACTIVE[where];
+  if (inactive) return { ...inactive, kind: "inactive", since: entered } as const;
+  const working = WORKING[where];
   if (working)
     return sources.live.has(item.id)
-      ? ({ code: item.state, text: working, kind: "working", since: entered } as const)
+      ? ({ ...working, kind: "working", since: entered } as const)
       : ({
           code: "no_activity",
           text: "No current activity reported",
@@ -395,9 +391,9 @@ function statePhase(
           since: null,
           lastSignalAt: entered,
         } as const);
-  if (item.state === "failed")
+  if (isAt(item, "retry"))
     return { code: "failed", text: "Work stopped", kind: "attention", since: entered } as const;
-  if (item.state === "awaiting_input")
+  if (isAt(item, "answer"))
     return {
       code: "awaiting_input",
       text: "Waiting for your answer",
@@ -407,8 +403,8 @@ function statePhase(
   return queuedPhase(audience, item, sources, vm);
 }
 
-const turnStates = new Set<WorkItemState>(["running", "recovering"]);
-const QUEUED = new Set<WorkItemState>(["queued"]);
+const turnStates = ["agent", "interrupted"] as const;
+const QUEUED = ["slot"] as const;
 
 function iso(at: number | null | undefined): string | null {
   return at == null ? null : new Date(at).toISOString();
@@ -433,7 +429,7 @@ export function* currentPhasesForItemsSteps(
   for (const item of sources.items) {
     if (item.workspaceId !== audience.workspaceId) continue;
     const vm =
-      issueVm && QUEUED.has(item.state) && !sources.setupHolds.has(item.id)
+      issueVm && isAt(item, ...QUEUED) && !sources.setupHolds.has(item.id)
         ? yield* issueVm(q, item.id, now)
         : null;
     const phase: Selected = statePhase(audience, item, sources, now, vm);

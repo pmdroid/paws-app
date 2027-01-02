@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { JOB_KIND } from "../core";
+import { isAt, JOB_KIND } from "../core";
 import {
   latestItemJobIdSteps,
   runningJobIdSteps,
@@ -172,7 +172,7 @@ export async function startSuggestionTurn(
   let armed = false;
   const turn = await store.transaction(function* (q): Steps<SuggestionTurn> {
     const item = yield* getWorkItemSteps(q, input.itemId);
-    if (!item || item.state !== "merge_queue" || item.cancelRequested) return "none";
+    if (!item || !isAt(item, "delivery") || item.cancelRequested) return "none";
     if (input.suggestions === 0 || (yield* getSuggestionTurnSteps(q, item.id)) !== null)
       return "none";
     if (yield* restartComingSteps(q, item.id)) {

@@ -1,3 +1,4 @@
+import type { Where } from "../../../core";
 import type {
   IssueListItem,
   StatusItem,
@@ -9,32 +10,28 @@ import { esc } from "./format";
 
 const MINUTE = 60_000;
 
-const STATE_ORDER = [
-  "planning",
-  "queued",
-  "running",
-  "verifying",
-  "recovering",
-  "awaiting_input",
-  "paused",
-  "merge_queue",
-  "failed",
-  "manual",
-] as const;
+/* Invariant: The name of each place in a history, in the order that a person reads them. What the work does now is its status. */
+const NAMES: Readonly<Record<Where, string>> = {
+  start: "planning",
+  slot: "queued",
+  agent: "running",
+  closeout: "verifying",
+  interrupted: "recovering",
+  answer: "awaiting input",
+  resume: "paused",
+  delivery: "merge queue",
+  retry: "failed",
+  nowhere: "without a workflow",
+  merged: "merged",
+  finished: "completed",
+  cancelled: "cancelled",
+};
+const ORDER = Object.keys(NAMES);
 
-const WAITING_STATES = new Set([
-  "queued",
-  "recovering",
-  "awaiting_input",
-  "paused",
-  "merge_queue",
-  "failed",
-  "manual",
-]);
+const WAITING: readonly Where[] = ["slot", "interrupted", "answer", "resume", "delivery", "retry"];
 
-/* Invariant: The name of a saved state in a history, made from the state itself. What the work does now is its status. */
-export const stateName = (state: string): string => state.replaceAll("_", " ");
-export function stateTitle(state: string): string {
+export const stateName = (state: Where): string => NAMES[state];
+export function stateTitle(state: Where): string {
   const name = stateName(state);
   return name.charAt(0).toUpperCase() + name.slice(1);
 }
@@ -80,10 +77,7 @@ export function compactDuration(duration: number): string {
 }
 
 function ordered(states: readonly StatusStateTime[]): StatusStateTime[] {
-  const rank = (state: string) => {
-    const at = (STATE_ORDER as readonly string[]).indexOf(state);
-    return at === -1 ? STATE_ORDER.length : at;
-  };
+  const rank = (state: Where) => ORDER.indexOf(state);
   return states
     .filter((entry) => entry.ms > 0)
     .sort((left, right) => rank(left.state) - rank(right.state));
@@ -96,7 +90,7 @@ function age(times: StatusStateTimes): number {
 export function biggestWait(times: StatusStateTimes): StatusStateTime | null {
   let biggest: StatusStateTime | null = null;
   for (const entry of times.states)
-    if (WAITING_STATES.has(entry.state) && entry.ms >= MINUTE && entry.ms > (biggest?.ms ?? 0))
+    if (WAITING.includes(entry.state) && entry.ms >= MINUTE && entry.ms > (biggest?.ms ?? 0))
       biggest = entry;
   return biggest;
 }
@@ -134,11 +128,11 @@ export function stateTimeBar(times: StatusStateTimes | undefined): string {
   </section>`;
 }
 
-const MERGED_STATE_TONES: Readonly<Record<string, string>> = {
-  running: "accent",
-  verifying: "g8",
-  awaiting_input: "wait",
-  merge_queue: "ok",
+const MERGED_TONES: Readonly<Partial<Record<Where, string>>> = {
+  agent: "accent",
+  closeout: "g8",
+  answer: "wait",
+  delivery: "ok",
 };
 
 export function mergedTimesSection(times: StatusMergedTimes | undefined): string {
@@ -152,7 +146,7 @@ export function mergedTimesSection(times: StatusMergedTimes | undefined): string
   const durations = states.map(({ ms, state }) => ({
     ms,
     label: stateTitle(state),
-    tone: Object.hasOwn(MERGED_STATE_TONES, state) ? MERGED_STATE_TONES[state]! : "g5",
+    tone: MERGED_TONES[state] ?? "g5",
   }));
   return `<section class="merged-times" aria-labelledby="merged-times-heading">
     <h2 id="merged-times-heading">Last 24 hours</h2>

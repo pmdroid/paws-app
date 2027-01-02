@@ -32,6 +32,7 @@ function vm(overrides: Partial<StartupVmRow>): StartupVmRow {
 function record(overrides: Partial<StartupRecord>): StartupRecord {
   return {
     state: "running",
+    at: { step: "implement", turnWaits: false, interrupted: false },
     createdAt: at(2),
     receivedAt: at(0),
     acknowledgedAt: at(1),

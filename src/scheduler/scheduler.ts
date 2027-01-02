@@ -2,13 +2,14 @@ import { accountLimitClearedSteps } from "../runner-placement";
 import type { RunnerAccountLimit } from "../core";
 import { journal, journalCaught } from "../journal";
 import {
+  isAt,
+  isOver,
   JOB_KIND,
   WAIT_REASONS,
   untilAborted,
   holdLine,
-  holdsExecution,
+  holdsSlot,
   isLocalRepository,
-  isTerminalWorkItemState,
   policyOutageCause,
   queueLine,
   type IssueVmWait,
@@ -188,9 +189,11 @@ function* overlapGate(
       entry.readyAt,
     ]),
   );
-  const stages: Partial<Record<Item["state"], number>> = { merge_queue: 0, verifying: 1 };
-  const stage = (item: Item) =>
-    stages[item.state] ?? (holdsExecution(item) || admissions.has(item.id) ? 2 : 3);
+  const stage = (item: Item) => {
+    if (isAt(item, "delivery")) return 0;
+    if (isAt(item, "closeout")) return 1;
+    return holdsSlot(item) || admissions.has(item.id) ? 2 : 3;
+  };
   const compare = (a: Item, b: Item) =>
     stage(a) - stage(b) ||
     Number(a.pullOpenedAt == null) - Number(b.pullOpenedAt == null) ||
@@ -405,7 +408,7 @@ function* priorityWaits(q: Q, now: number): Steps<PriorityWait[]> {
 }
 
 function holdsSession(item: Item): boolean {
-  return holdsExecution(item) || item.state === "awaiting_input" || item.state === "paused";
+  return holdsSlot(item) || isAt(item, "answer", "resume");
 }
 
 const repositoryName = (
@@ -466,7 +469,7 @@ function* depths(q: Q, items: Item[]): Steps<Map<string, number>> {
   for (const item of items) {
     ids.set(item.id, item.id);
     if (item.issueId === null) continue;
-    if (isTerminalWorkItemState(item.state) && ids.has(item.issueId)) continue;
+    if (isOver(item) && ids.has(item.issueId)) continue;
     ids.set(item.issueId, item.id);
   }
   const edges = yield* listTaskBlocksSteps(q);
@@ -499,7 +502,7 @@ function* yieldIdleMergeSessions(
 ): Steps<void> {
   for (const item of items) {
     if (
-      item.state !== "merge_queue" ||
+      !isAt(item, "delivery") ||
       item.absent ||
       !admission.canDispatchDelegation(item.delegationId) ||
       !items.some(
@@ -598,7 +601,7 @@ async function admit(
     const additional: QueueHold[] = [];
     const queued = new Set(
       items
-        .filter((item) => item.state === "queued" && !item.cancelRequested && !item.absent)
+        .filter((item) => isAt(item, "slot") && !item.cancelRequested && !item.absent)
         .map((item) => item.id),
     );
     const setupWait = (itemId: string, signIn: boolean) => {
@@ -681,7 +684,8 @@ async function admit(
         continue;
       }
       if (
-        item?.state === "queued" &&
+        item &&
+        isAt(item, "slot") &&
         ready.has(item.id) &&
         ["pending", "running"].includes(row.status)
       ) {
@@ -697,7 +701,7 @@ async function admit(
     }
     for (const item of items)
       if (
-        item.state !== "queued" &&
+        !isAt(item, "slot") &&
         holdsSession(item) &&
         !held.some((entry) => entry.itemId === item.id)
       ) {
@@ -869,8 +873,7 @@ async function admit(
       (item) =>
         !item.placed &&
         !skipped.has(item.id) &&
-        (item.placing ||
-          (item.state === "queued" && held.some((entry) => entry.itemId === item.id))),
+        (item.placing || (isAt(item, "slot") && held.some((entry) => entry.itemId === item.id))),
     ).length;
     let free = slots === null ? Infinity : slots.total - slots.busy - reserved;
     const assignedRunners = new Map(
@@ -880,8 +883,7 @@ async function admit(
       if (
         !item.placed &&
         !skipped.has(item.id) &&
-        (item.placing ||
-          (item.state === "queued" && held.some((entry) => entry.itemId === item.id)))
+        (item.placing || (isAt(item, "slot") && held.some((entry) => entry.itemId === item.id)))
       ) {
         const assigned = assignedRunners.get(item.id);
         if (assigned && slots) slots.open.set(assigned, (slots.open.get(assigned) ?? 0) - 1);
@@ -904,8 +906,8 @@ async function admit(
     const running = new Map<string, number>();
     for (const item of items)
       if (
-        holdsExecution(item) ||
-        (item.state === "queued" && held.some((entry) => entry.itemId === item.id))
+        holdsSlot(item) ||
+        (isAt(item, "slot") && held.some((entry) => entry.itemId === item.id))
       ) {
         running.set(item.turn, (running.get(item.turn) ?? 0) + 1);
         occupyProject(item.id);
@@ -1009,9 +1011,9 @@ async function admit(
           );
     const occupants = items.filter(
       (item) =>
-        holdsExecution(item) ||
-        item.state === "merge_queue" ||
-        (item.state === "queued" && held.some((entry) => entry.itemId === item.id)),
+        holdsSlot(item) ||
+        isAt(item, "delivery") ||
+        (isAt(item, "slot") && held.some((entry) => entry.itemId === item.id)),
     );
     const overlaps = new Map<string, Overlap>();
     const unheld: Item[] = [];
@@ -1356,7 +1358,7 @@ async function admit(
         ...(slot ? { slot } : {}),
       });
     for (const row of saved) {
-      if (row.capacityWait === null || byId.get(row.itemId)?.state !== "queued") continue;
+      if (row.capacityWait === null || !isAt(byId.get(row.itemId), "slot")) continue;
       if (
         !held.some((entry) => entry.itemId === row.itemId) ||
         additional.some((entry) => entry.itemId === row.itemId)
@@ -1411,7 +1413,7 @@ async function admit(
     );
     const verdicts: ItemRunnerVerdicts[] = [];
     for (const item of items)
-      if (item.state === "queued" && !item.cancelRequested && !item.absent) {
+      if (isAt(item, "slot") && !item.cancelRequested && !item.absent) {
         const found = yield* verdictsFor(item.id);
         if (found) verdicts.push(found);
       }

@@ -79,7 +79,7 @@ async function waiting(input: RunnerAsk = { command: scan }) {
       clock.advance(MINUTE);
       await seen();
       await f.main.pass();
-      await sweepLiveness(db, clock.now(), { pickup: ["verifying"] });
+      await sweepLiveness(db, clock.now(), { pickup: ["closeout"] });
     }
   };
   const question = () => db.run((q) => openQuestionRowSteps(q, item.sessionKey!));

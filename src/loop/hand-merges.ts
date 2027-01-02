@@ -1,3 +1,4 @@
+import { isAt } from "../core";
 import {
   activeItemQuestionsSteps,
   advanceLinearSessionGenerationSteps,
@@ -108,8 +109,7 @@ function* enterHandMergedSteps(
 ): Steps<boolean> {
   const itemId = item.id;
   const locked = yield* lockWorkItemStateSteps(q, itemId);
-  if (!locked || !["awaiting_input", "paused"].includes(locked.state) || locked.cancelRequested)
-    return false;
+  if (!locked || !isAt(locked, "answer", "resume") || locked.cancelRequested) return false;
   if (yield* mergeStopRequestedSteps(q, itemId)) return false;
   const sessionId = itemId;
   if (((yield* getLinearSessionSteps(q, sessionId))?.stoppedAt ?? null) !== null)

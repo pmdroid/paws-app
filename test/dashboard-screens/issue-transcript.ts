@@ -1,3 +1,4 @@
+import { savedMove, shown } from "../../src/dashboard/test/place";
 import type { Page } from "@playwright/test";
 import type {
   IssueDetailResponse,
@@ -89,7 +90,7 @@ function scenario(change: Change = () => {}): Record<string, unknown> {
 /* Why: Stopped work of a tracker that shows no Paws session. It starts fresh here like any other work. */
 function startFresh(): Record<string, unknown> {
   const api = scenario((item, run) => {
-    item.state = "stopped";
+    Object.assign(item, shown("cancelled"));
     item.links = [{ label: "SHOP-42", href: "https://acme.atlassian.net/browse/SHOP-42" }];
     run.state = "stopped";
   });
@@ -113,8 +114,8 @@ const conflict: Change = (item) => {
     {
       at: at("22:10"),
       kind: "restart",
-      from: "merge_queue",
-      to: "running",
+      from: "delivery",
+      to: "agent",
       event: "restart",
       reason: "conflict",
       actor: null,
@@ -123,7 +124,7 @@ const conflict: Change = (item) => {
 };
 
 const verifying: Change = (item, run) => {
-  item.state = "verifying";
+  Object.assign(item, shown("closeout"));
   run.state = "verifying";
 };
 
@@ -168,7 +169,6 @@ function standalone(): Record<string, unknown> {
   const agent = "Claude Code";
   const startedAt = at("10:24");
   const askedAt = at("10:35");
-  const state = "awaiting_input";
   detail.generatedAt = NOW;
   detail.project = {
     name: "Notebooks",
@@ -182,7 +182,7 @@ function standalone(): Record<string, unknown> {
     id: itemId,
     title,
     agent,
-    state,
+    ...shown("answer"),
     owner: "Jamie Chen",
     assignee: "Jamie Chen",
     project: { id: "notebooks", name: "Notebooks" },
@@ -213,7 +213,7 @@ function standalone(): Record<string, unknown> {
     {
       id: RUN,
       itemId,
-      state,
+      state: "awaiting_input",
       agent,
       runner: "runner-02",
       reviewer: "Codex",
@@ -287,21 +287,19 @@ function standalone(): Record<string, unknown> {
         role: "issue",
         key: itemId,
         title,
-        state,
+        state: "answer",
         createdAt: Date.parse(startedAt),
         events: [
           {
             at: Date.parse(startedAt),
-            fromState: "queued",
-            toState: "running",
+            ...savedMove("slot", "agent"),
             event: "dispatched",
             kind: "transition",
             reason: null,
           },
           {
             at: Date.parse(askedAt),
-            fromState: "running",
-            toState: state,
+            ...savedMove("agent", "answer"),
             event: "blocking_question",
             kind: "ask",
             reason: "question",

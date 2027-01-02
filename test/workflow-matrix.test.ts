@@ -1,3 +1,4 @@
+import { workIn } from "./work-in";
 import { expect, test } from "bun:test";
 import { checksFor, families } from "../.agents/skills/verify-paws/matrix";
 import { matrixTable } from "./workflow-matrix";
@@ -31,15 +32,15 @@ test("workflow IDs stay unique and every family links to runnable checks", () =>
 
 test("startup follows the first matching matrix decision and preserves the checkpoint", () => {
   const checkpoint = { phase: "verifying", wipCommit: "head" } as const;
-  const recent = { itemState: "verifying", checkpoint, recoveryAttempts: 1 } as const;
+  const recent = { work: workIn("verifying"), checkpoint, recoveryAttempts: 1 } as const;
   const held = { ...recent, runnerHoldsWork: true };
-  const queued = { ...held, itemState: "merge_queue" } as const;
+  const queued = { ...held, work: workIn("merge_queue") } as const;
   const examples = [
-    decideStartup({ ...held, itemState: "paused" }),
+    decideStartup({ ...held, work: workIn("paused") }),
     decideStartup({ ...queued, mergeCallInFlight: true }),
     decideStartup({ ...queued, runActive: true }),
     decideStartup(held),
-    decideStartup({ ...held, itemState: "recovering" }),
+    decideStartup({ ...held, work: workIn("recovering") }),
     decideStartup(recent),
     decideStartup({ ...recent, checkpoint: null }),
     decideStartup({ ...recent, recoveryAttempts: 0, checkpoint: null }),
@@ -56,7 +57,7 @@ test("startup follows the first matching matrix decision and preserves the check
     expect(decideStartup({ ...recent, checkpoint: null, sinceResumeMs })).toEqual(
       sinceResumeMs < 1_800_000 ? examples[6]! : examples[7]!,
     );
-    expect(decideStartup({ ...held, sinceResumeMs, itemState: "running" })).toEqual({
+    expect(decideStartup({ ...held, sinceResumeMs, work: workIn("running") })).toEqual({
       type: "resume",
       freshSession: true,
       checkpoint,

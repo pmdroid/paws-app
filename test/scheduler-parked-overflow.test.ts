@@ -108,9 +108,9 @@ test.each(["model", "runner_fault"] as const)(
     expect(phases.get(item)?.currentPhase.text).toBe(line);
     const work = (await getWorkItem(db, item))!;
     const question = () => db.run((q) => openQuestionRowSteps(q, work.sessionId));
-    await sweepLiveness(db, deadline - 1, { pickup: ["queued"] });
+    await sweepLiveness(db, deadline - 1, { pickup: ["slot"] });
     expect(await question()).toBeNull();
-    await sweepLiveness(db, deadline, { pickup: ["queued"] });
+    await sweepLiveness(db, deadline, { pickup: ["slot"] });
     expect((await question())?.body).toContain(line);
     expect((await getJob(db, jobId))?.status).toBe("pending");
   },

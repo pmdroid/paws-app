@@ -1,4 +1,4 @@
-import { isTerminalWorkItemState, type WorkItemState } from "../../../core";
+import { isOverAt, movesOf, type Moved, type Where } from "../../../core";
 import type {
   ItemAgentUsageRow,
   ItemInfraCostRow,
@@ -29,12 +29,9 @@ export interface TimeCostSubject {
   role: StatusTimeCostItem["role"];
   key: string;
   title: string;
-  state: WorkItemState;
+  state: Where;
   createdAt: number;
-  events: readonly Pick<
-    WorkItemEventRow,
-    "at" | "fromState" | "toState" | "event" | "kind" | "reason"
-  >[];
+  events: readonly (Moved & Pick<WorkItemEventRow, "at" | "kind" | "reason">)[];
 }
 
 export interface TimeCostRecords {
@@ -52,7 +49,7 @@ export type VmRate = (
 type Span = { start: number; end: number };
 
 type Segment = {
-  state: WorkItemState;
+  state: Where;
   start: number;
   end: number;
   open: boolean;
@@ -69,8 +66,9 @@ const iso = (at: number) => new Date(at).toISOString();
 
 function segmentsOf(subject: TimeCostSubject, now: number): { segments: Segment[]; end: number } {
   const segments: Segment[] = [];
-  const entries = new Map<WorkItemState, number>();
-  let state = subject.events[0]?.fromState ?? subject.state;
+  const entries = new Map<Where, number>();
+  const moves = movesOf(subject.events);
+  let state = moves[0]?.from ?? subject.state;
   let entered: Pick<Segment, "event" | "kind" | "reason"> = {
     event: null,
     kind: null,
@@ -82,12 +80,12 @@ function segmentsOf(subject: TimeCostSubject, now: number): { segments: Segment[
     entries.set(state, entry);
     segments.push({ state, start: cursor, end, open, entry, ...entered });
   };
-  for (const change of subject.events) {
+  for (const change of moves) {
     if (change.at > cursor) {
       push(change.at, false);
       cursor = change.at;
     }
-    state = change.toState;
+    state = change.to;
     entered = {
       event: change.event,
       kind:
@@ -97,7 +95,7 @@ function segmentsOf(subject: TimeCostSubject, now: number): { segments: Segment[
       reason: change.reason,
     };
   }
-  if (isTerminalWorkItemState(state)) {
+  if (isOverAt(state)) {
     push(cursor, false);
     return { segments, end: cursor };
   }

@@ -28,7 +28,7 @@ const step = (over: Partial<StepFact> = {}): StepFact => ({
   ...over,
 });
 const factsWith = (steps: readonly StepFact[], over: Partial<StatusFacts> = {}): StatusFacts => ({
-  work: { state: "active", since: 1, ask: null, hold: null },
+  work: { where: "agent", since: 1, ask: null, hold: null },
   run: { id: "run", ended: null, endedAt: null },
   ...{ seesRun: true, steps, rounds: [], ...over },
 });

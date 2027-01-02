@@ -1,4 +1,4 @@
-import { repositoryIdOf, type SubIssueDraft } from "../core";
+import { isAt, repositoryIdOf, type SubIssueDraft } from "../core";
 import {
   delegatedLinearUserIdSteps,
   itemOwnerScopeRowSteps,
@@ -120,7 +120,7 @@ function* groupDraftItemsSteps(
       identifier: item.key,
       title: item.title,
       url: null,
-      started: item.state !== "proposed",
+      started: !isAt(item, "start"),
       runId: input.runId,
       filedAt: input.now + index,
     };

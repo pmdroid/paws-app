@@ -1,3 +1,4 @@
+import { isOver, isAt } from "../core";
 import type { CodeHostDelivery, FeedbackBatch, HostFeedback, HostFeedbackActor } from "../plugins";
 import {
   emitJobReady,
@@ -63,7 +64,7 @@ import {
   type PullReviewStep,
 } from "./pull-reviews";
 
-const ENDED = new Set(["cancelled", "merged", "completed", "failed", "manual"]);
+const ENDED = ["cancelled", "merged", "finished", "retry"] as const;
 const DIGEST_CHARS = 12_000;
 
 export const COMMENT_FIX_INSTRUCTION = `A comment can be a question, a note or a status line rather than a request; change nothing for those and answer them in the reply list. ${REVIEW_FIX_INSTRUCTION}`;
@@ -281,7 +282,7 @@ export async function preparePullCommentSync(
   const receivedAt = now();
   return function* (q) {
     const current = yield* getWorkItemSteps(q, item.id);
-    if (!current || ["merged", "completed", "cancelled"].includes(current.state)) return false;
+    if (!current || isOver(current)) return false;
     const pull = yield* getItemPullRequestSteps(q, item.id);
     if (pull?.pullNumber !== input.number) return false;
     let added = false;
@@ -433,7 +434,7 @@ export async function handlePullComments(
   const failures = await store.run((q) => pendingPullCiFailuresSteps(q, itemId));
   if (open.length === 0 && failures.length === 0) return "done";
   const item = await store.run((q) => getWorkItemSteps(q, itemId));
-  if (item === null || ENDED.has(item.state) || item.cancelRequested) {
+  if (item === null || isAt(item, ...ENDED) || item.cancelRequested) {
     await store.run((q) => settlePullCommentsSteps(q, open, "dropped", caps.now()));
     await store.run((q) => settlePullCiFailuresSteps(q, failures, "dropped", caps.now()));
     return "dropped";
@@ -446,7 +447,7 @@ export async function handlePullComments(
     return "done";
   if ((await store.run((q) => pendingChangeRequestsSteps(q, itemId))).length > 0) return "wait";
   const pullNumber = open.at(-1)?.pullNumber ?? ci!.pullNumber;
-  if (item.state === "merge_queue") {
+  if (isAt(item, "delivery")) {
     const queue = await caps.leaveMergeQueue(item, pullNumber);
     if (queue === "queued") return "wait";
     if (queue === "merged" || queue === "closed") {
@@ -461,7 +462,7 @@ export async function handlePullComments(
       return "dropped";
     }
   }
-  if (item.state !== "merge_queue" || (await caps.busy(item))) return "wait";
+  if (!isAt(item, "delivery") || (await caps.busy(item))) return "wait";
   if (open.length > 0 && (await holdForReviewChecks(item, pullNumber, open[0]!.receivedAt, caps)))
     return "wait";
   const threads = open.length > 0 ? await caps.threads(item, pullNumber) : [];
@@ -476,7 +477,7 @@ export async function handlePullComments(
   const job = { ready: false };
   const step = await store.transaction(function* (q): Steps<PullReviewStep> {
     const current = yield* getWorkItemSteps(q, item.id);
-    if (current === null || current.version !== item.version || current.state !== "merge_queue")
+    if (current === null || current.version !== item.version || !isAt(current, "delivery"))
       return "wait";
     const now = caps.now();
     const feedback = yield* pendingFeedbackSteps(

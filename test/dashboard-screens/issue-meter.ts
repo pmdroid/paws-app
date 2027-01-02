@@ -10,6 +10,9 @@ import {
   issueResource,
   type FullStatus,
 } from "../../src/dashboard/test/fixtures";
+import { movesOf } from "../../src/core";
+import { savedMove } from "../../src/dashboard/test/place";
+import type { Where } from "../../src/dashboard/src/work-place";
 import { SCREEN_NOW, waitForIssueView, statusApi, type Screen } from "./screen";
 
 const MIN = 60_000;
@@ -21,14 +24,13 @@ const iso = (at: number) => new Date(at).toISOString();
 type Change = TimeCostSubject["events"][number];
 const change = (
   minutesAgo: number,
-  fromState: Change["fromState"],
-  toState: Change["toState"],
+  from: Where,
+  to: Where,
   event: Change["event"],
   extra: Partial<Change> = {},
 ): Change => ({
   at: ago(minutesAgo),
-  fromState,
-  toState,
+  ...savedMove(from, to),
   event,
   kind: "transition",
   reason: null,
@@ -41,7 +43,7 @@ function subject(key: string, createdMinutesAgo: number, events: Change[]): Time
     role: "issue",
     key,
     title: key,
-    state: events.at(-1)?.toState ?? "queued",
+    state: movesOf(events).at(-1)?.to ?? "slot",
     createdAt: ago(createdMinutesAgo),
     events,
   };
@@ -104,12 +106,12 @@ function issueApi(
 
 const running = issueApi(fullStatusFixture(), "ENG-102", {
   subject: subject("ENG-102", 47, [
-    change(35, "queued", "running", "dispatched"),
-    change(23, "running", "awaiting_input", "blocking_question", {
+    change(35, "slot", "agent", "dispatched"),
+    change(23, "agent", "answer", "blocking_question", {
       kind: "ask",
       reason: "question",
     }),
-    change(17, "awaiting_input", "running", "answer_received"),
+    change(17, "answer", "agent", "answer_received"),
   ]),
   records: {
     agent: [
@@ -126,17 +128,17 @@ const running = issueApi(fullStatusFixture(), "ENG-102", {
 const mergedFull = fullStatusFixture();
 const merged = issueApi(mergedFull, "ENG-99", {
   subject: subject("ENG-99", 180, [
-    change(172, "queued", "running", "dispatched"),
-    change(140, "running", "awaiting_input", "blocking_question", {
+    change(172, "slot", "agent", "dispatched"),
+    change(140, "agent", "answer", "blocking_question", {
       kind: "ask",
       reason: "question",
     }),
-    change(118, "awaiting_input", "running", "answer_received"),
-    change(96, "running", "verifying", "turn_ended"),
-    change(88, "verifying", "running", "restart", { kind: "restart", reason: "findings" }),
-    change(70, "running", "verifying", "turn_ended"),
-    change(62, "verifying", "merge_queue", "closeout_accepted"),
-    change(48, "merge_queue", "merged", "merge_accepted"),
+    change(118, "answer", "agent", "answer_received"),
+    change(96, "agent", "closeout", "turn_ended"),
+    change(88, "closeout", "agent", "restart", { kind: "restart", reason: "findings" }),
+    change(70, "agent", "closeout", "turn_ended"),
+    change(62, "closeout", "delivery", "closeout_accepted"),
+    change(48, "delivery", "merged", "merge_accepted"),
   ]),
   records: {
     agent: [

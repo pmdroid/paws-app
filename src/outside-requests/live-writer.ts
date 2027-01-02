@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { repositoryIdOf } from "../core";
+import { isAt, repositoryIdOf } from "../core";
 import { dashboardIssuePath } from "../dashboard-links";
 import {
   auditWorkspaceAccessSteps,
@@ -181,7 +181,7 @@ function visible(scope: RuntimeReadScope, repository: string | null): boolean {
 function started(item: WorkItemRecord, already: boolean): StartWorkResult {
   return {
     id: item.key,
-    status: already ? "applied" : item.state === "queued" ? "queued" : "applied",
+    status: already ? "applied" : isAt(item, "slot") ? "queued" : "applied",
     message: already ? "The work had already started." : "The work started.",
     approvalUrl: null,
     state: item.state,
@@ -232,7 +232,7 @@ function* startSteps(
     !approved && (scope.startRepositories ?? []).includes(start.repository.toLowerCase());
   if (!approved) {
     if (!advance) {
-      if (item.state !== "proposed")
+      if (!isAt(item, "start"))
         return refused(item.key, "This work is not waiting to start.", item.state);
       yield* openMcpStartRequestSteps(q, {
         itemId: start.itemId,

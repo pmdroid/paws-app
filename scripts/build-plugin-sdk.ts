@@ -96,6 +96,7 @@ try {
     "same-model",
     "session-update",
     "source-events",
+    "work-said",
     "work-scope",
   ];
   for (const name of coreTypes)
@@ -110,6 +111,7 @@ try {
     "agent-api",
     "inference-api",
     "maker-provider",
+    "member",
     "code-host-api",
     "code-host-parts",
     "repository-host",

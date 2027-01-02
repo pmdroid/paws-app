@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { fullStatusFixture, overviewOf, workStatus } from "../../test/fixtures";
+import { shown } from "../../test/place";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server.browser";
 import { Inbox, conversations, isUnread } from "./inbox";
@@ -19,13 +20,13 @@ test("the inbox leaves silent work on the board and a blocker must be visible to
   const overview = overviewOf(fullStatusFixture());
   const item = overview.issues[0]!;
   overview.questions = [];
-  overview.issues = [{ ...item, state: "queued", blockers: ["HIDDEN"] }];
+  overview.issues = [{ ...item, ...shown("slot"), blockers: ["HIDDEN"] }];
   expect(conversations(overview)).toHaveLength(0);
   overview.issues[0]!.status = workStatus({ means: "person", line: "Stopped and needs a person" });
   const [thread] = conversations(overview);
   expect(thread?.blockedBy).toEqual([]);
   expect(thread?.needs).toBe(true);
-  overview.issues.push({ ...item, state: "queued", id: "HIDDEN", title: "Available now" });
+  overview.issues.push({ ...item, ...shown("slot"), id: "HIDDEN", title: "Available now" });
   expect(conversations(overview)[0]?.blockedBy).toEqual([{ id: "HIDDEN", title: "Available now" }]);
 });
 

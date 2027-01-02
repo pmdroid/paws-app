@@ -1,3 +1,4 @@
+import { isAt } from "../work-place";
 import type {
   IssueDetailResponse,
   PullState,
@@ -36,7 +37,7 @@ export function resultsSection(
 function pullState(snapshot: IssueDetailResponse, item: StatusItem): PullState {
   if (item.pr?.state) return item.pr.state;
   const outcome = snapshot.mergeHistory.findLast((candidate) => candidate.itemId === item.id);
-  return item.state === "merged" || outcome?.outcome === "merged" ? "merged" : "open";
+  return isAt(item, "merged") || outcome?.outcome === "merged" ? "merged" : "open";
 }
 
 function pullPill(state: PullState): string {
@@ -110,7 +111,7 @@ function mergeSteps(snapshot: IssueDetailResponse, item: StatusItem): string {
 }
 
 function githubQueueNotice(item: StatusItem): string {
-  if (item.state !== "merge_queue" || !item.githubQueue) return "";
+  if (!isAt(item, "delivery") || !item.githubQueue) return "";
   const queue = item.githubQueue;
   return `<section class="closeout-result queue-notice" aria-labelledby="github-queue-${esc(item.id)}"><span class="result-icon" aria-hidden="true">${queue.position ?? "–"}</span><div><h3 id="github-queue-${esc(item.id)}">${esc(queue.line)}</h3><p>${esc(codeHostLabel() ?? "The code host")} updates, batches and tests this pull request with the others in its merge queue. Paws does not rebase it or run Closeout again.</p></div></section>`;
 }

@@ -1,5 +1,5 @@
 import { widgetAgent } from "./fixtures/widget-agent";
-import { getItemCandidate, latestMergeJobSummarySteps, listWorkItemsByStates } from "../../src/db";
+import { getItemCandidate, latestMergeJobSummarySteps, listWorkItemsAt } from "../../src/db";
 import { type Proof } from "./harness";
 
 const template = "## Summary\n\n<!-- Describe this change -->\n\n- [ ] Verified";
@@ -84,7 +84,7 @@ items:
       merged && (await proof.itemState()) === "merged",
       await proof.itemState(),
     );
-    const [item] = await listWorkItemsByStates(proof.store, ["merged"]);
+    const [item] = await listWorkItemsAt(proof.store, ["merged"]);
     const summary = item && (await proof.store.run((q) => latestMergeJobSummarySteps(q, item.id)));
     const body = opened[0]?.body ?? "";
     proof.expect(

@@ -1,4 +1,5 @@
 import { placeWorkSteps } from "./place-work";
+import { workIn } from "./work-in";
 import { TEST_AGENTS } from "./agent-facts";
 import { afterAll, beforeAll, beforeEach, describe } from "bun:test";
 import { and, asc, eq, is, sql } from "drizzle-orm";
@@ -9,6 +10,7 @@ import {
   bindWorkItemRepository,
   createAgentAccount,
   insertIssueVmSteps,
+  holdTurnSteps,
   insertStartedRunSteps,
   listAgentBindings,
   listJobs,
@@ -67,6 +69,7 @@ export function* insertWorkItemSteps(q: Q, id: string, now = 0) {
     }),
   );
   yield* insertStartedRunSteps(q, id, now);
+  yield* holdTurnSteps(q, id, workIn("queued"), now);
 }
 
 /* Why: Says who started the item, the way the New work form does. */

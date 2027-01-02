@@ -1,18 +1,12 @@
-import {
-  WORK_ITEM_STATES,
-  hostAddress,
-  readHostAddress,
-  type RepositoryBinding,
-  repositoryIdOf,
-} from "../core";
-import { createLiveStatusProvider, type LiveStatusOptions } from "../dashboard";
+import { hostAddress, readHostAddress, type RepositoryBinding, repositoryIdOf } from "../core";
+import { createLiveStatusProvider, shownPlace, type LiveStatusOptions } from "../dashboard";
 import {
   agentAccountOverviewSteps,
   bindingAccountHealthSteps,
   eligibleRunnerRowsSteps,
   listAgentBindingsSteps,
   listWorkItemRepositoriesSteps,
-  listWorkItemsByStatesSteps,
+  listWorkItemsAtSteps,
   RUNNER_ONLINE_MS,
   runnerFleetOccupancySteps,
   workspaceSessionIdsSteps,
@@ -22,7 +16,6 @@ import {
   type Db,
   type Q,
   type Steps,
-  type WorkItemRecord,
   workspaceMemberSteps,
   workAccountPolicySteps,
 } from "../db";
@@ -61,24 +54,6 @@ function publicId(record: { id: string; key: string }): string {
   return record.key.trim() || record.id;
 }
 
-function nativeState(state: WorkItemRecord["state"]): WorkFacts["state"] {
-  switch (state) {
-    case "planning":
-    case "proposed":
-      return "planning";
-    case "recovering":
-      return "running";
-    case "paused":
-    case "cancelled":
-      return "stopped";
-    case "failed":
-    case "manual":
-      return "needs_human";
-    default:
-      return state;
-  }
-}
-
 /* Why: A `RuntimeReader` over what the dashboard already reads. Every call recomputes the member's visible sessions, so a membership or team change applies on the next request. Work is visible only when its newest delegation is bound to a repository in `scope.repositories`; work with no bound repository is hidden. Nothing here writes. */
 export function createLiveRuntimeReader(options: LiveRuntimeReaderOptions): RuntimeReader {
   const { store } = options;
@@ -111,7 +86,7 @@ export function createLiveRuntimeReader(options: LiveRuntimeReaderOptions): Runt
         workItemId: item.id,
         id: item.key,
         title: item.title,
-        state: nativeState(item.state),
+        ...shownPlace(item),
         project: null,
         blockers: [],
       }));
@@ -133,7 +108,7 @@ export function createLiveRuntimeReader(options: LiveRuntimeReaderOptions): Runt
 
   function bindingsOf(sessionIds: readonly string[]): Promise<Map<string, RepositoryBinding>> {
     return store.run(function* (q) {
-      const records = yield* listWorkItemsByStatesSteps(q, WORK_ITEM_STATES, {
+      const records = yield* listWorkItemsAtSteps(q, "all", {
         sessionKeys: sessionIds,
         unreadable: "skip",
       });

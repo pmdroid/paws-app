@@ -12,7 +12,7 @@ import {
   type PolicyOutage,
   type WorkItemRecord,
 } from "../db";
-import { policyOutageCause, type PolicyOutageReason } from "../core";
+import { isAt, policyOutageCause, type PolicyOutageReason } from "../core";
 import { policyUnread, type DecisionDocument } from "../closeout-spec";
 import { journal } from "../journal";
 import { REPOSITORY_CONFIG_PATH } from "../repository-config";
@@ -187,7 +187,7 @@ function* askAboutPolicySteps(
 ): Steps<void> {
   const current = yield* getWorkItemSteps(q, item.id);
   if (!current || current.cancelRequested) return;
-  if (outage.path === REPOSITORY_CONFIG_PATH && current.state !== "queued") return;
+  if (outage.path === REPOSITORY_CONFIG_PATH && !isAt(current, "slot")) return;
   const asked = yield* askSteps(
     q,
     {

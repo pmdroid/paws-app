@@ -220,7 +220,7 @@ test("the dashboard starts or dismisses a follow-up of visible work", async () =
     version: proposed.version,
   });
   expect(started?.status).toBe(200);
-  expect(await started!.json()).toMatchObject({ started: true, state: "queued" });
+  expect(await started!.json()).toMatchObject({ started: true, state: "open", step: "implement" });
   const dismissed = await post("/api/follow-ups/dismiss", { itemId: second!.id });
   expect(dismissed?.status).toBe(200);
   expect((await db.run((q) => getWorkItemSteps(q, second!.id)))!.state).toBe("cancelled");

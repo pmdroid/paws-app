@@ -1,3 +1,4 @@
+import { isOver, isAt } from "../core";
 import {
   carriedAcceptForSteps,
   getItemPullRequestSteps,
@@ -31,7 +32,7 @@ function reportedCi(read: PullCi | null): PullCi["state"] {
   return conclusions.every((conclusion) => GREEN_CHECKS.has(conclusion)) ? "green" : "pending";
 }
 
-const FIX_ROUND_STATES = new Set(["queued", "running", "verifying", "recovering"]);
+const FIX_ROUND_STATES = ["slot", "agent", "closeout", "interrupted"] as const;
 
 export type SessionDoneFacts = {
   ci: PullCi["state"];
@@ -107,7 +108,7 @@ async function finishOpenedSession(
   });
   if (!facts?.item) return;
   const { item, pull } = facts;
-  if (pull && !item.acceptedHead && item.state === "verifying") return;
+  if (pull && !item.acceptedHead && isAt(item, "closeout")) return;
   const now = deps.now();
   const deferred = settings.sessionDone !== "pull_request" && pull !== null;
   const remote = deferred ? await deps.readPull(item, pull.pullNumber) : null;
@@ -138,7 +139,7 @@ async function finishOpenedSession(
       : null);
   const line = sessionDoneLine(settings, {
     ci: reportedCi(read),
-    fixRound: FIX_ROUND_STATES.has(item.state),
+    fixRound: isAt(item, ...FIX_ROUND_STATES),
     lastCommentAt,
     openedAt: pull?.openedAt ?? session.openedAt,
     now,
@@ -150,7 +151,7 @@ async function finishOpenedSession(
       !current ||
       current.version !== item.version ||
       current.acceptedHead !== item.acceptedHead ||
-      ["merged", "cancelled", "completed"].includes(current.state) ||
+      isOver(current) ||
       (yield* itemHasOpenQuestionSteps(q, session.itemId)) ||
       (yield* sessionFinishedSteps(q, session.itemId))
     )

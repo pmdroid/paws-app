@@ -35,7 +35,7 @@ import { ContractBodyError, readBody, send } from "../http-contract";
 import { executionContracts as contracts } from "./http-contracts";
 export { executionContracts, HTTP_CONTRACTS } from "./http-contracts";
 import { journalCaught } from "../journal";
-import { CommandBus, TERMINAL_WORK_ITEM_STATES } from "../core";
+import { isOver, isAt, CommandBus } from "../core";
 import { actorRefusalSteps } from "../work-start";
 import type { WorkspacePrincipal } from "../workspace";
 
@@ -200,8 +200,7 @@ export function createExecutionControls(input: {
     principal: Principal,
     blocked?: boolean,
   ): Steps<boolean> {
-    if (item.state !== "failed" || !isNativeWorkItem(item) || item.archivedAt !== null)
-      return false;
+    if (!isAt(item, "retry") || !isNativeWorkItem(item) || item.archivedAt !== null) return false;
     const start = yield* workStartSteps(q, item.id);
     return (
       (start === null || start.startedAt !== null) &&
@@ -219,19 +218,19 @@ export function createExecutionControls(input: {
       };
     });
     const actions = [
-      ...((TERMINAL_WORK_ITEM_STATES as readonly string[]).includes(item.state)
+      ...(isOver(item)
         ? []
         : [
             "stop",
             ...(pause
               ? ["resume_now"]
-              : item.state === "running"
+              : isAt(item, "agent")
                 ? ["pause"]
-                : item.state === "paused"
+                : isAt(item, "resume")
                   ? ["resume"]
                   : []),
           ]),
-      ...(item.state === "failed" &&
+      ...(isAt(item, "retry") &&
       (await store.run((q) => mayRetrySteps(q, item, principal, blocked)))
         ? ["restart_failed"]
         : []),
@@ -416,8 +415,7 @@ export function createExecutionControls(input: {
         yield* request.onAuthorizedSteps(q, "finished");
         return "finished" as const;
       };
-      if ((TERMINAL_WORK_ITEM_STATES as readonly string[]).includes(item.state))
-        return yield* finished();
+      if (isOver(item)) return yield* finished();
       const command = {
         type: "stop" as const,
         source: "dashboard" as const,
@@ -433,8 +431,7 @@ export function createExecutionControls(input: {
       );
       if (!result.applied) {
         const after = yield* getWorkItemSteps(q, item.id);
-        if (after && !(TERMINAL_WORK_ITEM_STATES as readonly string[]).includes(after.state))
-          throw new Error("Item changed before Stop committed");
+        if (after && !isOver(after)) throw new Error("Item changed before Stop committed");
         return yield* finished();
       }
       yield* auditWorkspaceAccessSteps(q, {

@@ -1,4 +1,4 @@
-import { WORK_ITEM_EVENT_KINDS } from "../../core";
+import { PLACES, WORK_ITEM_EVENT_KINDS, type Where } from "../../core";
 /* Invariant: The issue page's time and cost read model, an optional part of `GET /api/issues/:id`. Figures come from Paws's own work-item history, agent usage records, issue VM records and the daily infra cost ledger, keyed by work item, never by an external issue identifier. */
 
 export const AMOUNT_STATUSES = ["none", "reported", "estimated", "partial", "unreported"] as const;
@@ -58,7 +58,7 @@ export interface StatusTimeCostTotals {
 }
 
 export interface StatusStateInterval {
-  state: string;
+  state: Where;
   startedAt: string;
   endedAt: string | null;
   ms: number;
@@ -69,9 +69,9 @@ export interface StatusStateInterval {
   vmMs: number;
 }
 
-/* Invariant: Totals per engine state, in the order the item first entered each. Agent amounts follow the time each usage record was observed. VM amounts are always rate estimates. */
+/* Invariant: Totals per place of the work, in the order the item first entered each. Agent amounts follow the time each usage record was observed. VM amounts are always rate estimates. */
 export interface StatusStateCost {
-  state: string;
+  state: Where;
   ms: number;
   entries: number;
   vmMs: number;
@@ -89,7 +89,7 @@ export interface StatusTimeCostItem {
   /* Invariant: The issue's public key: its source identifier, or the work item id without one. */
   key: string;
   title: string;
-  state: string;
+  state: Where;
   totals: StatusTimeCostTotals;
   intervals: StatusStateInterval[];
   intervalsOmitted: number;
@@ -234,7 +234,7 @@ function readTotals(input: unknown, path: string): StatusTimeCostTotals {
 function readInterval(input: unknown, path: string): StatusStateInterval {
   const body = object(input, path);
   return {
-    state: text(body, "state", path),
+    state: oneOf(text(body, "state", path), PLACES, `${path}.state`),
     startedAt: time(body, "startedAt", path),
     endedAt: nullableTime(body, "endedAt", path),
     ms: count(body, "ms", path),
@@ -249,7 +249,7 @@ function readInterval(input: unknown, path: string): StatusStateInterval {
 function readStateCost(input: unknown, path: string): StatusStateCost {
   const body = object(input, path);
   return {
-    state: text(body, "state", path),
+    state: oneOf(text(body, "state", path), PLACES, `${path}.state`),
     ms: count(body, "ms", path),
     entries: count(body, "entries", path),
     vmMs: count(body, "vmMs", path),
@@ -267,7 +267,7 @@ function readTimeCostItem(input: unknown, path: string): StatusTimeCostItem {
     role: oneOf(text(body, "role", path), TIME_COST_ROLES, `${path}.role`),
     key: text(body, "key", path),
     title: text(body, "title", path),
-    state: text(body, "state", path),
+    state: oneOf(text(body, "state", path), PLACES, `${path}.state`),
     totals: readTotals(body.totals, `${path}.totals`),
     intervals: list(body, "intervals", path).map((entry, index) =>
       readInterval(entry, `${path}.intervals[${index}]`),

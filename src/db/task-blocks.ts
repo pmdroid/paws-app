@@ -1,5 +1,6 @@
-import { and, asc, eq, inArray, isNotNull, isNull, not, notInArray, or, sql } from "drizzle-orm";
-import { type BlockerHold } from "../core";
+import { isAtSql } from "./work-at";
+import { and, asc, eq, inArray, isNotNull, isNull, not, or, sql } from "drizzle-orm";
+import { OVER, type BlockerHold } from "../core";
 import { type Q, type Steps } from "./db";
 
 /* Why: The blockers of each given end, by its ref: a tracker issue id or a work item id. */
@@ -300,7 +301,7 @@ export function* sourceBlockedWorkSteps(
               : isNotNull(workDependency.hold),
           isNotNull(workItem.issueInstance),
           isNotNull(workItem.issueExternalId),
-          notInArray(workItem.state, ["merged", "completed", "cancelled"]),
+          not(isAtSql(q, workItem, ...OVER)),
         ),
       )
       .orderBy(asc(workItem.id)),

@@ -45,7 +45,7 @@ const HOUR = 60 * 60 * 1000;
 const DAY = 24 * HOUR;
 
 async function queueQuestion(db: Db, itemId: string, now: number) {
-  await sweepLiveness(db, now, { pickup: ["queued"] });
+  await sweepLiveness(db, now, { pickup: ["slot"] });
   const item = (await getWorkItem(db, itemId))!;
   expect(item.state).toBe("queued");
   return db.run((q) => openQuestionRowSteps(q, item.sessionId));

@@ -9,7 +9,7 @@ import {
   openVmAllocationsSteps,
   issueVmBuild,
   ISSUE_VM_ANSWER_GRACE_MS,
-  ISSUE_VM_KEEP_ITEM_STATES,
+  ISSUE_VM_KEEP_PLACES,
   upsertIssueVmOversizeSteps,
   latestItemIssueVmSteps,
   listRepositoryCandidatesSteps,
@@ -32,6 +32,7 @@ import {
   type IssueVmWait,
   type RepositoryBinding,
   type VmProviderCatalogue,
+  isAt,
 } from "../core";
 import { readVmProviderToken } from "../config";
 import { journal, journalCaught } from "../journal";
@@ -577,17 +578,17 @@ function* followIssueVmItemsSteps(
   now: number,
   canPlace?: (provider: string) => boolean | undefined,
 ) {
-  for (const { vm, itemState, itemStateSince } of yield* liveIssueVmItemsSteps(q)) {
-    const drain = itemState === "queued" && canPlace?.(vm.provider) === false;
-    if (drain || !ISSUE_VM_KEEP_ITEM_STATES.includes(itemState)) {
+  for (const { vm, item, itemStateSince } of yield* liveIssueVmItemsSteps(q)) {
+    const drain = isAt(item, "slot") && canPlace?.(vm.provider) === false;
+    if (drain || !isAt(item, ...ISSUE_VM_KEEP_PLACES)) {
       if (
-        itemState === "awaiting_input" &&
+        isAt(item, "answer") &&
         vm.state === "awake" &&
         itemStateSince !== null &&
         itemStateSince > now - ISSUE_VM_ANSWER_GRACE_MS
       )
         continue;
-      if (itemState === "cancelled" && vm.runnerId && vm.want === "awake") {
+      if (isAt(item, "cancelled") && vm.runnerId && vm.want === "awake") {
         const runner = yield* runnerStandingSteps(q, vm.runnerId);
         if (
           runner?.status === "active" &&
@@ -599,8 +600,8 @@ function* followIssueVmItemsSteps(
           continue;
       }
       if (yield* requestIssueVmAsleepSteps(q, { itemId: vm.itemId, now }))
-        journal(`issue_vm_sleep_requested vm=${vm.id} item=${vm.itemId} state=${itemState}`);
-    } else if (itemState !== "queued" && vm.want === "asleep")
+        journal(`issue_vm_sleep_requested vm=${vm.id} item=${vm.itemId} state=${item.state}`);
+    } else if (!isAt(item, "slot") && vm.want === "asleep")
       yield* requestIssueVmAwakeSteps(q, { ...vm, now });
   }
 }

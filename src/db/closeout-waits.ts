@@ -1,4 +1,4 @@
-import { CLOSEOUT_WAITS, JOB_KIND, type CloseoutWaitReason } from "../core";
+import { isAt, CLOSEOUT_WAITS, JOB_KIND, type CloseoutWaitReason } from "../core";
 import type { Q } from "./db";
 import { excludeCloseoutWaitSteps, getWorkItemSteps } from "./items";
 import { parkLeasedJobSteps, type Job } from "./jobs";
@@ -20,7 +20,7 @@ export function* closeoutWaitSteps(
   stage?: "owned" | "finished" | "check" | "task",
 ) {
   const item = yield* getWorkItemSteps(q, itemId, true);
-  if (!item || item.cancelRequested || !["verifying", "merge_queue"].includes(item.state)) return;
+  if (!item || item.cancelRequested || !isAt(item, "closeout", "delivery")) return;
   const records = yield* listWaitsSteps(q, [itemId]);
   for (const row of records) {
     if (
@@ -61,8 +61,7 @@ export function* parkVerificationSteps(
   const { itemId } = job.payload as { itemId?: string };
   if (job.queue !== JOB_KIND.reverify || !itemId) return false;
   const item = yield* getWorkItemSteps(q, itemId, true);
-  if (!item || item.cancelRequested || !["verifying", "merge_queue"].includes(item.state))
-    return false;
+  if (!item || item.cancelRequested || !isAt(item, "closeout", "delivery")) return false;
   const parked = yield* parkLeasedJobSteps(q, job, {
     runAt,
     payload,

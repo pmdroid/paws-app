@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { fullStatusFixture, issueResource } from "../../test/fixtures";
+import { shown } from "../../test/place";
 import { parseIssueDetailResponse } from "../contract";
 import { issueVmPageView, issueVmSetupView } from "./issue-vm-setup";
 
@@ -24,7 +25,7 @@ const received = (issueVmAttempts: object[]) => {
   return parsed.response.issueVmAttempts ?? [];
 };
 const input = (attempts: (typeof sent & { listed?: true })[], waitText?: string) => ({
-  state: "queued" as const,
+  ...shown("slot"),
   attempts: received(attempts),
   issueVm: {
     ...{ provider: "other-cloud", state: "creating" as const, since: at, detail: null, line: "" },

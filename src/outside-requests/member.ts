@@ -28,6 +28,7 @@ import {
   checksOf,
   detailOf,
   eventsOf,
+  isFinished,
   questionOf,
   repositoryOf,
   summaryOf,
@@ -36,7 +37,6 @@ import {
 import type { RuntimeReader, WorkFacts } from "./reader";
 import type { WorkWriter } from "./writer";
 
-const FINISHED = new Set(["merged", "completed", "stopped"]);
 const FINISHED_WINDOW_MS = 24 * 60 * 60_000;
 
 export interface MemberOptions {
@@ -89,7 +89,7 @@ function selectWork(
   const repository = input.repository?.toLowerCase();
   return items.filter((item) => {
     if (repository !== undefined && repositoryOf(item) !== repository) return false;
-    const finished = FINISHED.has(item.state);
+    const finished = isFinished(item);
     if (input.state === "all") return true;
     if (input.state === "open") return !finished;
     return finished && now - finishedAt(item) <= FINISHED_WINDOW_MS;

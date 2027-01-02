@@ -1,7 +1,8 @@
+import { isAtSql, workAt } from "./work-at";
 import { itemKeySql } from "./item-key";
 import { repositoryIdSql } from "./repository-id";
-import { and, asc, desc, eq, lte, ne, notInArray, or, sql } from "drizzle-orm";
-import { delegationIssueIdSql, LINEAR_PROVIDER, parentTaskKeySql } from "../core";
+import { not, and, asc, desc, eq, lte, ne, or, sql } from "drizzle-orm";
+import { OVER, delegationIssueIdSql, LINEAR_PROVIDER, parentTaskKeySql } from "../core";
 import { type Q } from "./db";
 
 export function* itemOwnerUserIdSteps(q: Q, itemId: string) {
@@ -25,7 +26,10 @@ export function* itemContinuedSteps(q: Q, previousItemId: string) {
       .from(itemContinuation)
       .innerJoin(workItem, eq(workItem.id, itemContinuation.itemId))
       .where(
-        and(eq(itemContinuation.previousItemId, previousItemId), ne(workItem.state, "cancelled")),
+        and(
+          eq(itemContinuation.previousItemId, previousItemId),
+          not(isAtSql(q, workItem, "cancelled")),
+        ),
       ),
   );
   return row !== undefined;
@@ -97,7 +101,7 @@ export function* branchHeldByOtherItemSteps(q: Q, branchName: string, itemId: st
         and(
           eq(workItem.branchName, branchName),
           ne(workItem.id, itemId),
-          notInArray(workItem.state, ["completed", "merged", "cancelled"]),
+          not(isAtSql(q, workItem, ...OVER)),
         ),
       )
       .limit(1),
@@ -121,6 +125,7 @@ export function* issueItemsCreatedBySteps(
         id: workItem.id,
         identifier: itemKeySql(workItem),
         state: workItem.state,
+        at: workAt(q),
         sessionKey: workItem.sessionKey,
         organizationId: linearSession.organizationId,
       })

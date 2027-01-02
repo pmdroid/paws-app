@@ -1,3 +1,4 @@
+import { shown } from "../../src/dashboard/test/place";
 import { fixtureProvider, fullStatusFixture } from "../../src/dashboard/test/fixtures";
 import { chromium, type Page } from "@playwright/test";
 import { mkdir, writeFile } from "node:fs/promises";
@@ -34,7 +35,7 @@ function fixture() {
   snapshot.source = "live";
   const run = snapshot.runs.find((entry) => entry.id === "r-102")!;
   const item = snapshot.items.find((entry) => entry.id === run.itemId)!;
-  item.state = "awaiting_input";
+  Object.assign(item, shown("answer"));
   item.owner = "Ada Reviewer";
   run.state = "awaiting_input";
   snapshot.verdicts = snapshot.verdicts.filter((verdict) => verdict.itemId !== item.id);
@@ -121,7 +122,7 @@ const server = Bun.serve({
         answeredAt: state.snapshot.generatedAt,
         feedback: String(form.get("note")),
       });
-      state.item.state = "running";
+      Object.assign(state.item, shown("agent"));
       return Response.json({ ok: true });
     }
     return (

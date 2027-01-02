@@ -25,10 +25,6 @@ export type StepLife = Readonly<{
   questions: readonly ItemQuestion[];
 }>;
 
-/* Invariant: The next turn has no slot yet. */
-export const waitsForTurn = ({ step, execution }: StepLife): boolean =>
-  step === "implement" && execution?.state === "waiting";
-
 /* Invariant: A turn whose slot is there and whose command isn't says nothing, because only a job or a wait makes that one. */
 export const stepLives = ({ execution, jobs, waits, questions }: StepLife): boolean =>
   (!!execution && !(execution.held && execution.state === "working")) ||

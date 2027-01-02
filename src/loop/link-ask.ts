@@ -1,5 +1,5 @@
 import { askSteps, restartSteps } from "./operations";
-import { JOB_KIND } from "../core";
+import { isAt, JOB_KIND } from "../core";
 import {
   setQuestionHandoffVersionSteps,
   applyWorkItemEventSteps,
@@ -69,7 +69,7 @@ import { dashboardIssuePath } from "../dashboard-links";
 export const LINK_ASK_NEEDS_PUBLIC_URL =
   "Asking with a link needs a dashboard link a person can open. Set PAWS_PUBLIC_URL.";
 
-const ENDED = new Set(["cancelled", "merged", "failed", "completed"]);
+const ENDED = ["cancelled", "merged", "retry", "finished"] as const;
 
 export function linkAskAvailable(publicUrl: string | null | undefined): publicUrl is string {
   return typeof publicUrl === "string" && publicUrl.startsWith("https://");
@@ -189,7 +189,7 @@ export async function decideLinkAsk(
     if (linkAsk === null || linkAsk.closedAt !== null || question?.status !== "open")
       return "rejected";
     const item = yield* getWorkItemSteps(q, linkAsk.itemId);
-    if (item === null || item.cancelRequested || ENDED.has(item.state)) return "rejected";
+    if (item === null || item.cancelRequested || isAt(item, ...ENDED)) return "rejected";
     const outside = linkAsk.kind === "risk" ? yield* outsideOriginSteps(q, item.id) : null;
     const boundNativeReview = input.binding !== undefined && item.issue === null;
     const allowed = outside
@@ -468,8 +468,7 @@ export function* reverifyBypassedSteps(
   const recovery = (yield* listCloseoutRecoveriesSteps(q, item.id)).find(
     (entry) => entry.questionId === linkAsk.questionId,
   );
-  if (recovery === undefined || item.state !== "awaiting_input")
-    return { applied: false, jobReady: false };
+  if (recovery === undefined || !isAt(item, "answer")) return { applied: false, jobReady: false };
   yield* setQuestionHandoffVersionSteps(q, linkAsk.questionId, 0);
   yield* applyWorkItemEventSteps(q, item.id, "reverify_requested", { now });
   yield* saveCheckpointSteps(q, item.id, {
@@ -535,10 +534,9 @@ function* stopAfterRoundsSteps(
   by: string,
   now: number,
 ): Steps<void> {
-  const resumed =
-    item.state === "awaiting_input"
-      ? yield* applyWorkItemEventSteps(q, item.id, "answer_received")
-      : item;
+  const resumed = isAt(item, "answer")
+    ? yield* applyWorkItemEventSteps(q, item.id, "answer_received")
+    : item;
   const rounds = linkAsk.rounds?.rounds.length ?? 0;
   yield* failWorkItemSteps(
     q,
@@ -565,7 +563,7 @@ export async function keepGoingUnderLimit(
     const question = yield* getQuestionSteps(q, questionId);
     if (!linkAsk?.spend || linkAsk.closedAt !== null || question?.status !== "open") return null;
     const item = yield* getWorkItemSteps(q, linkAsk.itemId);
-    if (item?.state !== "awaiting_input" || item.cancelRequested) return null;
+    if (!item || !isAt(item, "answer") || item.cancelRequested) return null;
     if (!(yield* underLimit(q, item.id))) return null;
     const answer = { answer: "continue", answeredBy: "paws", now };
     const eventKey = `limits:${questionId}`;

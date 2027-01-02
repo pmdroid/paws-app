@@ -1,4 +1,5 @@
 import {
+  isAt,
   dateText,
   JOB_KIND,
   localDay,
@@ -67,7 +68,7 @@ export async function createWorkSchedule(
       !(yield* db.proposalVisibleSteps(q, input.itemId, input.sessionIds ?? []))
     )
       return refuse("not_found", "Paws has no such work in this workspace.");
-    if (item.state !== "proposed" || start.startedAt !== null)
+    if (!isAt(item, "start") || start.startedAt !== null)
       return refuse("not_proposed", "Only work that has not started can be scheduled.");
     if (start.version !== input.version)
       return refuse("changed", "The work changed after you looked at it. Check it again first.");

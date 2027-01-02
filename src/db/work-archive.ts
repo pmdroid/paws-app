@@ -1,6 +1,7 @@
+import { isAtSql } from "./work-at";
 import { storedRow } from "./stored-row";
 import { and, eq, inArray, isNotNull, isNull, or, sql } from "drizzle-orm";
-import { isTerminalWorkItemState, TERMINAL_WORK_ITEM_STATES, type WorkItemState } from "../core";
+import { OVER, isOver, type WorkItemState } from "../core";
 import type { Q, Steps } from "./db";
 import type { WorkItemRecord } from "./items";
 import { workspaceMemberSteps, workspaceMemberUsable } from "./workspace";
@@ -68,7 +69,7 @@ export function* itemInUnfinishedGroupSteps(q: Q, itemId: string): Steps<boolean
         seen.add(row.id);
         queue.push(row.id);
       }
-      if (!isTerminalWorkItemState(storedRow(workItem, row, row.id, ["state"]).state)) return true;
+      if (!isOver(storedRow(workItem, row, row.id, ["state"]))) return true;
     }
   }
   return false;
@@ -88,9 +89,7 @@ export function* archiveEligibleItemIdsSteps(
   viewer: ArchiveEligibilityViewer | null,
 ): Steps<ReadonlySet<string>> {
   if (viewer === null) return new Set<string>();
-  const candidates = items.filter(
-    (item) => isNativeWorkItem(item) && isTerminalWorkItemState(item.state),
-  );
+  const candidates = items.filter((item) => isNativeWorkItem(item) && isOver(item));
   if (candidates.length === 0) return new Set<string>();
   const member = yield* workspaceMemberSteps(q, viewer.workspaceId, viewer.userId);
   if (!workspaceMemberUsable(member) || (member.role !== "admin" && member.role !== "member"))
@@ -136,11 +135,11 @@ export function* archiveEligibleItemIdsSteps(
     eligible.delete(row.itemId);
   if (eligible.size === 0) return eligible;
   const parentOf = new Map<string, string | null>();
-  const stateOf = new Map<string, WorkItemState>();
+  const open = new Set<string>();
   const read = (rows: readonly { id: string; parent: string | null; state: WorkItemState }[]) => {
     for (const row of rows) {
       parentOf.set(row.id, row.parent);
-      stateOf.set(row.id, storedRow(workItem, row, row.id, ["state"]).state);
+      if (!isOver(storedRow(workItem, row, row.id, ["state"]))) open.add(row.id);
     }
   };
   const columns = {
@@ -194,8 +193,7 @@ export function* archiveEligibleItemIdsSteps(
   for (const id of eligible) roots.add(rootFor(id));
   const unfinished = new Set<string>();
   for (const root of roots) {
-    const state = stateOf.get(root);
-    if (state !== undefined && !isTerminalWorkItemState(state)) unfinished.add(root);
+    if (open.has(root)) unfinished.add(root);
   }
   const ownerOf = new Map<string, string>();
   let frontier: string[] = [];
@@ -214,7 +212,7 @@ export function* archiveEligibleItemIdsSteps(
       if (owner === undefined || visited.has(row.id)) continue;
       visited.add(row.id);
       ownerOf.set(row.id, owner);
-      if (!isTerminalWorkItemState(storedRow(workItem, row, row.id, ["state"]).state)) {
+      if (!isOver(storedRow(workItem, row, row.id, ["state"]))) {
         unfinished.add(owner);
         continue;
       }
@@ -241,7 +239,7 @@ export function* setWorkItemArchivedSteps(
         and(
           eq(workItem.id, input.itemId),
           eq(workItem.version, input.version),
-          inArray(workItem.state, [...TERMINAL_WORK_ITEM_STATES]),
+          isAtSql(q, workItem, ...OVER),
           input.archived ? isNull(workItem.archivedAt) : isNotNull(workItem.archivedAt),
         ),
       )

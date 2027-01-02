@@ -1,3 +1,4 @@
+import { isAt } from "../work-place";
 import {
   APPROVALS_API_PATH,
   approvalPath,
@@ -171,7 +172,7 @@ export function createPageLoader(options: PageLoaderOptions) {
         const list = await resources.read(ISSUES_API_PATH, reader, parseList);
         if (list.kind === "response") return await refused(list.response);
         if (!current()) return "stale";
-        const merge = list.body.issues.some((item) => item.state === "merge_queue")
+        const merge = list.body.issues.some((item) => isAt(item, "delivery"))
           ? await resources.read(MERGE_QUEUE_API_PATH, reader, parseMergeQueue).catch((caught) => {
               journalCaught(caught, "pageLoader.load.issueMergeQueue", null);
               return null;

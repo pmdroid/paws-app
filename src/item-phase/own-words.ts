@@ -1,4 +1,4 @@
-import type { WaitReason, WorkItemState } from "../core";
+import { type Work, isAt, type WaitReason } from "../core";
 import type { StatusItem, WaitRecord } from "../db";
 import type { Numbers } from "./status";
 import type { WaitFact } from "./waits";
@@ -81,15 +81,15 @@ function delivering(facts: StatusItem, use: string, host: string): OwnState {
 
 /* Invariant: What the step that the work is at does now, while nothing holds it. Null leaves the line to Paws. */
 export function ownState(
-  state: WorkItemState,
+  work: Work,
   facts: StatusItem,
   use: string,
   code: string,
   host: string | null,
 ): OwnState | null {
-  if (state === "queued" || state === "running") return implementing(facts, code);
-  if (state === "verifying") return checking(facts);
-  return state === "merge_queue" ? delivering(facts, use, host ?? HOST) : null;
+  if (isAt(work, "slot", "agent")) return implementing(facts, code);
+  if (isAt(work, "closeout")) return checking(facts);
+  return isAt(work, "delivery") ? delivering(facts, use, host ?? HOST) : null;
 }
 
 /* Invariant: The state of the step that one saved wait belongs to. Null for a wait of Paws, and for one that saved too little. */
@@ -137,11 +137,11 @@ export function waitState(
 /* Invariant: What a step that is done came to. Null when the saved rows don't show it, such as for work that somebody
  * finished by hand.
  */
-export function doneState(facts: StatusItem, state: WorkItemState, use: string): OwnState | null {
+export function doneState(facts: StatusItem, work: Work, use: string): OwnState | null {
   const { closeout, acceptedHead, pull, pullNumber } = facts;
   if (use === IMPLEMENT) return own(IMPLEMENT, "built");
   if (use === PULL)
-    return state !== "merged" && pull === "open" && pullNumber !== null
+    return !isAt(work, "merged") && pull === "open" && pullNumber !== null
       ? own(PULL, "open", { number: pullNumber })
       : null;
   if (use !== CLOSEOUT || !closeout?.accepted || closeout.head !== acceptedHead) return null;

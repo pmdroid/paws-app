@@ -1,8 +1,9 @@
 import { randomUUID } from "node:crypto";
 import {
+  isAt,
+  isOver,
   CODE_NEEDS_REPOSITORY,
   isLocalRepository,
-  isTerminalWorkItemState,
   isUniqueViolation,
   PROPOSED_PRIORITIES,
   repositoryIdOf,
@@ -369,8 +370,9 @@ export function* startAgainSteps(
  * among them, and neither is one that waits for a flow of its own. */
 export function* waitingChildrenSteps(q: Q, itemId: string): Steps<WorkItemRecord[]> {
   const waiting: WorkItemRecord[] = [];
-  for (const { id, state } of yield* listWorkGroupChildrenSteps(q, itemId)) {
-    if (state !== "proposed") continue;
+  for (const child of yield* listWorkGroupChildrenSteps(q, itemId)) {
+    const { id } = child;
+    if (!isAt(child, "start")) continue;
     const item = yield* getWorkItemSteps(q, id);
     const start = yield* workStartSteps(q, id);
     if (!item || !start || (yield* openFlowSteps(q, id))) continue;
@@ -446,10 +448,10 @@ function* startOwnSteps(q: Q, input: StartWorkInput): Steps<StartWorkResult> {
       });
     return { ok: true, started: false, ...saved };
   }
-  if (saved.item.state !== "proposed")
+  if (!isAt(saved.item, "start"))
     return refuse(
       "not_proposed",
-      isTerminalWorkItemState(saved.item.state)
+      isOver(saved.item)
         ? "This work was closed before it started."
         : "This work is not waiting to start.",
     );
@@ -589,7 +591,7 @@ export function* reviseWorkSteps(q: Q, input: ReviseWorkInput): Steps<StartWorkR
   yield* lockWorkItemStateSteps(q, input.itemId);
   const saved = yield* savedWorkSteps(q, input.actor.workspaceId, input.itemId);
   if (saved === null) return refuse("not_found", "Paws has no such work in this workspace.");
-  if (saved.item.state !== "proposed" || saved.start.startedAt !== null)
+  if (!isAt(saved.item, "start") || saved.start.startedAt !== null)
     return refuse("not_proposed", "Only work that has not started can change.");
   const now = input.now ?? Date.now();
   if (yield* issueBeingMadeSteps(q, input.itemId, now)) return refuse("issue", BEING_MADE);
@@ -647,7 +649,7 @@ export function* reviseWorkSteps(q: Q, input: ReviseWorkInput): Steps<StartWorkR
     const latest = yield* savedWorkSteps(q, input.actor.workspaceId, input.itemId);
     if (
       latest !== null &&
-      latest.item.state === "proposed" &&
+      isAt(latest.item, "start") &&
       latest.start.startedAt === null &&
       latest.start.version === expectedVersion
     ) {
@@ -684,7 +686,7 @@ export function* approveWorkSteps(
 ): Steps<StartWorkResult> {
   const saved = yield* savedWorkSteps(q, input.actor.workspaceId, input.itemId);
   if (saved === null) return refuse("not_found", "Paws has no such work in this workspace.");
-  if (saved.item.state !== "proposed" || saved.start.startedAt !== null)
+  if (!isAt(saved.item, "start") || saved.start.startedAt !== null)
     return refuse("not_proposed", "Only work that has not started can be approved.");
   const actor = yield* actorRefusalSteps(q, input.actor);
   if (actor) return { ok: false, refusal: actor };
@@ -714,9 +716,9 @@ export function* dismissWorkSteps(
   yield* lockWorkItemStateSteps(q, input.itemId);
   const saved = yield* savedWorkSteps(q, input.actor.workspaceId, input.itemId);
   if (saved === null) return refuse("not_found", "Paws has no such work in this workspace.");
-  if (saved.item.state === "cancelled" && saved.start.startedAt === null)
+  if (isAt(saved.item, "cancelled") && saved.start.startedAt === null)
     return { ok: true, started: false, ...saved };
-  if (saved.item.state !== "proposed" || saved.start.startedAt !== null)
+  if (!isAt(saved.item, "start") || saved.start.startedAt !== null)
     return refuse("not_proposed", "Only work that has not started can be dismissed.");
   const now = input.now ?? Date.now();
   if (yield* issueBeingMadeSteps(q, input.itemId, now)) return refuse("issue", BEING_MADE);

@@ -1,3 +1,4 @@
+import { isAt } from "../core";
 import { and, eq, inArray, isNull, ne, or, sql } from "drizzle-orm";
 import type { Db, Q, Steps } from "./db";
 import type { WorkItemRecord } from "./items";
@@ -9,10 +10,10 @@ export const RESTART_QUESTION =
 
 export type RestartHold = typeof restartHoldTable.$inferSelect;
 
-const HELD_STATES: readonly string[] = ["recovering", "awaiting_input"];
+const HELD_STATES = ["interrupted", "answer"] as const;
 
 export function* restartHoldSteps(q: Q, item: WorkItemRecord): Steps<RestartHold | null> {
-  if (item.cancelRequested || !HELD_STATES.includes(item.state)) return null;
+  if (item.cancelRequested || !isAt(item, ...HELD_STATES)) return null;
   const holds = q.t.restartHold;
   const row = yield* q.one(
     q.orm

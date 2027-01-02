@@ -62,8 +62,8 @@ function detail(
     {
       at: iso(0),
       kind: "transition",
-      from: "planning",
-      to: "queued",
+      from: "start",
+      to: "slot",
       event: "delegated",
       reason: null,
       actor: null,

@@ -1,4 +1,7 @@
 import { describe, expect, test } from "bun:test";
+import { movesOf } from "../../../core";
+import { savedMove } from "../../test/place";
+import type { Where } from "../work-place";
 import { TEST_VMS } from "../../../../test/vm-providers";
 import type { ItemAgentUsageRow, ItemInfraCostRow, ItemIssueVmRuntime } from "../../../db";
 import { issueVmRate } from "./time-cost-reads";
@@ -11,16 +14,15 @@ const T0 = Date.UTC(2026, 11, 1, 10);
 
 type Change = TimeCostSubject["events"][number];
 
-function change(at: number, fromState: string, toState: string, extra: Partial<Change> = {}) {
+function change(at: number, from: Where, to: Where, extra: Partial<Change> = {}): Change {
   return {
     at,
-    fromState,
-    toState,
+    ...savedMove(from, to),
     event: "dispatched",
     kind: "transition",
     reason: null,
     ...extra,
-  } as Change;
+  };
 }
 
 function subject(
@@ -33,7 +35,7 @@ function subject(
     role: "issue",
     key: id,
     title: `Task ${id}`,
-    state: (events.at(-1)?.toState ?? "queued") as TimeCostSubject["state"],
+    state: movesOf(events).at(-1)?.to ?? "slot",
     createdAt: T0,
     events,
     ...extra,
@@ -84,16 +86,17 @@ describe("state intervals", () => {
     const model = timeCostFor(
       [
         subject([
-          change(T0 + 5 * MIN, "queued", "running", { event: "dispatched" }),
-          change(T0 + 20 * MIN, "running", "verifying", { event: "turn_ended" }),
-          change(T0 + 25 * MIN, "verifying", "running", {
+          change(T0 + 5 * MIN, "slot", "agent", { event: "dispatched" }),
+          change(T0 + 20 * MIN, "agent", "closeout", { event: "turn_ended" }),
+          change(T0 + 25 * MIN, "closeout", "slot", {
             event: "restart",
             kind: "restart",
             reason: "findings",
           }),
-          change(T0 + 35 * MIN, "running", "paused", { event: "pause" }),
-          change(T0 + 50 * MIN, "paused", "running", { event: "resume" }),
-          change(T0 + 60 * MIN, "running", "merged", { event: "merge_accepted" }),
+          change(T0 + 27 * MIN, "slot", "agent", { event: "dispatched" }),
+          change(T0 + 35 * MIN, "agent", "resume", { event: "pause" }),
+          change(T0 + 50 * MIN, "resume", "agent", { event: "resume" }),
+          change(T0 + 60 * MIN, "agent", "merged", { event: "merge_accepted" }),
         ]),
       ],
       none,
@@ -102,19 +105,20 @@ describe("state intervals", () => {
     );
     const item = model.items[0]!;
     expect(item.intervals.map(({ state, ms, entry }) => [state, ms / MIN, entry])).toEqual([
-      ["queued", 5, 1],
-      ["running", 15, 1],
-      ["verifying", 5, 1],
-      ["running", 10, 2],
-      ["paused", 15, 1],
-      ["running", 10, 3],
+      ["slot", 5, 1],
+      ["agent", 15, 1],
+      ["closeout", 5, 1],
+      ["slot", 2, 2],
+      ["agent", 8, 2],
+      ["resume", 15, 1],
+      ["agent", 10, 3],
       ["merged", 0, 1],
     ]);
     const retry = item.intervals[3]!;
     expect([retry.kind, retry.reason, retry.event]).toEqual(["restart", "findings", "restart"]);
     expect(item.intervals[0]!.event).toBeNull();
-    expect(item.states.find((entry) => entry.state === "running")).toMatchObject({
-      ms: 35 * MIN,
+    expect(item.states.find((entry) => entry.state === "agent")).toMatchObject({
+      ms: 33 * MIN,
       entries: 3,
     });
     expect(item.states.reduce((sum, entry) => sum + entry.ms, 0)).toBe(60 * MIN);
@@ -122,8 +126,8 @@ describe("state intervals", () => {
 
   test("a finished item's figures stop at its terminal state, however late it is read", () => {
     const events = [
-      change(T0 + 5 * MIN, "queued", "running"),
-      change(T0 + 30 * MIN, "running", "cancelled"),
+      change(T0 + 5 * MIN, "slot", "agent"),
+      change(T0 + 30 * MIN, "agent", "cancelled"),
     ];
     const early = timeCostFor([subject(events)], none, T0 + HOUR, issueVmRate);
     const late = timeCostFor([subject(events)], none, T0 + 30 * DAY, issueVmRate);
@@ -138,19 +142,19 @@ describe("state intervals", () => {
 
   test("an open item counts up to the read time and its current interval has no end", () => {
     const model = timeCostFor(
-      [subject([change(T0 + 5 * MIN, "queued", "running")])],
+      [subject([change(T0 + 5 * MIN, "slot", "agent")])],
       none,
       T0 + 45 * MIN,
       issueVmRate,
     );
     expect(model.issue.elapsed).toMatchObject({ ms: 45 * MIN, open: true });
-    expect(model.items[0]!.intervals.at(-1)).toMatchObject({ state: "running", endedAt: null });
+    expect(model.items[0]!.intervals.at(-1)).toMatchObject({ state: "agent", endedAt: null });
     expect(model.asOf).toBe(new Date(T0 + 45 * MIN).toISOString());
   });
 
   test("an item with no history spends its whole life in its current state", () => {
     const model = timeCostFor([subject([])], none, T0 + 10 * MIN, issueVmRate);
-    expect(model.items[0]!.intervals).toMatchObject([{ state: "queued", ms: 10 * MIN }]);
+    expect(model.items[0]!.intervals).toMatchObject([{ state: "slot", ms: 10 * MIN }]);
     expect(model.issue.agent).toMatchObject({ records: 0, status: "none", amounts: [] });
     expect(model.issue.vm).toMatchObject({ runtimeMs: 0, status: "none", amounts: [] });
     expect(model.issue.runner.status).toBe("none");
@@ -163,8 +167,8 @@ describe("state intervals", () => {
       events.push(
         change(
           T0 + (index + 1) * MIN,
-          index % 2 === 0 ? "queued" : "running",
-          index % 2 === 0 ? "running" : "queued",
+          index % 2 === 0 ? "slot" : "agent",
+          index % 2 === 0 ? "agent" : "slot",
         ),
       );
     const item = timeCostFor([subject(events)], none, T0 + DAY, issueVmRate).items[0]!;
@@ -178,10 +182,10 @@ describe("state intervals", () => {
 
 describe("issue VM runtime", () => {
   const events = [
-    change(T0 + 10 * MIN, "queued", "running"),
-    change(T0 + 70 * MIN, "running", "awaiting_input", { kind: "ask", reason: "question" }),
-    change(T0 + 130 * MIN, "awaiting_input", "running"),
-    change(T0 + 190 * MIN, "running", "merged"),
+    change(T0 + 10 * MIN, "slot", "agent"),
+    change(T0 + 70 * MIN, "agent", "answer", { kind: "ask", reason: "question" }),
+    change(T0 + 130 * MIN, "answer", "agent"),
+    change(T0 + 190 * MIN, "agent", "merged"),
   ];
 
   test("comes from awake intervals: waiting before creation, sleep, wake and replacement", () => {
@@ -197,10 +201,10 @@ describe("issue VM runtime", () => {
     expect(model.issue.vm.runtimeMs).toBe((60 + 70) * MIN);
     expect(model.issue.vm.vms).toBe(2);
     expect(item.intervals.map(({ state, vmMs }) => [state, vmMs / MIN])).toEqual([
-      ["queued", 0],
-      ["running", 50],
-      ["awaiting_input", 10],
-      ["running", 60],
+      ["slot", 0],
+      ["agent", 50],
+      ["answer", 10],
+      ["agent", 60],
       ["merged", 10],
     ]);
     expect(item.intervals.reduce((sum, entry) => sum + entry.vmMs, 0)).toBe(
@@ -360,8 +364,8 @@ describe("issue VM runtime", () => {
 
 describe("agent spend", () => {
   const events = [
-    change(T0 + 10 * MIN, "queued", "running"),
-    change(T0 + 40 * MIN, "running", "verifying"),
+    change(T0 + 10 * MIN, "slot", "agent"),
+    change(T0 + 40 * MIN, "agent", "closeout"),
   ];
 
   test("turns and amounts follow the state they were observed in", () => {
@@ -380,9 +384,9 @@ describe("agent spend", () => {
       status: "reported",
     });
     expect(item.states.map(({ state, turns, agent }) => [state, turns, agent])).toEqual([
-      ["queued", 0, []],
-      ["running", 1, [{ currency: "USD", micros: 1_500_000, estimatedMicros: 0 }]],
-      ["verifying", 0, [{ currency: "USD", micros: 250_000, estimatedMicros: 0 }]],
+      ["slot", 0, []],
+      ["agent", 1, [{ currency: "USD", micros: 1_500_000, estimatedMicros: 0 }]],
+      ["closeout", 0, [{ currency: "USD", micros: 250_000, estimatedMicros: 0 }]],
     ]);
   });
 
@@ -449,15 +453,15 @@ describe("agent spend", () => {
 
 describe("scope", () => {
   test("earlier sessions and siblings: wall time once, shared records once", () => {
-    const current = subject([change(T0 + HOUR, "queued", "running")], {
+    const current = subject([change(T0 + HOUR, "slot", "agent")], {
       createdAt: T0 + 30 * MIN,
     });
     const earlier = subject(
-      [change(T0 + 10 * MIN, "queued", "running"), change(T0 + 40 * MIN, "running", "cancelled")],
+      [change(T0 + 10 * MIN, "slot", "agent"), change(T0 + 40 * MIN, "agent", "cancelled")],
       { role: "earlier", workItemId: "item-0", key: "item-1" },
       "item-0",
     );
-    const sibling = subject([change(T0 + 50 * MIN, "queued", "running")], {
+    const sibling = subject([change(T0 + 50 * MIN, "slot", "agent")], {
       role: "sibling",
       workItemId: "item-2",
       key: "item-2",

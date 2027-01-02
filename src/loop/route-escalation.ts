@@ -1,3 +1,4 @@
+import { isAt } from "../core";
 import {
   emitJobReady,
   getRunProfileSteps,
@@ -116,7 +117,7 @@ export function* answerRouteEscalationSteps(
 ): Steps<boolean> {
   const item = yield* getWorkItemSteps(q, question.itemId);
   const runId = item?.currentRunId;
-  if (item?.state !== "awaiting_input" || !runId || runId !== question.runId) return false;
+  if (!isAt(item, "answer") || !runId || runId !== question.runId) return false;
   const snapshot = (yield* getRunProfileSteps(q, runId)) as RouteSnapshot | null;
   const route = snapshot?.escalationRoute ?? snapshot?.route;
   if (!snapshot || !route || "none" in route || !route.name || !route.unrouted) return false;

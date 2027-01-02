@@ -367,7 +367,7 @@ describe("overview resource", () => {
     const parsed = parseOverviewResponse(await live.overview());
     if (!parsed.ok) throw new Error(parsed.error);
     expect(parsed.response.issues[0]).toMatchObject({
-      workState: "failed",
+      ...{ state: "waiting", reason: "retry" },
       workItemId: id,
       version: failed.version,
     });
@@ -395,7 +395,8 @@ describe("overview resource", () => {
       },
     ]);
     expect(overview.issues.find((issue) => issue.id === "ENG-5")).toMatchObject({
-      state: "verifying",
+      state: "open",
+      step: "closeout",
       verdict: { decision: "running" },
     });
     expect(attention).not.toContain("ENG-5");

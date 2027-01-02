@@ -1,9 +1,22 @@
-import { isTerminalWorkItemState, type WorkItemEvent, type WorkItemState } from "./states";
-import { WORK_STEPS, type WorkStep } from "./work-steps";
+import {
+  isTerminalWorkItemState,
+  whereOf,
+  type Where,
+  type Work,
+  type WorkItemEvent,
+  type WorkItemState,
+} from "./states";
+import { WORK_STEPS, type WorkStep } from "./work-said";
 import type { WorkflowStepState } from "./workflow-states";
 
 /* Invariant: How the life of the work goes, and at which of its four steps it is. Null before the agent begins. */
 export type WorkPlace = Readonly<{ state: WorkItemState; step: WorkStep | null }>;
+
+/* Invariant: What `isAt` asks for. */
+export const workAtPlace = ({ state, step }: WorkPlace): Work => ({
+  state,
+  at: step && { step, turnWaits: state === "queued", interrupted: state === "recovering" },
+});
 
 export type TransitionResult =
   | Readonly<{ ok: true; from: WorkPlace; to: WorkPlace; event: WorkItemEvent }>
@@ -154,4 +167,50 @@ export const stepOf = (steps: Readonly<Record<WorkStep, WorkflowStepState>>): Wo
 
 function edgeKey(state: string, event: string): string {
   return `${state}|${event}`;
+}
+
+export type Moved = Readonly<{
+  event: string;
+  fromState: WorkItemState;
+  fromStep: WorkStep | null;
+  toState: WorkItemState;
+  toStep: WorkStep | null;
+}>;
+/* Invariant: After these events the work waits for its next turn. */
+const ASKS_FOR_TURN = ["work_started", "restart"];
+/* Invariant: With these events a turn of the agent begins. The work is somewhere else before each of them. */
+export const TURN_BEGINS = ["dispatched", "answer_received", "resume", "recovered"] as const;
+/* Invariant: These events say that a turn of the agent was under way. */
+const TURN_ENDS = ["turn_ended", "run_failed", "deferred", "lease_expired"];
+
+/* Invariant: Where one saved event brought the work. The saved step says which one it is, and the event what went on there. */
+export const cameTo = ({ event, fromStep, toState, toStep }: Moved): Where =>
+  whereOf({
+    state: toState,
+    at: toStep && {
+      step: toStep,
+      turnWaits: ASKS_FOR_TURN.includes(event),
+      interrupted: event === "deferred" || (event === "lease_expired" && fromStep === toStep),
+    },
+  });
+
+/* Why: Nothing was saved of the time before the first event. Work that Paws had then waited for its first turn. */
+const cameFrom = ({ event, fromState, fromStep }: Moved): Where =>
+  whereOf({
+    state: fromState,
+    at: {
+      step: fromStep ?? "implement",
+      turnWaits: !TURN_ENDS.includes(event),
+      interrupted: event === "recovered",
+    },
+  });
+
+/* Invariant: The saved events of one piece of work in their order, each with the place it left and the place it came to. */
+export function movesOf<E extends Moved>(events: readonly E[]): (E & { from: Where; to: Where })[] {
+  let from: Where | null = null;
+  return events.map((event) => {
+    const move = { ...event, from: from ?? cameFrom(event), to: cameTo(event) };
+    from = move.to;
+    return move;
+  });
 }

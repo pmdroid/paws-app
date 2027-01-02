@@ -1,5 +1,6 @@
 import type { SplitSettings } from "../repository-config";
 import {
+  isAt,
   checkSubIssueSections,
   renderSubIssue,
   ulid,
@@ -197,7 +198,8 @@ export async function splitToolsFor(input: SplitToolsInput): Promise<HostTools |
     const auto = await store.transaction(function* (q) {
       const current = yield* getWorkItemSteps(q, item.id);
       if (
-        current?.state !== "running" ||
+        !current ||
+        !isAt(current, "agent") ||
         (yield* itemWorkRunSteps(q, current)) !== runId ||
         !nativeSplitItem(current)
       )
@@ -275,7 +277,7 @@ function* resolveNativeSplitActorSteps(
 
 function* startSplitSteps(q: Q, split: IssueSplit, item: WorkItemRecord, now: number) {
   if (!nativeSplitItem(item)) throw new Error("This issue source cannot file splits.");
-  if (item.state === "awaiting_input" || item.state === "running" || item.state === "verifying")
+  if (isAt(item, "answer", "agent", "closeout"))
     yield* applyWorkItemEventSteps(q, item.id, "answer_completed", { now });
   if (item.currentRunId) yield* markRunSteps(q, item.currentRunId, "ended", now);
   yield* cancelAdvancingJobsSteps(q, item.id, "split", now);
@@ -382,7 +384,7 @@ export function* fileAutoSplitSteps(q: Q, itemId: string, now: number): Steps<bo
   const split = yield* unfiledAutoSplitSteps(q, itemId);
   const item = yield* getWorkItemSteps(q, itemId);
   if (!split || !item || item.cancelRequested) return false;
-  if (item.state !== "running" && item.state !== "awaiting_input") return false;
+  if (!isAt(item, "agent", "answer")) return false;
   return yield* startSplitOrAskSteps(q, split, item, now);
 }
 
@@ -402,8 +404,7 @@ export function* answerSplitSteps(q: Q, question: StoredQuestion, now: number): 
       // Invariant: Only native approvals can be retried here. Queued tracker splits must reconcile existing parts first.
       nativeSplitItem(item) &&
       !item.issue &&
-      item.state !== "cancelled" &&
-      item.state !== "failed"
+      !isAt(item, "cancelled", "retry")
     ) {
       const parts = yield* splitPartsSteps(q, split.id);
       if (
@@ -414,7 +415,7 @@ export function* answerSplitSteps(q: Q, question: StoredQuestion, now: number): 
     }
     return;
   }
-  if (item.state !== "awaiting_input") return;
+  if (!isAt(item, "answer")) return;
   if (approved) {
     yield* decideIssueSplitSteps(q, split.id, "approved", question.answeredBy);
     yield* startSplitOrAskSteps(q, split, item, now);

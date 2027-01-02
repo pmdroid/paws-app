@@ -1,3 +1,4 @@
+import { whereOf } from "../../../core";
 import { issueVmAwakeRate } from "../../../issue-vm";
 import {
   listItemAgentUsageSteps,
@@ -68,7 +69,7 @@ export async function readIssueTimeCost(
     role,
     key: publicKey(record),
     title: record.title,
-    state: record.state,
+    state: whereOf(record),
     createdAt: createdAt(record),
     events: events.get(record.id) ?? [],
   }));

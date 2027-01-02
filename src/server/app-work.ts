@@ -1,3 +1,4 @@
+import { isAt, saidOf } from "../core";
 import { hootContracts } from "./hoot";
 import { createHash } from "node:crypto";
 import {
@@ -70,10 +71,12 @@ export function createAppWork(options: {
 
   function body(item: WorkItemRecord, waits?: StartWait) {
     const notice = waits && waitNotice(waits);
+    const { state, ...said } = saidOf(item);
     return {
       item_id: item.id,
       key: item.key,
-      status: item.state === "proposed" ? "not_started" : item.state,
+      status: isAt(item, "start") ? ("not_started" as const) : state,
+      ...said,
       url: origin + dashboardIssuePath(item.id),
       ...(notice && {
         waits: { message: notice.message, url: notice.path && origin + notice.path },

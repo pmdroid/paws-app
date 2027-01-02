@@ -1,4 +1,4 @@
-import { JOB_KIND } from "../core";
+import { isAt, JOB_KIND } from "../core";
 import {
   emitJobReady,
   enqueueJobOnceSteps,
@@ -68,7 +68,7 @@ export async function returnQueuedConflicts(
   const handled: string[] = [];
   for (const itemId of await queuedBehindFront(store, sweep.repository)) {
     const item = await store.run((q) => getWorkItemSteps(q, itemId));
-    if (!item || item.state !== "merge_queue" || item.cancelRequested) continue;
+    if (!item || !isAt(item, "delivery") || item.cancelRequested) continue;
     const pull = await store.run((q) => getItemPullRequestSteps(q, item.id));
     if (pull === null) continue;
     const read = await caps.readPull(item, pull.pullNumber);

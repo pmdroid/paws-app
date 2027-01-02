@@ -1,3 +1,4 @@
+import { isAt } from "../core";
 import { createHash } from "node:crypto";
 import {
   emitJobReady,
@@ -65,10 +66,9 @@ export function workFor(store: Db, workspaceId: string, now: () => number): Work
     }
     const item = yield* getWorkItemSteps(q, known.itemId);
     /* Why: One ticket gives one piece of work, so a stopped one must not look like a new start. */
-    if (item?.state === "cancelled")
+    if (isAt(item, "cancelled"))
       return { refused: "The work for this was cancelled, so nothing starts." };
-    if (!item || known.startedAt !== null || item.state !== "proposed")
-      return { work: known.itemId };
+    if (!item || known.startedAt !== null || !isAt(item, "start")) return { work: known.itemId };
     // Why: The text went to the tracker as it was, and the work starts once its issue is there.
     if (newIssueFact(yield* workIssueSteps(q, known.itemId))?.state === "creating")
       return { work: known.itemId, waits: { issue: true } };

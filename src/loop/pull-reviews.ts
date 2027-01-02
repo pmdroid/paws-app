@@ -1,3 +1,4 @@
+import { isAt } from "../core";
 import { randomUUID } from "node:crypto";
 import {
   emitJobReady,
@@ -56,7 +57,7 @@ import { worktreeBranch } from "./sources";
 
 export const PULL_REVIEW_POLL_MS = 15_000;
 
-const ENDED = new Set(["cancelled", "merged", "completed", "failed", "manual"]);
+const ENDED = ["cancelled", "merged", "finished", "retry"] as const;
 const COMMENT_CHARS = 2_000;
 const DIGEST_CHARS = 12_000;
 
@@ -157,7 +158,7 @@ export async function handlePullReview(
   });
   if (read === null) return "done";
   const { review, item } = read;
-  if (item === null || ENDED.has(item.state) || item.cancelRequested) {
+  if (item === null || isAt(item, ...ENDED) || item.cancelRequested) {
     await store.run((q) => settlePullReviewSteps(q, reviewId, "dropped", caps.now()));
     return "dropped";
   }
@@ -165,7 +166,7 @@ export async function handlePullReview(
     await store.run((q) => settlePullReviewSteps(q, reviewId, "dropped", caps.now()));
     return "dropped";
   }
-  if (item.state === "merge_queue") {
+  if (isAt(item, "delivery")) {
     const queue = await caps.leaveMergeQueue(item, review.pullNumber);
     if (queue === "queued") return "wait";
     if (queue === "merged" || queue === "closed") {
@@ -173,7 +174,7 @@ export async function handlePullReview(
       return "dropped";
     }
   }
-  if (item.state !== "merge_queue" || (await caps.busy(item))) return "wait";
+  if (!isAt(item, "delivery") || (await caps.busy(item))) return "wait";
   if (await holdForReviewChecks(item, review.pullNumber, review.receivedAt, caps)) return "wait";
   const threads = await caps.threads(item, review.pullNumber);
   const known = knownThreads(threads);
@@ -184,7 +185,7 @@ export async function handlePullReview(
   let armed = false;
   const step = await store.transaction(function* (q): Steps<PullReviewStep> {
     const current = yield* getWorkItemSteps(q, item.id);
-    if (current === null || current.version !== item.version || current.state !== "merge_queue")
+    if (current === null || current.version !== item.version || !isAt(current, "delivery"))
       return "wait";
     const rounds = yield* fixRoundsSteps(q, current.id);
     const comments = (yield* pendingPullCommentsSteps(q, current.id)).filter(

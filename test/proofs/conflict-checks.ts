@@ -1,7 +1,6 @@
 import { join } from "node:path";
 import type { FakeStep } from "../../src/acp/testing/script";
-import { getCloseoutProgress, listWorkItemsByStates } from "../../src/db";
-import { WORK_ITEM_STATES } from "../../src/core";
+import { getCloseoutProgress, listWorkItemsAt } from "../../src/db";
 import { type Proof } from "./harness";
 
 const CONFLICT = "This restart only resolves a merge conflict with main.";
@@ -87,7 +86,7 @@ export default {
         ["merged", "failed", "manual", "awaiting_input"].includes((await proof.itemState()) ?? ""),
       120_000,
     );
-    const [item] = await listWorkItemsByStates(proof.store, WORK_ITEM_STATES);
+    const [item] = await listWorkItemsAt(proof.store, "all");
     const head = proof.github.merged.values().next().value ?? item?.acceptedHead ?? "";
     const run = item ? await getCloseoutProgress(proof.store, item.id, head) : null;
     const step = (id: string) => run?.steps.find((entry) => entry.id === id);

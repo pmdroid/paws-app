@@ -278,7 +278,7 @@ async function verified(
       await db.run((q) => q.exec(q.orm.insert(q.t.runnerWork).values({ ...work, ...lease })));
     },
     waits: () => db.run((q) => listWaitsSteps(q)),
-    sweep: () => sweepLiveness(db, clock.now(), { pickup: ["verifying"] }),
+    sweep: () => sweepLiveness(db, clock.now(), { pickup: ["closeout"] }),
     tickReverify: () => jobs.tick([JOB_KIND.reverify]),
     async drainReverify() {
       while ((await jobs.tick([JOB_KIND.reverify])) !== null);

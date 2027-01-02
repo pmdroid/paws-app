@@ -1,3 +1,5 @@
+import { isAt, type StatusPlace, type Where } from "../../src/dashboard/src/work-place";
+import { shown } from "../../src/dashboard/test/place";
 import type {
   IssueListItem,
   IssueListResponse,
@@ -21,7 +23,10 @@ const BILLING = { id: "project-billing", name: "Usage billing", url: null };
 const SEARCH = { id: "project-search", name: "Dashboard search", url: null };
 const RUNNERS = { id: "project-runners", name: "Runner hardening", url: null };
 
-type Row = Pick<IssueListItem, "id" | "title" | "state" | "project" | "currentPhase"> &
+type Row = Pick<
+  IssueListItem,
+  "id" | "title" | "state" | "reason" | "step" | "project" | "currentPhase"
+> &
   Partial<IssueListItem>;
 
 const issue = (row: Row): IssueListItem => ({
@@ -32,7 +37,7 @@ const issue = (row: Row): IssueListItem => ({
   status: statusFixture({ blockers: [], ...row }),
 });
 
-function aged(state: string, minutes: number): Pick<IssueListItem, "stateTimes"> {
+function aged(state: Where, minutes: number): Pick<IssueListItem, "stateTimes"> {
   return {
     stateTimes: {
       since: minutesAgo(minutes),
@@ -53,28 +58,40 @@ const phase = (kind: Phase["kind"], code: string, text: string, minutes: number)
   lastSignalAt: minutesAgo(kind === "working" ? 0 : minutes),
 });
 
-const asks = (row: Omit<Row, "state" | "currentPhase">, question: string, minutes: number) =>
+const asks = (
+  row: Omit<Row, keyof StatusPlace | "currentPhase">,
+  question: string,
+  minutes: number,
+) =>
   issue({
     ...row,
-    state: "awaiting_input",
+    ...shown("answer"),
     currentPhase: phase("attention", "awaiting_input", "Waiting for your answer", minutes),
     doing: { kind: "person", runners: [], since: minutesAgo(minutes), question },
-    ...aged("awaiting_input", minutes),
+    ...aged("answer", minutes),
   });
 
-const runs = (row: Omit<Row, "state" | "currentPhase">, runner: string, minutes: number) =>
+const runs = (
+  row: Omit<Row, keyof StatusPlace | "currentPhase">,
+  runner: string,
+  minutes: number,
+) =>
   issue({
     ...row,
-    state: "running",
+    ...shown("agent"),
     currentPhase: phase("working", "agent", `Running on ${runner}`, minutes),
     doing: { kind: "running", runners: [runner], since: minutesAgo(minutes) },
     activeMs: minutes * 60_000,
   });
 
-const blocked = (row: Omit<Row, "state" | "currentPhase">, by: string[], minutes: number) =>
+const blocked = (
+  row: Omit<Row, keyof StatusPlace | "currentPhase">,
+  by: string[],
+  minutes: number,
+) =>
   issue({
     ...row,
-    state: "queued",
+    ...shown("slot"),
     blockers: by,
     currentPhase: phase(
       "attention",
@@ -82,17 +99,17 @@ const blocked = (row: Omit<Row, "state" | "currentPhase">, by: string[], minutes
       `Blocked by ${by.join(", ").replace(/, ([^,]*)$/, " and $1")}`,
       minutes,
     ),
-    ...aged("queued", minutes),
+    ...aged("slot", minutes),
   });
 
 const merged = (
-  row: Omit<Row, "state" | "currentPhase" | "finishedAt">,
+  row: Omit<Row, keyof StatusPlace | "currentPhase" | "finishedAt">,
   pullNumber: number,
   hours: number,
 ) =>
   issue({
     ...row,
-    state: "merged",
+    ...shown("merged"),
     pullNumber,
     finishedAt: minutesAgo(hours * 60),
     currentPhase: phase("inactive", "merged", "Merged", hours * 60),
@@ -109,9 +126,9 @@ const ISSUES: IssueListItem[] = [
     title: "Meter runner minutes per repository",
     project: BILLING,
     agent: "codex",
-    state: "needs_human",
+    ...shown("retry"),
     currentPhase: phase("attention", "failed", "Closeout failed 3 of 3 rounds · unit", 95),
-    ...aged("needs_human", 95),
+    ...aged("retry", 95),
   }),
   asks(
     {
@@ -153,28 +170,28 @@ const ISSUES: IssueListItem[] = [
     title: "Highlight the matching words in search results",
     project: SEARCH,
     ownerId: "jonas",
-    state: "verifying",
+    ...shown("closeout"),
     currentPhase: phase("working", "closeout", "Closeout round 1 of 3", 6),
-    ...aged("verifying", 6),
+    ...aged("closeout", 6),
   }),
   issue({
     id: "ENG-127",
     title: "Keep export jobs across a restart",
     project: EXPORT,
-    state: "merge_queue",
+    ...shown("delivery"),
     pullNumber: 479,
     currentPhase: phase("waiting", "merge_queue", "Waiting for merge turn", 9),
-    ...aged("merge_queue", 185),
+    ...aged("delivery", 185),
   }),
   issue({
     id: "ENG-129",
     title: "Show the export's progress on the Costs page",
     project: BILLING,
     ownerId: "mara",
-    state: "merge_queue",
+    ...shown("delivery"),
     pullNumber: 481,
     currentPhase: phase("waiting", "merge_queue", "Waiting for merge turn", 18),
-    ...aged("merge_queue", 18),
+    ...aged("delivery", 18),
   }),
   blocked(
     { id: "ENG-132", title: "Document the export format", project: EXPORT },
@@ -191,9 +208,9 @@ const ISSUES: IssueListItem[] = [
     title: "Rotate runner certificates every 30 days",
     project: RUNNERS,
     ownerId: "jonas",
-    state: "queued",
+    ...shown("slot"),
     currentPhase: phase("waiting", "runner_queue", "Waiting for a free slot on build-01", 21),
-    ...aged("queued", 21),
+    ...aged("slot", 21),
   }),
   merged(
     { id: "ENG-108", title: "Record who started each export", project: EXPORT, ownerId: "mara" },
@@ -284,7 +301,7 @@ export function issuesApi(issues: IssueListItem[] = ISSUES): Record<string, unkn
 const api = issuesApi();
 const archivable = issuesApi(
   ISSUES.map((item) =>
-    item.state === "merged" && item.ownerId === "admin"
+    isAt(item, "merged") && item.ownerId === "admin"
       ? { ...item, archivable: true, version: 3 }
       : item,
   ),

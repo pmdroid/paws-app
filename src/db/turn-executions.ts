@@ -9,7 +9,7 @@ import {
   type SQL,
   type SQLWrapper,
 } from "drizzle-orm";
-import { OUTBOX_ACTIVITY, ulid, type WorkItemState } from "../core";
+import { isAt, OUTBOX_ACTIVITY, ulid, type Work } from "../core";
 import {
   RUNNER_CHECKPOINT_LIMIT_MS,
   runnerCommandEnvelope,
@@ -83,18 +83,13 @@ export function* heldTurnSteps(q: Q, itemId: string): Steps<Execution | null> {
 /* Invariant: Called with the lock of the item, in the transaction that moves it. Queued work always has a turn that waits. Work
  * that starts keeps it until its command is there, and everybody else lets go of it.
  */
-export function* holdTurnSteps(
-  q: Q,
-  itemId: string,
-  state: WorkItemState,
-  now: number,
-): Steps<void> {
+export function* holdTurnSteps(q: Q, itemId: string, work: Work, now: number): Steps<void> {
   const held = yield* heldTurnSteps(q, itemId);
-  if (state === "running" || state === "recovering") {
-    if (held && state === "running") yield* setHeldStateSteps(q, held.id, "working");
+  if (isAt(work, "agent", "interrupted")) {
+    if (held && isAt(work, "agent")) yield* setHeldStateSteps(q, held.id, "working");
     return;
   }
-  if (state !== "queued") {
+  if (!isAt(work, "slot")) {
     if (held) yield* cancelExecutionSteps(q, held.id, "The work stopped before this turn.", now);
     return;
   }
@@ -357,7 +352,7 @@ export function* stopTurnSteps(q: Q, runId: string, now: number): Steps<number |
   const item = yield* getWorkItemSteps(q, command.itemId);
   if (
     !item ||
-    ((item.cancelRequested || item.state === "cancelled") &&
+    ((item.cancelRequested || isAt(item, "cancelled")) &&
       (yield* branchHeldByOtherItemSteps(q, item.branchName, item.id)))
   )
     return null;
@@ -381,7 +376,7 @@ export function* endStoppedTurnSteps(q: Q, runId: string, now: number): Steps<bo
 }
 
 // Why: Item states in which a stop ended the work, so the saved commit is worth a line in the item's session.
-const STOPPED = new Set(["failed", "paused", "awaiting_input", "cancelled", "manual"]);
+const STOPPED = ["retry", "resume", "answer", "cancelled"] as const;
 
 export function* recordTurnCheckpointSteps(
   q: Q,
@@ -403,7 +398,7 @@ export function* recordTurnCheckpointSteps(
     wipCommit: sha,
     ...(mainSha ? { checkpointMain: { sha, main: mainSha } } : {}),
   });
-  if (reason !== "stop" || !STOPPED.has(item.state)) return;
+  if (reason !== "stop" || !isAt(item, ...STOPPED)) return;
   if (yield* pullRequestOpenPostedSteps(q, item.id)) return;
   const sessionId = item.sessionKey ?? item.id;
   yield* enqueueOutboxOnceSteps(q, {

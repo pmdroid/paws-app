@@ -1,6 +1,6 @@
 import { send as reply, readBody } from "../http-contract";
 import { messageContract as contract, MAX_REQUEST_ID } from "./http-contracts";
-import { isTerminalWorkItemState, journalCaught, repositoryIdOf, ulid } from "../core";
+import { isOver, isAt, journalCaught, repositoryIdOf, ulid } from "../core";
 import {
   auditWorkspaceAccess,
   auditWorkspaceAccessSteps,
@@ -67,15 +67,15 @@ export const SESSION_MESSAGE_JOB = "session.message";
 const CLAIM_STALE_MS = 60_000;
 
 /* Invariant: States where work with no source can keep a message until an agent is available. */
-const ELIGIBLE_MESSAGE_STATES: readonly string[] = [
-  "queued",
-  "running",
-  "paused",
-  "awaiting_input",
-  "recovering",
-  "verifying",
-  "merge_queue",
-];
+const ELIGIBLE_MESSAGE_STATES = [
+  "slot",
+  "agent",
+  "resume",
+  "answer",
+  "interrupted",
+  "closeout",
+  "delivery",
+] as const;
 
 export const SESSION_MESSAGE_REFUSED = "You cannot send messages to this work.";
 
@@ -192,8 +192,8 @@ export async function sessionMessagePermission(
 
 /* Invariant: A merged change has reached the issue, so work of an issue ends there. */
 function freshStartRefusal(item: WorkItemRecord): string | null {
-  if (!isTerminalWorkItemState(item.state)) return START_FRESH_NOT_FINISHED;
-  return item.state === "merged" && item.issue !== null ? MESSAGE_FINISHED : null;
+  if (!isOver(item)) return START_FRESH_NOT_FINISHED;
+  return isAt(item, "merged") && item.issue !== null ? MESSAGE_FINISHED : null;
 }
 
 function* freshWorkSteps(
@@ -253,7 +253,7 @@ function* freshWorkSteps(
   let started: SaveAndStartResult;
   if (issue) {
     const open = yield* issueItemsCreatedBySteps(q, issue.issue, Number.MAX_SAFE_INTEGER);
-    if (open.some(({ state }) => !isTerminalWorkItemState(state)))
+    if (open.some((item) => !isOver(item)))
       return { outcome: "conflict", error: START_FRESH_ISSUE_BUSY };
     const { brief } = issue;
     const text = brief.description?.trim() || brief.title.trim() || brief.key;
@@ -413,9 +413,9 @@ async function deliverFresh(
 
 /* Invariant: Why native work cannot take a message now, or null when it can keep one pending. */
 function messageTargetRefusal(item: WorkItemRecord): string | null {
-  if (item.cancelRequested || item.state === "cancelled") return MESSAGE_STOPPED;
-  if (isTerminalWorkItemState(item.state)) return MESSAGE_FINISHED;
-  if (!ELIGIBLE_MESSAGE_STATES.includes(item.state)) return MESSAGE_NOT_ELIGIBLE;
+  if (item.cancelRequested || isAt(item, "cancelled")) return MESSAGE_STOPPED;
+  if (isOver(item)) return MESSAGE_FINISHED;
+  if (!isAt(item, ...ELIGIBLE_MESSAGE_STATES)) return MESSAGE_NOT_ELIGIBLE;
   return null;
 }
 
@@ -557,7 +557,7 @@ export async function drainPendingSessionMessages(
       last = "refused";
       continue;
     }
-    if (permission.item.state !== "running" || permission.item.cancelRequested) {
+    if (!isAt(permission.item, "agent") || permission.item.cancelRequested) {
       await store.run((q) => releaseSessionMessageSteps(q, next.id, at, at));
       return "queued";
     }

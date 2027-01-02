@@ -2,6 +2,9 @@ import { saveAndStartSplitChildrenSteps, saveFollowUpsSteps } from "../src/follo
 import { memberSessionIds } from "../src/session-controls";
 import { saveWork, startWork, startWorkFromIssue } from "../src/work-start";
 import { afterEach, expect, test } from "bun:test";
+import { eq } from "drizzle-orm";
+import { WorkSummarySchema } from "../packages/plugin-mcp-access/src/contract";
+import { isOver, type WorkItemState } from "../src/core";
 import {
   bindWorkItemRepository,
   recordItemFiledIssueSteps,
@@ -20,9 +23,10 @@ import {
   syncWorkspaceMember,
   type Db,
 } from "../src/db";
-import { repositoryOf, type RuntimeReadScope } from "../src/outside-requests";
+import { createMember, repositoryOf, type RuntimeReadScope } from "../src/outside-requests";
 import { createLiveRuntimeReader } from "../src/outside-requests";
 import { seed } from "./pglite-fixtures";
+import { walkTo, WORK_PLACES } from "./place-work";
 import { tempStore } from "./pglite";
 
 const NOW = 1_800_000_000_000;
@@ -153,6 +157,66 @@ test("a member sees in-scope work with its repository and pull request", async (
   expect(Array.isArray(detail?.verdicts)).toBe(true);
   expect(Array.isArray(detail?.followUps)).toBe(true);
 });
+
+/* Invariant: What an outside reader hears for each old word, and whether Paws can tell what the work does. */
+const HEARS: Record<WorkItemState, [life: string, reason: string | null, means: string]> = {
+  planning: ["waiting", "start", "not_started"],
+  proposed: ["waiting", "start", "not_started"],
+  queued: ["open", null, "waiting"],
+  running: ["open", null, "unknown"],
+  recovering: ["open", null, "unknown"],
+  verifying: ["open", null, "unknown"],
+  merge_queue: ["open", null, "waiting"],
+  awaiting_input: ["waiting", "answer", "person"],
+  paused: ["waiting", "resume", "paused"],
+  failed: ["waiting", "retry", "failed"],
+  manual: ["waiting", "retry", "failed"],
+  completed: ["done", "finished", "done"],
+  merged: ["done", "merged", "done"],
+  cancelled: ["cancelled", null, "cancelled"],
+};
+
+test("work says its life, its reason and its step wherever it is, and never an old word", async () => {
+  const db = await workspace();
+  const { work } = createMember(scope(), {
+    reader: reader(db),
+    takeWrite: () => ({ allowed: true }),
+    now: () => new Date(NOW),
+  });
+  const old = /"(planning|proposed|queued|recovering|verifying|merge_queue|awaiting_input|manual)"/;
+  for (const { state, step } of WORK_PLACES) {
+    await seed(db, (q) =>
+      q.orm
+        .update(q.t.workflowRun)
+        .set({ closed: null, state: "running", endedAt: null })
+        .where(eq(q.t.workflowRun.itemId, "PAS-1")),
+    );
+    await walkTo(db, "PAS-1", state, step);
+    const [life, reason, means] = HEARS[state];
+    const list = await work.list({ state: "all" });
+    const got = await work.get("PAS-1");
+    if ("refused" in list || "refused" in got) throw new Error("refused");
+    for (const one of [...list.items, got.work]) {
+      const { engine, status } = WorkSummarySchema.parse(one);
+      const said = { state: engine.state, reason: engine.reason, step: engine.step };
+      expect<unknown[]>([state, step, said]).toEqual([
+        state,
+        step,
+        { state: life, reason, step: said.step },
+      ]);
+      // Why: Work that ended is at no step any more.
+      expect<unknown[]>([state, step, said.step]).toEqual([
+        state,
+        step,
+        isOver({ state }) ? null : step,
+      ]);
+      // Why: Nothing runs in this test, so Paws has no sign of an agent or of checks.
+      expect<unknown[]>([state, step, status.means]).toEqual([state, step, means]);
+      // Why: The other old words also name a reason, an outcome or a check.
+      expect(JSON.stringify(one)).not.toMatch(old);
+    }
+  }
+}, 60_000);
 
 test("work in a repository outside the scope is not listed and reads as missing", async () => {
   const db = await workspace();

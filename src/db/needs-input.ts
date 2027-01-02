@@ -11,10 +11,11 @@ import {
   isNull,
   ne,
   notExists,
-  notInArray,
+  not,
   or,
 } from "drizzle-orm";
-import { LINEAR_PROVIDER, type WorkItemState } from "../core";
+import { LINEAR_PROVIDER, OVER } from "../core";
+import { isAtSql } from "./work-at";
 import type { Q, Steps } from "./db";
 import { ITEM_DEPENDENCY } from "./task-blocks";
 import { itemVisibleSql } from "./visible-items";
@@ -32,12 +33,7 @@ export type NeedsInputEntry = {
   askedAt: number;
 };
 
-const ENDED = [
-  "cancelled",
-  "merged",
-  "failed",
-  "completed",
-] as const satisfies readonly WorkItemState[];
+const ENDED = [...OVER, "retry"] as const;
 export const START_WAIT_KIND = "start";
 const LIMIT = 200;
 
@@ -112,7 +108,7 @@ export function* needsInputSteps(q: Q, input: Reader): Steps<NeedsInputEntry[]> 
           or(isNull(question.runId), eq(question.runId, workItem.currentRunId)),
           eq(workItem.ownerUserId, input.userId),
           eq(workItem.cancelRequested, 0),
-          notInArray(workItem.state, [...ENDED]),
+          not(isAtSql(q, workItem, ...ENDED)),
           visible,
         ),
       )
@@ -136,7 +132,7 @@ export function* needsInputSteps(q: Q, input: Reader): Steps<NeedsInputEntry[]> 
           eq(mcpStartRequest.userId, input.userId),
           isNull(mcpStartRequest.resolution),
           eq(workStart.version, mcpStartRequest.version),
-          eq(workItem.state, "proposed"),
+          isAtSql(q, workItem, "start"),
           eq(workItem.cancelRequested, 0),
           visible,
         ),
@@ -164,13 +160,7 @@ export function* recentResultsSteps(q: Q, input: Reader, now: number, itemId?: s
   const latest = q.orm
     .select({ id: event.id })
     .from(event)
-    .where(
-      and(
-        eq(event.itemId, item.id),
-        eq(event.toState, item.state),
-        ne(event.fromState, event.toState),
-      ),
-    )
+    .where(eq(event.itemId, item.id))
     .orderBy(desc(event.version))
     .limit(1);
   return yield* q.all(
@@ -191,7 +181,7 @@ export function* recentResultsSteps(q: Q, input: Reader, now: number, itemId?: s
           eq(item.ownerUserId, input.userId),
           eq(item.cancelRequested, 0),
           itemId === undefined ? undefined : eq(item.id, itemId),
-          inArray(item.state, ["failed", "completed", "merged"]),
+          isAtSql(q, item, "retry", "finished", "merged"),
           gte(event.at, now - 14 * 86_400_000),
           lte(event.at, now),
           or(isNull(seen.seenAt), gt(event.at, seen.seenAt)),

@@ -1,3 +1,4 @@
+import { isAt } from "../../src/dashboard/src/work-place";
 import type {
   IssueListItem,
   IssueDetailResponse,
@@ -31,15 +32,18 @@ const rows: IssueListItem[] = [
       lastSignalAt: null,
     },
   },
-  ...overviewData.issues.filter((issue) => issue.state !== "awaiting_input"),
+  ...overviewData.issues.filter((issue) => !isAt(issue, "answer")),
 ];
 const issues: IssueListItem[] = rows.map((row, index) => {
-  const finished = row.state === "merged" || row.state === "completed";
+  const finished = isAt(row, "merged") || isAt(row, "finished");
   return {
     id: row.id,
     title: row.title,
     state: row.state,
-    workState: row.workState,
+    reason: row.reason,
+    step: row.step,
+    ...(row.turnWaits ? { turnWaits: row.turnWaits } : {}),
+    ...(row.interrupted ? { interrupted: row.interrupted } : {}),
     version: row.version ?? 1,
     ...(finished ? { archivable: true } : {}),
     owner: index % 2 === 0 ? "Jamie Chen" : "Aisha Khan",

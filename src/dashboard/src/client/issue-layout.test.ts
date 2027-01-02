@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { fullStatusFixture, issueResource } from "../../test/fixtures";
+import { shown } from "../../test/place";
 import { phaseTab } from "./issue-layout";
 import { runMilestones } from "./run-summary";
 import { checkOutput, outputLines, preferredStream, testProgress } from "./check-output";
@@ -13,14 +14,14 @@ test("the automatic tab follows active work without hiding questions or VM prepa
   issue.doing = { kind: "vm", runners: [], since: null };
   expect(phaseTab(data)).toBe("issue");
   delete issue.doing;
-  issue.state = "verifying";
+  Object.assign(issue, shown("closeout"));
   expect(phaseTab(data)).toBe("checks");
   data.questions.push({ ...fullStatusFixture().questions[0]!, itemId: issue.id, answerable: true });
   expect(phaseTab(data)).toBe("issue");
   data.questions = [];
-  issue.state = "stopped";
+  Object.assign(issue, shown("cancelled"));
   expect(phaseTab(data)).toBe("history");
-  issue.state = "merged";
+  Object.assign(issue, shown("merged"));
   data.evidence = [];
   expect(phaseTab(data)).toBe("issue");
 });
@@ -36,8 +37,8 @@ test("a merge repair opens on the issue until the agent finishes the repair turn
         at,
         kind: "restart",
         event: "restart",
-        from: "merge_queue",
-        to: "queued",
+        from: "delivery",
+        to: "slot",
         reason,
         actor: null,
       },
@@ -45,8 +46,8 @@ test("a merge repair opens on the issue until the agent finishes the repair turn
         at,
         kind: "transition",
         event: "dispatched",
-        from: "queued",
-        to: "running",
+        from: "slot",
+        to: "agent",
         reason: null,
         actor: null,
       },
@@ -54,12 +55,12 @@ test("a merge repair opens on the issue until the agent finishes the repair turn
     expect(phaseTab(data)).toBe("issue");
     expect(runMilestones(data, data.runs[0])).toContain(reason === "ci" ? "CI" : "Merge conflict");
     data.statusParts.rounds[0]!.outcome = "fixed";
-    data.issue.timeline.push({
+    data.issue.timeline!.push({
       at,
       kind: "transition",
       event: "turn_ended",
-      from: "running",
-      to: "verifying",
+      from: "agent",
+      to: "closeout",
       reason: null,
       actor: null,
     });

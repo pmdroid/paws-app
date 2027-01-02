@@ -1,3 +1,4 @@
+import { shown } from "../src/dashboard/test/place";
 import type { IssueDetail, WorkFacts } from "../src/outside-requests";
 
 export const NOW = new Date("2026-12-21T16:00:00.000Z");
@@ -18,7 +19,7 @@ function base(id: string, overrides: Partial<WorkFacts>): WorkFacts {
     id,
     status: STATUS,
     title: `Work ${id}`,
-    state: "queued",
+    ...shown("slot"),
     project: null,
     blockers: [],
     agent: "claude",
@@ -28,7 +29,7 @@ function base(id: string, overrides: Partial<WorkFacts>): WorkFacts {
     pr: null,
     links: [],
     version: 3,
-    stateTimes: { since: ago(120), until: NOW.toISOString(), current: "queued", states: [] },
+    stateTimes: { since: ago(120), until: NOW.toISOString(), current: "slot", states: [] },
     mergeQueue: { repository: REPO, position: 1, total: 1, ahead: null },
     ...overrides,
   };
@@ -36,12 +37,12 @@ function base(id: string, overrides: Partial<WorkFacts>): WorkFacts {
 
 export const EXAMPLES = {
   queued: base("PAS-1", {
-    state: "queued",
+    ...shown("slot"),
     queue: { position: 2, busySlots: 4, totalSlots: 4 },
     doing: { kind: "slot", runners: [], since: ago(10) },
   }),
   executing: base("PAS-2", {
-    state: "running",
+    ...shown("agent"),
     doing: { kind: "running", runners: ["mac-mini-1"], since: ago(8), phase: "agent" },
     currentPhase: {
       code: "agent_turn",
@@ -52,12 +53,12 @@ export const EXAMPLES = {
     },
   }),
   quotaWait: base("PAS-3", {
-    state: "running",
+    ...shown("agent"),
     usageWait: { agent: "claude", until: ago(-45), checkedAt: ago(2) },
     doing: { kind: "paused", runners: [], since: ago(20), until: ago(-45), agent: "claude" },
   }),
   capacityWait: base("PAS-4", {
-    state: "queued",
+    ...shown("slot"),
     queue: {
       position: 1,
       busySlots: 2,
@@ -66,15 +67,15 @@ export const EXAMPLES = {
     },
   }),
   approvalHold: base("PAS-5", {
-    state: "awaiting_input",
+    ...shown("answer"),
     doing: { kind: "person", runners: [], since: ago(30), question: "Approve the failed rule?" },
   }),
   failed: base("PAS-6", {
-    state: "stopped",
+    ...shown("cancelled"),
     stateTimes: { since: ago(300), until: ago(60), current: null, states: [] },
   }),
   merged: base("PAS-7", {
-    state: "merged",
+    ...shown("merged"),
     pr: {
       number: 42,
       url: `https://github.com/${REPO}/pull/42`,
@@ -85,9 +86,9 @@ export const EXAMPLES = {
     },
     stateTimes: { since: ago(300), until: ago(30), current: null, states: [] },
   }),
-  staleRunning: base("PAS-8", { state: "running" }),
+  staleRunning: base("PAS-8", { ...shown("agent") }),
   silentRunner: base("PAS-9", {
-    state: "running",
+    ...shown("agent"),
     doing: { kind: "running", runners: ["mac-mini-2"], since: ago(40), phase: "agent" },
     currentPhase: {
       code: "agent_turn",
@@ -98,7 +99,7 @@ export const EXAMPLES = {
     },
   }),
   hidden: base("PAS-99", {
-    state: "running",
+    ...shown("agent"),
     title: "Secret work",
     mergeQueue: { repository: OTHER_REPO, position: 1, total: 1, ahead: null },
     doing: { kind: "running", runners: ["shared-runner"], since: ago(5) },
@@ -203,7 +204,7 @@ export const CHECK_DETAILS: Record<string, Omit<IssueDetail, "issue">> = {
   "PAS-7": {
     statusParts: { detail: null, steps: [], rounds: [] },
     blocks: [],
-    followUps: [{ identifier: "PAS-70", title: "Follow-up", state: "queued" }],
+    followUps: [{ identifier: "PAS-70", title: "Follow-up", ...shown("slot") }],
     verdicts: [
       {
         itemId: "PAS-7",

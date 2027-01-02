@@ -5,6 +5,7 @@ import {
   WORKFLOW_MACHINES,
   WORKFLOW_RUN_STATES,
   WORKFLOW_STEP_STATES,
+  WORK_STEPS,
   type StepAct,
   type StepActor,
   type StepMeaning,
@@ -12,6 +13,7 @@ import {
 import { sql } from "drizzle-orm";
 import {
   bigint,
+  boolean,
   check,
   foreignKey,
   index,
@@ -153,6 +155,10 @@ export const workflowStep = pgTable(
     runId: text("run_id").notNull(),
     name: text().notNull(),
     state: text({ enum: WORKFLOW_STEP_STATES }).notNull(),
+    /* Invariant: Which of the four steps of the work this is, whatever the file calls it. Null for every other step. */
+    workStep: text("work_step", { enum: WORK_STEPS }),
+    /* Invariant: The step runs, and what ran there was lost. Paws goes on with it soon. */
+    interrupted: boolean().notNull().default(false),
     executionId: text("execution_id").references(() => execution.id),
     /* Invariant: The last result. It stays readable while the step runs again. */
     gives: jsonb(),
@@ -173,6 +179,10 @@ export const workflowStep = pgTable(
     check(
       "workflow_step_state",
       sql`${table.state} IN ('open', 'ready', 'running', 'asking', 'done', 'skipped', 'failed', 'unclear')`,
+    ),
+    check(
+      "workflow_step_work_step",
+      sql`${table.workStep} IN ('implement', 'closeout', 'pull_request', 'merge')`,
     ),
     index("workflow_step_ready")
       .on(table.runId)

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { WORK_LIVES, WORK_REASONS, WORK_STEPS } from "../core";
 import { journalCaught } from "../journal";
 import { readBoundedJson } from "../webhook-body";
 
@@ -16,6 +17,13 @@ export function route<const T extends RouteContract>(contract: T): Readonly<T> {
 }
 
 export const errorBody = z.object({ error: z.string() });
+
+/* Invariant: What `saidOf` says about work. */
+export const workSaid = z.object({
+  state: z.enum(WORK_LIVES),
+  reason: z.enum(WORK_REASONS).nullable(),
+  step: z.enum(WORK_STEPS).nullable(),
+});
 
 export class ContractBodyError extends Error {
   constructor(

@@ -1,3 +1,4 @@
+import { isAt } from "../work-place";
 import { checkOutput, runningTestProgress } from "./check-output";
 import type {
   IssueDetailResponse,
@@ -5,6 +6,7 @@ import type {
   StatusCheck,
   StatusEvidence,
   StatusItem,
+  StatusPlace,
   StatusVerdict,
 } from "../contract";
 import { ChevronDown } from "lucide-react";
@@ -305,7 +307,7 @@ function agentChecksGroup(checks: readonly StatusAgentCheck[], input: ChecksInpu
 
 interface ChecksInput {
   snapshot: Pick<IssueDetailResponse, "agentChecks" | "ciRuns" | "generatedAt">;
-  item: Pick<StatusItem, "id" | "pr" | "branch" | "state">;
+  item: StatusPlace & Pick<StatusItem, "id" | "pr" | "branch">;
   verdict: StatusVerdict | undefined;
   view: CloseoutView;
   engineUrl: string | null;
@@ -337,7 +339,7 @@ export function issueChecks(input: ChecksInput) {
     : "";
   const group = (html: string) => (html ? `<div class="issue-checks">${html}</div>` : "");
   const pending =
-    !agent && !closeout && ["running", "verifying", "awaiting_input"].includes(item.state)
+    !agent && !closeout && isAt(item, "agent", "interrupted", "closeout", "answer")
       ? `<section id="issue-closeout" class="issue-checks-group" aria-label="Closeout checks"><div id="issue-closeout-body"><p class="issue-fold-note">No Closeout checks have been reported yet.</p></div></section>`
       : "";
   return {

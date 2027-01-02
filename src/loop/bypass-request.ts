@@ -1,3 +1,4 @@
+import { isAt } from "../core";
 import type { AskTeamOption } from "../acp";
 import { bypassable, type GateResult } from "../closeout";
 import { POLICY_VALID_ID } from "../closeout-spec";
@@ -68,7 +69,7 @@ function* saveRequestSteps(
   request: BypassRequest,
 ): Steps<string | null> {
   const item = yield* getWorkItemSteps(q, itemId, true);
-  if (item?.state !== "running" || (yield* itemWorkRunSteps(q, item)) !== runId)
+  if (!item || !isAt(item, "agent") || (yield* itemWorkRunSteps(q, item)) !== runId)
     return "This agent turn is no longer running.";
   if (request.checks.includes(POLICY_VALID_ID))
     return `Nobody can bypass ${POLICY_VALID_ID}. Fix the policy.`;

@@ -1,5 +1,7 @@
-import { aliasedTable, and, asc, desc, eq, inArray, lt, max, ne, sql } from "drizzle-orm";
-import { JOB_KIND, type WorkItemState } from "../core";
+import { isAtSql, workAt } from "./work-at";
+import { aliasedTable, and, asc, desc, eq, inArray, lt, max, ne, sql, type SQL } from "drizzle-orm";
+import type { AnyPgColumn } from "drizzle-orm/pg-core";
+import { isAt, JOB_KIND } from "../core";
 import { type Q, type Steps, type Db } from "./db";
 import { jsonField } from "./json-text";
 
@@ -16,7 +18,8 @@ export type MergeQueuePosition = {
   nextItemId: string | null;
 };
 
-const HOLDING = ["merge_queue", "verifying"] as const satisfies readonly WorkItemState[];
+/* Invariant: Work keeps its turn in the queue while Closeout looks at its change again. */
+const HOLDING = ["delivery", "closeout"] as const;
 
 type JoinMergeQueue = { itemId: string; repository: string; lane?: string; now: number };
 
@@ -56,7 +59,7 @@ export function* inMergeQueueSteps(q: Q, itemId: string) {
       .where(
         and(
           eq(mergeQueueEntry.itemId, itemId),
-          inArray(workItem.state, HOLDING),
+          isAtSql(q, workItem, ...HOLDING),
           eq(workItem.cancelRequested, 0),
         ),
       ),
@@ -64,38 +67,39 @@ export function* inMergeQueueSteps(q: Q, itemId: string) {
   return row !== undefined;
 }
 
-export function* restartedFromMergeQueueSteps(q: Q, itemId: string) {
-  const { workItemEvent } = q.t;
-  const restart = aliasedTable(workItemEvent, "r");
-  const prior = aliasedTable(workItemEvent, "p");
-  const latestRestart = q.orm
-    .select({ id: max(restart.id) })
-    .from(restart)
-    .where(and(eq(restart.itemId, itemId), eq(restart.kind, "restart")));
-  const enteredVerifyingFrom = q.orm
-    .select({ fromState: prior.fromState })
+/* Invariant: Whether this event found the work at its merge. Work that Closeout only looked at again was still there. */
+export function leftMergeSql(q: Q, event: Record<"id" | "itemId", AnyPgColumn>): SQL {
+  const prior = aliasedTable(q.t.workItemEvent, "prior");
+  const before = q.orm
+    .select({
+      merging: sql`(${prior.event} = 'closeout_accepted'
+        OR (${prior.event} = 'lease_expired' AND ${prior.fromStep} IN ('pull_request', 'merge')))`,
+    })
     .from(prior)
     .where(
       and(
-        eq(prior.itemId, itemId),
-        lt(prior.id, workItemEvent.id),
-        eq(prior.toState, "verifying"),
-        ne(prior.fromState, "verifying"),
+        eq(prior.itemId, event.itemId),
+        lt(prior.id, event.id),
+        ne(prior.event, "reverify_requested"),
       ),
     )
     .orderBy(desc(prior.id))
     .limit(1);
+  return sql`coalesce((${before}), false)`;
+}
+
+export function* restartedFromMergeQueueSteps(q: Q, itemId: string) {
+  const { workItemEvent } = q.t;
+  const restart = aliasedTable(workItemEvent, "r");
+  const latestRestart = q.orm
+    .select({ id: max(restart.id) })
+    .from(restart)
+    .where(and(eq(restart.itemId, itemId), eq(restart.kind, "restart")));
   const row = yield* q.one(
     q.orm
       .select({ one: sql`1` })
       .from(workItemEvent)
-      .where(
-        and(
-          eq(workItemEvent.id, sql`(${latestRestart})`),
-          sql`(${workItemEvent.fromState} = 'merge_queue' OR (${workItemEvent.fromState} = 'verifying'
-            AND (${enteredVerifyingFrom}) = 'merge_queue'))`,
-        ),
-      ),
+      .where(and(eq(workItemEvent.id, sql`(${latestRestart})`), leftMergeSql(q, workItemEvent))),
   );
   return row !== undefined;
 }
@@ -143,10 +147,11 @@ export function* listMergeQueuesSteps(q: Q, held?: MergeHeld) {
           string | null
         >`CASE WHEN ${workItem.projectId} = ${mergeQueueEntry.lane} OR ${mergeQueueEntry.lane} LIKE ${workItem.projectId} || ':%' THEN ${workItem.projectName} END`,
         state: workItem.state,
+        at: workAt(q),
       })
       .from(mergeQueueEntry)
       .innerJoin(workItem, eq(workItem.id, mergeQueueEntry.itemId))
-      .where(and(inArray(workItem.state, HOLDING), eq(workItem.cancelRequested, 0)))
+      .where(and(isAtSql(q, workItem, ...HOLDING), eq(workItem.cancelRequested, 0)))
       .orderBy(
         asc(mergeQueueEntry.repository),
         asc(mergeQueueEntry.lane),
@@ -161,7 +166,7 @@ export function* listMergeQueuesSteps(q: Q, held?: MergeHeld) {
     byLane.set(key, [...(byLane.get(key) ?? []), row]);
   }
   return [...byLane.values()].flatMap((queue) =>
-    queue.map(({ state, projectName: _, ...row }, index): MergeQueuePosition => ({
+    queue.map(({ state, at, projectName: _, ...row }, index): MergeQueuePosition => ({
       ...row,
       laneName:
         row.lane === ""
@@ -170,9 +175,9 @@ export function* listMergeQueuesSteps(q: Q, held?: MergeHeld) {
       position: index + 1,
       total: queue.length,
       aheadItemId: queue[index - 1]?.itemId ?? null,
-      busy: state !== "merge_queue",
+      busy: !isAt({ state, at }, "delivery"),
       nextItemId:
-        queue.slice(0, index).findLast((ahead) => ahead.state === "merge_queue")?.itemId ?? null,
+        queue.slice(0, index).findLast((ahead) => isAt(ahead, "delivery"))?.itemId ?? null,
     })),
   );
 }

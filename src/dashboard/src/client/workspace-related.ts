@@ -1,3 +1,4 @@
+import { isAt } from "../work-place";
 import {
   issuePath,
   OVERVIEW_API_PATH,
@@ -164,7 +165,7 @@ export function createWorkspaceRelated() {
           const data = parseOverviewResponse(body);
           if (!data.ok) throw new Error(data.error);
           const issues = data.response.issues;
-          const example = issues.find((issue) => issue.state === "running") ?? issues[0];
+          const example = issues.find((issue) => isAt(issue, "agent", "interrupted")) ?? issues[0];
           if (!example || !current()) return;
           const about = contextFacts([
             ["Issue", example.id],

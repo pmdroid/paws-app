@@ -1,8 +1,9 @@
+import { workAt } from "./work-at";
 import { itemOwnerScopeRowSteps } from "./runner-eligibility";
 import { and, asc, eq, inArray, isNull, lte, ne, or, sql } from "drizzle-orm";
 import { jsonField } from "./json-text";
 import { itemStateSinceSql } from "./item-state-since";
-import { QUEUE_WAITS, WAIT_REASONS, type WaitReason } from "../core";
+import { isAt, QUEUE_WAITS, WAIT_REASONS, type WaitReason } from "../core";
 import type { Q, Steps } from "./db";
 import type { waitRecord } from "./schema-pg";
 import { stepPlacesSteps } from "./work-place";
@@ -30,12 +31,19 @@ export function* recordWaitSteps(
   queueMs?: number,
 ): Steps<WaitRecord> {
   const { workItem: item, waitRecord: w } = q.t;
+  const mine = eq(item.id, wait.itemId);
+  // Why: A query that waits for the lock still reads the step as it was before. So the work is read after that.
+  yield* q.one(q.orm.select({ id: item.id }).from(item).where(mine).for("update"));
   const owner = yield* q.one(
     q.orm
-      .select({ state: item.state, createdAt: item.createdAt, enteredAt: itemStateSinceSql(q) })
+      .select({
+        state: item.state,
+        at: workAt(q, item),
+        createdAt: item.createdAt,
+        enteredAt: itemStateSinceSql(q),
+      })
       .from(item)
-      .where(eq(item.id, wait.itemId))
-      .for("update"),
+      .where(mine),
   );
   if (!owner) throw new Error("Missing item for wait");
   const step = (yield* stepPlacesSteps(q, [wait.itemId])).get(wait.itemId)?.step ?? null;
@@ -46,7 +54,7 @@ export function* recordWaitSteps(
   const clock = wait.reason === "item_clock";
   const lookAt = wait.lookAt === undefined ? (clock ? null : now + rule.lookAfter) : wait.lookAt;
   const queue =
-    queueMs && owner.state === "queued" && "onQueueDeadline" in rule ? rule.onQueueDeadline : null;
+    queueMs && isAt(owner, "slot") && "onQueueDeadline" in rule ? rule.onQueueDeadline : null;
   const start = Math.max(
     owner.enteredAt ?? owner.createdAt,
     Number(wait.detail?.until ?? -Infinity),

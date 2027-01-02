@@ -1182,33 +1182,30 @@ button.review-draw-shot[aria-pressed="true"] {
 .time-legend .time-swatch {
   margin-right: 0;
 }
-:is(.time-seg, .time-swatch)[data-state="planning"] {
+:is(.time-seg, .time-swatch)[data-state="start"] {
   background-color: #ddd6fe;
 }
-:is(.time-seg, .time-swatch)[data-state="queued"] {
+:is(.time-seg, .time-swatch)[data-state="slot"] {
   background-color: #d4d4d8;
 }
-:is(.time-seg, .time-swatch)[data-state="running"] {
+:is(.time-seg, .time-swatch)[data-state="agent"] {
   background-color: var(--main);
 }
-:is(.time-seg, .time-swatch)[data-state="verifying"] {
+:is(.time-seg, .time-swatch)[data-state="closeout"] {
   background-color: #93c5fd;
 }
-:is(.time-seg, .time-swatch)[data-state="recovering"] {
+:is(.time-seg, .time-swatch)[data-state="interrupted"] {
   background-color: #f9a8d4;
 }
-:is(.time-seg, .time-swatch)[data-state="awaiting_input"],
-:is(.time-seg, .time-swatch)[data-state="paused"] {
+:is(.time-seg, .time-swatch)[data-state="answer"],
+:is(.time-seg, .time-swatch)[data-state="resume"] {
   background-color: #fde68a;
 }
-:is(.time-seg, .time-swatch)[data-state="merge_queue"] {
+:is(.time-seg, .time-swatch)[data-state="delivery"] {
   background-color: #86efac;
 }
-:is(.time-seg, .time-swatch)[data-state="failed"] {
+:is(.time-seg, .time-swatch)[data-state="retry"] {
   background-color: #fca5a5;
-}
-:is(.time-seg, .time-swatch)[data-state="manual"] {
-  background-color: #a5f3fc;
 }
 .merged-times {
   padding: var(--s-5);

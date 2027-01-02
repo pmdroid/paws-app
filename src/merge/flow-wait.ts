@@ -1,3 +1,4 @@
+import { isAt } from "../core";
 import {
   emitJobReady,
   getWorkItemSteps,
@@ -41,7 +42,7 @@ export const mayGoOn = (itemId: string, gate: FlowGate) =>
     const hold = yield* flowHoldSteps(q, itemId, gate.at, gate.head);
     if (hold) throw new FlowHolds(gate, hold.message);
     const item = yield* getWorkItemSteps(q, itemId, true);
-    if (item?.state !== "merge_queue" || !(yield* acceptedCommitSteps(q, itemId, gate.head)))
+    if (!isAt(item, "delivery") || !(yield* acceptedCommitSteps(q, itemId, gate.head)))
       throw new CommitMoved(gate);
   };
 

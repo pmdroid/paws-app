@@ -1,4 +1,4 @@
-import { isTerminalWorkItemState, ULID_PATTERN } from "../core";
+import { isOver, ULID_PATTERN } from "../core";
 import {
   getWorkItem,
   getWorkItemFileSteps,
@@ -76,8 +76,7 @@ export function addWorkFilesAccess(
   if (isObserver(asker.role) || isObserver(seen.member.role))
     return { status: "forbidden", reason: WORK_FILE_OBSERVER };
   if (!seen.mayMessage) return { status: "forbidden", reason: WORK_FILE_NO_MESSAGES };
-  if (isTerminalWorkItemState(seen.item.state))
-    return { status: "forbidden", reason: WORK_FILE_CLOSED };
+  if (isOver(seen.item)) return { status: "forbidden", reason: WORK_FILE_CLOSED };
   const native = seen.item.linearIssueId === null && seen.item.sessionKey === null;
   if (native && owner(seen) !== asker.userId && !isWorkspaceAdmin(seen.member.role))
     return { status: "forbidden", reason: WORK_FILE_NOT_OWNER };

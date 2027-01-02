@@ -1,5 +1,5 @@
 import { and, eq, gt, sql } from "drizzle-orm";
-import { JOB_KIND, isTerminalWorkItemState, repositoryIdOf } from "../core";
+import { isOver, isAt, JOB_KIND, repositoryIdOf } from "../core";
 import type { Db, Q, Steps } from "./db";
 import {
   cancelExecutionSteps,
@@ -127,7 +127,7 @@ export function* mergeCallInFlightSteps(q: Q, itemId: string): Steps<boolean> {
   if (isOpenExecution(merge.state)) return true;
   if (merge.state !== "done" || !merge.result?.merged) return false;
   const item = yield* getWorkItemSteps(q, itemId);
-  return item !== null && !isTerminalWorkItemState(item.state);
+  return item !== null && !isOver(item);
 }
 
 export async function mergeCallInFlight(store: Db, itemId: string): Promise<boolean> {
@@ -221,7 +221,7 @@ export function* sawInHostQueueSteps(
     const came: MergeCame = { merged: false, outcome: "queued", looked: true };
     yield* settleExecutionSteps(q, id, came, now);
   }
-  if (item.state !== "merge_queue") yield* leaveHostQueueSteps(q, input.itemId, now);
+  if (!isAt(item, "delivery")) yield* leaveHostQueueSteps(q, input.itemId, now);
   return true;
 }
 

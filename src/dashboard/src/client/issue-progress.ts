@@ -1,8 +1,10 @@
+import { isAt } from "../work-place";
 import type {
   StatusCheck,
   StatusCloseoutAttempt,
   StatusItem,
   StatusMergeOutcome,
+  StatusPlace,
   StatusVerdict,
 } from "../contract";
 import { attemptsOf } from "./closeout";
@@ -168,18 +170,16 @@ const acceptedAttempt = (verdict: StatusVerdict | undefined) =>
   verdict && attemptsOf(verdict).findLast((attempt) => attempt.decision === "accepted");
 
 /* Invariant: Once Closeout accepted it, the merge queue page has the checks of a pull request and its place. */
-export const inMergeQueue = (
-  item: Pick<StatusItem, "state">,
-  verdict: StatusVerdict | undefined,
-): boolean => item.state === "merge_queue" && acceptedAttempt(verdict) !== undefined;
+export const inMergeQueue = (item: StatusPlace, verdict: StatusVerdict | undefined): boolean =>
+  isAt(item, "delivery") && acceptedAttempt(verdict) !== undefined;
 
 /* Invariant: The facts of the merge that the status line does not have: when, as which commit, with which verified changes. */
 export function mergedSection(
-  item: Pick<StatusItem, "state" | "pr">,
+  item: StatusPlace & Pick<StatusItem, "pr">,
   verdict: StatusVerdict | undefined,
   outcome: StatusMergeOutcome | undefined,
 ): string {
-  if (item.state !== "merged") return "";
+  if (!isAt(item, "merged")) return "";
   const chip = (sha: string) => `<code>${esc(sha)}</code>`;
   const at = item.pr?.mergedAt ?? outcome?.at;
   const clock = at ? utcClock(at) : "";
@@ -195,7 +195,7 @@ export function mergedSection(
 }
 
 export function pullRequestRailSection(
-  item: Pick<StatusItem, "pr" | "branch" | "state">,
+  item: StatusPlace & Pick<StatusItem, "pr" | "branch">,
   verdict: StatusVerdict | undefined,
 ): string {
   const pr = item.pr;
@@ -203,7 +203,7 @@ export function pullRequestRailSection(
   const href = safeHref(pr.url);
   const number = `<code>#${pr.number}</code>`;
   const accepted = acceptedAttempt(verdict);
-  const merged = item.state === "merged" && pr.mergeSha;
+  const merged = isAt(item, "merged") && pr.mergeSha;
   const commit = merged
     ? (["Merge commit", pr.mergeSha] as const)
     : accepted?.headSha

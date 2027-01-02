@@ -13,7 +13,7 @@ import {
 import { parseIssueDetailResponse, parseIssueListResponse } from "../contract";
 import {
   createLiveStatusProvider,
-  itemState,
+  shownPlace,
   STATUS_RECENT_LIMIT,
   STATUS_RECENT_MS,
 } from "./provider";
@@ -52,7 +52,11 @@ describe("issue resources", () => {
     expect(labels).toHaveLength(WORK_ITEM_STATES.length);
     for (const state of WORK_ITEM_STATES) {
       const row = labels.find(([name]) => name === state);
-      expect(row?.[1]).toBe(itemState(state));
+      const place = shownPlace({
+        state,
+        at: { step: "implement", turnWaits: false, interrupted: false },
+      });
+      expect(row?.[1]).toBe([place.state, place.reason].filter(Boolean).join(", "));
     }
   });
 
@@ -71,7 +75,10 @@ describe("issue resources", () => {
     expect(ids).toContain("ENG-100");
     expect(ids).not.toContain(`ENG-${100 + STATUS_RECENT_LIMIT + 4}`);
     expect(ids).not.toContain("ENG-OLD");
-    expect((await live.issue("ENG-OLD"))?.issue).toMatchObject({ id: "ENG-OLD", state: "stopped" });
+    expect((await live.issue("ENG-OLD"))?.issue).toMatchObject({
+      id: "ENG-OLD",
+      state: "cancelled",
+    });
   });
 
   test("the list carries the snapshot's issue rows and nothing else", async () => {

@@ -1,5 +1,5 @@
 import { and, eq, gt, inArray } from "drizzle-orm";
-import { systemClock } from "../core";
+import { isAt, systemClock } from "../core";
 import { resumeAccountHealthNowSteps } from "./agent-account-health";
 import { type Db, type Q, type Steps } from "./db";
 import {
@@ -67,7 +67,7 @@ export function* startUsagePauseSteps(
   if (
     works !== pause.runId ||
     item.cancelRequested ||
-    !["running", "recovering", "verifying", "merge_queue"].includes(item.state)
+    !isAt(item, "agent", "interrupted", "closeout", "delivery")
   )
     return;
   yield* clearUsageWaitSteps(q, item, pause.pausedAt);

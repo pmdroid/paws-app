@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { fullStatusFixture, pageData } from "../../test/fixtures";
+import { shown } from "../../test/place";
 import type {
-  ItemState,
   StatusCheck,
   StatusCiRound,
   StatusCloseoutAttempt,
@@ -88,7 +88,7 @@ test("only the agent pass reused by the selected attempt is shown once", () => {
           },
         ],
       },
-      item: { id: result.itemId, pr: null, branch: null, state: "verifying" },
+      item: { id: result.itemId, pr: null, branch: null, ...shown("closeout") },
       verdict: result,
       view,
       engineUrl: null,
@@ -351,7 +351,7 @@ test("merge repairs show the affected files or failed check before the brief", (
 
 test("a merged issue renders no live controls", () => {
   const html = page("ENG-99", (item) => {
-    item.state = "merged" as ItemState;
+    Object.assign(item, shown("merged"));
     item.pr = { number: 474, url: "https://github.com/acme/platform/pull/474", mergeSha: HEAD };
   });
   expect(html).toContain('<div data-issue-slot="controls"></div>');
@@ -364,7 +364,7 @@ test("a merged issue renders no live controls", () => {
 test("the rail shows the pull request's commits", () => {
   const pr = pullRequestRailSection(
     {
-      state: "merged",
+      ...shown("merged"),
       branch: "eng-1/edit",
       pr: { number: 12, url: "https://github.com/acme/app/pull/12", mergeSha: NEW_HEAD },
     },
@@ -375,7 +375,7 @@ test("the rail shows the pull request's commits", () => {
   expect(pr).toContain("<dt>Merge commit</dt><dd><code>bbbbbbb</code></dd>");
   const open = pullRequestRailSection(
     {
-      state: "merge_queue",
+      ...shown("delivery"),
       branch: null,
       pr: { number: 12, url: "https://github.com/acme/app/pull/12" },
     },

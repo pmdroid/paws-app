@@ -23,6 +23,7 @@ import {
   type IssueVmProvider,
   type Steps,
 } from "../db";
+import { isAt, OVER } from "../core";
 import { deleteWithDeadline } from "./delete";
 import { journal } from "../journal";
 import { issueVmAdmissionSteps, type IssueVmAdmission } from "./admission";
@@ -35,7 +36,7 @@ import {
 import { recordIssueVmSteps, revokeIssueVmRunnerSteps } from "./records";
 import type { NewVmRunner } from "./runner-release";
 
-export const ENDED_ITEM_STATES = ["completed", "merged", "cancelled", "failed"];
+export const ENDED_PLACES = [...OVER, "retry"] as const;
 
 export type IssueVmSession = { runId: string; generation: number; sessionId: string };
 
@@ -143,7 +144,7 @@ export function createIssueVmReplacer(
       const latest = yield* latestItemIssueVmSteps(q, itemId);
       if (
         item === null ||
-        ENDED_ITEM_STATES.includes(item.state) ||
+        isAt(item, ...ENDED_PLACES) ||
         latest?.id !== failed.id ||
         (failed.failure !== issueVmStopFailure("create") &&
           (failed.operation === "create" || !(yield* issueVmWasAwakeSteps(q, failed.id))))

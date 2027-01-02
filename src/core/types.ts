@@ -6,6 +6,7 @@ export type RunKind = (typeof RUN_KINDS)[number];
 export const RUN_STATUSES = ["provisioning", "active", "ended", "lost"] as const;
 export type RunStatus = (typeof RUN_STATUSES)[number];
 
+/* Invariant: Saved with a checkpoint, and says at which place the work made it. */
 export type CheckpointPhase = "running" | "verifying" | "awaiting_input" | "merge_queue";
 
 export type BypassRequest = { checks: string[]; reason: string };

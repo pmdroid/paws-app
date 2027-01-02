@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { join } from "node:path";
-import { listWorkItemEventRows, listWorkItemsByStates } from "../src/db";
+import { listWorkItemEventRows, listWorkItemsAt } from "../src/db";
 import { fakeMergeReadiness } from "../packages/plugin-github/src/github";
 import { CI_TEST_SHARDS } from "../test/ci-shards";
 import { runProof } from "../test/proofs/harness";
@@ -113,7 +113,7 @@ ${workload === "full-suite" ? "    run_in: ci" : ""}
           );
         }
         assert((await proof.originMainFiles()).includes(changed));
-        const [item] = await listWorkItemsByStates(proof.store, ["merged"]);
+        const [item] = await listWorkItemsAt(proof.store, ["merged"]);
         assert(item);
         const events = await listWorkItemEventRows(proof.store, item.id);
         const dispatch = events.find(({ event }) => event === "dispatched");

@@ -1,16 +1,16 @@
-import type { ItemState } from "../contract";
+import type { Mark } from "./ui/design";
 import { esc } from "./format";
 import { renderMarkup } from "./theme";
 import { statusGlyph } from "./ui/design-markup";
 
-const STATUS: Record<"ok" | "bad" | "attention" | "off", ItemState> = {
+const STATUS: Record<"ok" | "bad" | "attention" | "off", Mark> = {
   ok: "awaiting_input",
   bad: "needs_human",
   attention: "awaiting_input",
   off: "queued",
 };
 
-export const settingsState = (state: keyof typeof STATUS): ItemState => STATUS[state];
+export const settingsState = (state: keyof typeof STATUS): Mark => STATUS[state];
 
 export function settingsStatus(state: keyof typeof STATUS, label: string): string {
   const glyph = statusGlyph({ state: settingsState(state), label });

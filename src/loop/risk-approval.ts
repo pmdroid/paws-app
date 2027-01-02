@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { JOB_KIND, RULE_FILE_CHOICE_CHANGED, riskLine } from "../core";
+import { isAt, JOB_KIND, RULE_FILE_CHOICE_CHANGED, riskLine } from "../core";
 import {
   applyWorkCommandSteps,
   applyWorkItemEventSteps,
@@ -274,7 +274,7 @@ export async function askRiskApproval(
   },
 ): Promise<"asked" | "unavailable"> {
   const item = await store.run((q) => getWorkItemSteps(q, input.item.id));
-  if (item === null || item.cancelRequested || item.state !== "merge_queue") return "unavailable";
+  if (item === null || item.cancelRequested || !isAt(item, "delivery")) return "unavailable";
   const outside = await store.run((q) => outsideOriginSteps(q, item.id));
   if (outside === null && !riskGateOn(input.publicUrl)) return "unavailable";
   await closeLinkAsksOnHead(store, item.id, input.head, input.now);
@@ -324,7 +324,7 @@ export function* reverifyRiskSteps(
   now: number,
   movedHead?: string,
 ): Steps<{ applied: boolean; jobReady: boolean }> {
-  if (item.state !== "awaiting_input") return { applied: false, jobReady: false };
+  if (!isAt(item, "answer")) return { applied: false, jobReady: false };
   yield* applyWorkItemEventSteps(q, item.id, "reverify_requested", { now });
   if (item.checkpoint)
     yield* saveCheckpointSteps(q, item.id, {

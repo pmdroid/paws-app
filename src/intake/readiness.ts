@@ -1,4 +1,4 @@
-import { isTerminalWorkItemState } from "../core";
+import { isAt, isOver } from "../core";
 import {
   readItemDependencyTargetSteps,
   type Db,
@@ -28,8 +28,7 @@ export function* itemReadinessSteps(
   phase: ReadinessPhase,
 ): Steps<ReadinessHold | null> {
   if (item.cancelRequested) return "cancelled";
-  const candidate =
-    item.state === "queued" || (phase === "merge" && !isTerminalWorkItemState(item.state));
+  const candidate = isAt(item, "slot") || (phase === "merge" && !isOver(item));
   return candidate && (yield* itemOrderBlockersSteps(q, item)).length === 0 ? null : "blocked";
 }
 

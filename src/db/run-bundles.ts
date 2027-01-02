@@ -1,3 +1,4 @@
+import { isAtSql } from "./work-at";
 import {
   and,
   asc,
@@ -13,7 +14,7 @@ import {
   or,
   sql,
 } from "drizzle-orm";
-import { TERMINAL_WORK_ITEM_STATES } from "../core";
+import { OVER } from "../core";
 import type { RunBundleKind } from "../runner-protocol";
 import { type Q, type Steps } from "./db";
 import { reenqueueJobSteps } from "./jobs";
@@ -150,7 +151,7 @@ export function* discardStaleRunBundlesSteps(q: Q, at: number) {
     and(ne(b.kind, "rebase"), exists(q.orm.select(one).from(w).where(working))),
     and(eq(b.kind, "rebase"), exists(q.orm.select(one).from(c).where(open))),
   )!;
-  const terminal = and(eq(i.id, b.itemId), inArray(i.state, [...TERMINAL_WORK_ITEM_STATES]));
+  const terminal = and(eq(i.id, b.itemId), isAtSql(q, i, ...OVER));
   const discarded = yield* q.all(
     q.orm
       .update(b)

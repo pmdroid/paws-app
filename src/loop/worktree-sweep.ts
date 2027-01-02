@@ -1,25 +1,11 @@
 import { journalCaught } from "../journal";
 import { statSync } from "node:fs";
 import { removeWorktree, worktreeMergedInto, worktreePath } from "../acp";
-import type { RepositoryBinding, WorkItemState } from "../core";
+import { isAt, isOver, type RepositoryBinding } from "../core";
 import { latestRunUpdateSteps, listWorkItemsSteps, type Db, type WorkItemRecord } from "../db";
 import { itemPathId } from "./sources";
 
 export const RETIRED_WORKTREE_MS = 7 * 24 * 60 * 60 * 1000;
-
-const RETIRED_STATES: ReadonlySet<WorkItemState> = new Set([
-  "merged",
-  "completed",
-  "cancelled",
-  "failed",
-]);
-
-const IDLE_STATES: ReadonlySet<WorkItemState> = new Set([
-  ...RETIRED_STATES,
-  "paused",
-  "awaiting_input",
-  "manual",
-]);
 
 export type WorktreeSweep = {
   store: Db;
@@ -44,7 +30,7 @@ export async function sweepWorktrees(sweep: WorktreeSweep): Promise<void> {
     if (items.some((item) => sweep.busy(item.id))) continue;
     const expired =
       leftover ||
-      (items.every((item) => RETIRED_STATES.has(item.state)) &&
+      (items.every((item) => isOver(item) || isAt(item, "retry")) &&
         touched <= sweep.now - RETIRED_WORKTREE_MS);
     const heads = expired ? [] : await mergedHeads(sweep, items[0]!, repository);
     if (!expired && !(await worktreeMergedInto(path, heads))) continue;
@@ -81,7 +67,7 @@ async function owners(store: Db): Promise<Map<string, WorkItemRecord[]>> {
 }
 
 function idle(item: WorkItemRecord): boolean {
-  return IDLE_STATES.has(item.state);
+  return isOver(item) || isAt(item, "answer", "resume", "retry");
 }
 
 async function lastTouched(

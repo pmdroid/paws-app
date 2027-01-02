@@ -167,7 +167,7 @@ import {
   onlyJobOfWorkSteps,
   takeOverCloseoutSteps,
   setCurrentRunSteps,
-  workItemStatesSteps,
+  worksSteps,
 } from "../db";
 import { dashboardIssuePath, dashboardUrl } from "../dashboard-links";
 import { RiskDisplayReader, type RiskDisplay } from "./risk-display";
@@ -439,6 +439,9 @@ import {
   type WorkFileStorage,
 } from "../work-files";
 import {
+  OVER,
+  isAt,
+  isOpen,
   CommandBus,
   loadedRuleFiles,
   riskLine,
@@ -454,7 +457,6 @@ import {
   settledCheck,
   type CloseoutCheckCode,
   type RepositoryAccess,
-  isTerminalWorkItemState,
   type Clock,
   type StageLimits,
   type RepositoryBinding,
@@ -509,6 +511,8 @@ import {
   cachedRepositoryPermission,
   repositoryIdOf,
   hostAddress,
+  type CheckpointPhase,
+  type Where,
   CommitAttributionRejected,
   type CommitAttribution,
 } from "../core";
@@ -856,7 +860,13 @@ import {
 } from "./agents";
 import { durableConversation, followedConversation } from "./conversation";
 import { type LinearSessionProgress } from "./session-progress";
-import { renderWorkContext, sameModel, withLeftForLater, type WorkContextInput } from "../core";
+import {
+  whereOf,
+  renderWorkContext,
+  sameModel,
+  withLeftForLater,
+  type WorkContextInput,
+} from "../core";
 import {
   createEvidenceArtifactPublisher,
   evidenceThoughts,
@@ -1297,7 +1307,7 @@ export class Orchestrator {
     if (stored?.state === "refused") return "rejected";
     if (stored && (stored.itemId !== item.id || stored.sessionId !== item.sessionId))
       return "rejected";
-    if (item.cancelRequested || item.state !== "running") return "not_running";
+    if (item.cancelRequested || !isAt(item, "agent")) return "not_running";
     if (stored?.state === "pending") {
       await this.deliverPendingSessionMessages(item.id);
       const latest = await this.store.run((q) => getSessionMessageByKeySteps(q, input.key));
@@ -2000,7 +2010,7 @@ export class Orchestrator {
     if (!(yield* context.isCurrentSteps(q))) throw context.signal.reason;
     const item = yield* getWorkItemSteps(q, readString(job.payload, "itemId")!);
     return yield* enqueueJobOnceSteps(q, {
-      queue: item?.state === "verifying" ? JOB_KIND.reverify : job.queue,
+      queue: isAt(item, "closeout") ? JOB_KIND.reverify : job.queue,
       priority: job.priority,
       payload: job.payload,
       jobKey: `merge-blocked:${job.id}`,
@@ -2021,7 +2031,7 @@ export class Orchestrator {
     const itemId = readString(payload, "itemId");
     const item = itemId ? await this.store.run((q) => getWorkItemSteps(q, itemId)) : null;
     const pull = item ? await this.store.run((q) => getItemPullRequestSteps(q, item.id)) : null;
-    if (!item || item.state !== "merge_queue" || pull === null) return false;
+    if (!item || !isAt(item, "delivery") || pull === null) return false;
     const read = await this.readItemPull(item, pull.pullNumber, context.signal, 1);
     if (read === null || !read.open || read.merges !== "conflict") return false;
     const found = `merge attempt got ${error.message}; pull request #${pull.pullNumber} at ${read.head.slice(0, 7)}`;
@@ -2108,7 +2118,7 @@ export class Orchestrator {
       readString(job.payload, "itemId") ?? readString(job.payload, "pullCommentsFor") ?? null;
     if (itemId !== null) {
       const item = await this.store.run((q) => getWorkItemSteps(q, itemId));
-      if (!item || (item.cancelRequested && item.state !== "cancelled")) return false;
+      if (!item || (item.cancelRequested && !isAt(item, "cancelled"))) return false;
       if (!(await this.needsMissingCodeHost(item))) return false;
       verifying = this.reverifyEligible(item);
       await settleItemAwake(this.runnerWaitState(), itemId);
@@ -2177,7 +2187,7 @@ export class Orchestrator {
       let item = itemId === null ? null : await this.store.run((q) => getWorkItemSteps(q, itemId));
       if (
         error instanceof RunnerBlockedError ||
-        (item?.state === "queued" &&
+        (isAt(item, "slot") &&
           (await this.store.run((q) => blockingIssuesSteps(q, item!.id))).length > 0)
       )
         return;
@@ -2194,7 +2204,7 @@ export class Orchestrator {
         isGitHubWorkspaceFault(error) &&
         (await context.isCurrent())
       ) {
-        if (item.state === "verifying") {
+        if (isAt(item, "closeout")) {
           await settleItemAwake(waits, item.id);
           await deferWorkItem(this.store, item, {
             retry: 0,
@@ -2207,13 +2217,13 @@ export class Orchestrator {
           this.logGitHubWorkspaceHold(job, error, "re-verify");
           return;
         }
-        if (item.state === "running" && job.queue === JOB_KIND.start) {
+        if (isAt(item, "agent") && job.queue === JOB_KIND.start) {
           await settleItemAwake(waits, item.id);
           const now = this.now();
           const inserted = await this.store.transaction(function* (q) {
             if (!(yield* context.isCurrentSteps(q))) return false;
             const current = yield* getWorkItemSteps(q, itemId!);
-            if (current?.state !== "running" || current.cancelRequested) return false;
+            if (!current || !isAt(current, "agent") || current.cancelRequested) return false;
             const resume = yield* enqueueJobOnceSteps(q, {
               queue: JOB_KIND.resume,
               jobKey: `resume:github-workspace-fault:${job.id}`,
@@ -2230,13 +2240,14 @@ export class Orchestrator {
           if (inserted) this.logGitHubWorkspaceHold(job, error, "start");
           return;
         }
-        if (item.state === "queued" || item.state === "running") {
+        if (isAt(item, "slot", "agent")) {
           await this.parkGitHubWorkspaceFault(job, error, "start");
           return;
         }
       }
       if (
-        item?.state === "queued" &&
+        item &&
+        isAt(item, "slot") &&
         !this.options.remoteExecution?.dispatchOnAssignment &&
         !this.shuttingDown &&
         (await context.isCurrent())
@@ -2249,10 +2260,7 @@ export class Orchestrator {
         !item ||
         !(await context.isCurrent()) ||
         item.cancelRequested ||
-        (item.state !== "queued" &&
-          item.state !== "running" &&
-          item.state !== "verifying" &&
-          item.state !== "recovering")
+        !isAt(item, "slot", "agent", "closeout", "interrupted")
       )
         throw error;
       if (
@@ -2278,7 +2286,7 @@ export class Orchestrator {
       const modelWait = capacityWait?.modelWait ? await nextRunnerWait(waits, job, error) : null;
       if (
         modelWait &&
-        !(item.state === "queued" && sameRunnerWait(runnerCapacityWait(job.payload), modelWait)) &&
+        !(isAt(item, "slot") && sameRunnerWait(runnerCapacityWait(job.payload), modelWait)) &&
         (await this.requeueForModel(
           item,
           job,
@@ -2323,7 +2331,7 @@ export class Orchestrator {
         );
         return;
       }
-      if (item.state === "queued") {
+      if (isAt(item, "slot")) {
         if (await this.askAboutUnchangingError(item, error)) return;
         const now = this.now();
         if (item.currentRunId)
@@ -2379,7 +2387,7 @@ export class Orchestrator {
          */
         await settleItemAwake(waits, item.id);
         const delayMs = runnerWaitMs(waits, wait, job.queue === JOB_KIND.resume);
-        if (item.state === "verifying" && hasVerificationCandidate(item.checkpoint)) {
+        if (isAt(item, "closeout") && hasVerificationCandidate(item.checkpoint)) {
           await deferWorkItem(this.store, item, {
             retry: retryCount(job.payload),
             delayMs,
@@ -2531,7 +2539,7 @@ export class Orchestrator {
       /* Why: A start is only claimed while its item is queued, so its retries continue as a
        * resume.
        */
-      else if (job.queue === JOB_KIND.start && item.state === "running") {
+      else if (job.queue === JOB_KIND.start && isAt(item, "agent")) {
         await settleItemAwake(waits, item.id);
         await deferWorkItem(this.store, item, {
           retry: retryCount(job.payload),
@@ -2594,13 +2602,7 @@ export class Orchestrator {
           );
     const queued = await this.store.transaction(function* (q) {
       const current = yield* getWorkItemSteps(q, item.id);
-      if (
-        !current ||
-        current.cancelRequested ||
-        (current.state !== "running" &&
-          current.state !== "recovering" &&
-          current.state !== "queued")
-      )
+      if (!current || current.cancelRequested || !isAt(current, "agent", "interrupted", "slot"))
         return false;
       if (current.currentRunId !== null) {
         const run = yield* getRunSteps(q, current.currentRunId);
@@ -2629,11 +2631,7 @@ export class Orchestrator {
     now: number,
   ): Steps<boolean> {
     const current = yield* getWorkItemSteps(q, item.id);
-    if (
-      !current ||
-      current.cancelRequested ||
-      (current.state !== "running" && current.state !== "recovering" && current.state !== "queued")
-    )
+    if (!current || current.cancelRequested || !isAt(current, "agent", "interrupted", "slot"))
       return false;
     if (current.currentRunId !== null) {
       const run = yield* getRunSteps(q, current.currentRunId);
@@ -2656,7 +2654,7 @@ export class Orchestrator {
     now: number,
   ): Steps<void> {
     const current = yield* getWorkItemSteps(q, itemId);
-    if (current?.state === "queued" && !current.cancelRequested)
+    if (current && isAt(current, "slot") && !current.cancelRequested)
       yield* this.recordRunnerSetupHoldSteps(q, current, need, now);
   }
 
@@ -2766,7 +2764,7 @@ export class Orchestrator {
     now: number,
   ): Promise<boolean> {
     const item = await this.store.run((q) => getWorkItemSteps(q, hold.itemId));
-    if (!item || item.state !== "queued" || item.cancelRequested) return false;
+    if (!item || !isAt(item, "slot") || item.cancelRequested) return false;
     // Why: An admin may have changed who pays since the work began to wait.
     if (waitsForSignIn(hold))
       await this.store.transaction((q) => followWorkspacePayerSteps(q, item.id, now));
@@ -2867,7 +2865,7 @@ export class Orchestrator {
     now: number,
   ): Steps<boolean> {
     const current = yield* getWorkItemSteps(q, hold.itemId);
-    if (!current || current.state !== "queued" || current.cancelRequested) return false;
+    if (!current || !isAt(current, "slot") || current.cancelRequested) return false;
     if (!(yield* this.holdSignedInSteps(q, hold, use))) return false;
     if (!(yield* releaseRunnerSetupHoldSteps(q, current.id, now))) return false;
     this.options.journal?.(
@@ -2935,8 +2933,8 @@ export class Orchestrator {
         !current ||
         !sessionId ||
         current.cancelRequested ||
-        (!["queued", "running", "verifying", "recovering"].includes(current.state) &&
-          !(typeof fault !== "string" && current.state === "merge_queue"))
+        (!isAt(current, "slot", "agent", "closeout", "interrupted") &&
+          !(typeof fault !== "string" && isAt(current, "delivery")))
       )
         return false;
       let alternate: string | undefined;
@@ -3195,10 +3193,10 @@ export class Orchestrator {
       (await context.isCurrent()) &&
       !this.jobContexts.has(item.id) &&
       !item.cancelRequested &&
-      (item.state === "verifying" || item.state === "merge_queue")
+      isAt(item, "closeout", "delivery")
     ) {
       const message = error instanceof Error ? error.message : String(error);
-      const accepted = item.state === "merge_queue" || item.checkpoint?.phase === "merge_queue";
+      const accepted = isAt(item, "delivery") || item.checkpoint?.phase === "merge_queue";
       const text = `Stopped after ${job.attempts} attempts. ${message}`;
       await this.fail(item, reason, accepted ? withAcceptedBranch(text, item) : text, error);
     }
@@ -3229,10 +3227,10 @@ export class Orchestrator {
     }
     const loaded = await this.store.run((q) => getWorkItemSteps(q, itemId));
     if (loaded === null) return;
-    if (loaded.cancelRequested || loaded.state === "cancelled") return;
-    if (loaded.state === "awaiting_input" || loaded.state === "paused") return;
+    if (loaded.cancelRequested || isAt(loaded, "cancelled")) return;
+    if (isAt(loaded, "answer", "resume")) return;
     if ((await this.store.run((q) => restartHoldSteps(q, loaded))) !== null) return;
-    if (loaded.state === "recovering" && loaded.currentRunId) {
+    if (isAt(loaded, "interrupted") && loaded.currentRunId) {
       const choice = await this.store.run((q) => itemAgentSteps(q, loaded.id));
       if (choice && choice.reason !== null) {
         const held = choice.gone
@@ -3241,11 +3239,11 @@ export class Orchestrator {
         if (held) return;
       }
     }
-    if (loaded.state === "recovering" && (await this.heldAtSpend(loaded, payload))) return;
-    if (loaded.state === "recovering")
+    if (isAt(loaded, "interrupted") && (await this.heldAtSpend(loaded, payload))) return;
+    if (isAt(loaded, "interrupted"))
       await this.store.transaction((q) => applyWorkItemEventSteps(q, loaded.id, "recovered"));
     let item = await this.store.run((q) => getWorkItemSteps(q, loaded.id));
-    if (item === null || (item.state !== "queued" && item.state !== "running")) return;
+    if (item === null || !isAt(item, "slot", "agent")) return;
 
     const issueVmWait = "Wait for the repository's issue VM.";
     const { issueVm } = this.options;
@@ -3262,9 +3260,8 @@ export class Orchestrator {
       if ((await this.store.run((q) => getConversationSteps(q, item!.id))).blocked)
         throw new Error("ACP process cleanup could not be verified");
       item = await this.store.run((q) => getWorkItemSteps(q, loaded.id));
-      if (!item || (item.state !== "queued" && item.state !== "running") || item.cancelRequested)
-        return;
-      if (item.state === "queued") {
+      if (!item || !isAt(item, "slot", "agent") || item.cancelRequested) return;
+      if (isAt(item, "slot")) {
         const repository = await this.repositoryBeforeSelection(item);
         const github = repository && this.githubForRepository(repository);
         if (github) {
@@ -3290,13 +3287,13 @@ export class Orchestrator {
       if (!(await this.selectRepository(item))) return;
       if (await this.heldForCodeHost(job, context)) return;
       item = (await this.store.run((q) => getWorkItemSteps(q, loaded.id))) ?? item;
-      if ((item.state === "queued" || !item.currentRunId) && !(await this.startPolicyReady(item))) {
-        if (item.state === "running")
+      if ((isAt(item, "slot") || !item.currentRunId) && !(await this.startPolicyReady(item))) {
+        if (isAt(item, "agent"))
           await this.requeueForModel(item, job, "Wait for a usable Closeout policy on main.");
         return;
       }
       if (!(await this.queuedRepositoryConfigReady(item))) return;
-      if (loaded.state !== "recovering" && (await this.heldAtSpend(item, payload))) return;
+      if (!isAt(loaded, "interrupted") && (await this.heldAtSpend(item, payload))) return;
       const prepared = await placeIssueVm?.(item);
       if (prepared === false) return;
       if (!this.options.remoteExecution?.dispatchOnAssignment) {
@@ -3438,13 +3435,13 @@ export class Orchestrator {
       if (start) yield* lockWorkRelationsSteps(q, start.workspaceId);
       const current = yield* getWorkItemSteps(q, item.id, true);
       if (!current || current.version !== item.version || current.cancelRequested) return null;
-      if (current.state === "queued") {
+      if (isAt(current, "slot")) {
         if ((yield* blockingIssuesSteps(q, current.id)).length > 0) return null;
         // Why: A control plane that gets the job meanwhile would find its item changed, and drop the job.
         if (context && !(yield* context.isCurrentSteps(q, true))) throw context.signal.reason;
         return yield* applyWorkItemEventSteps(q, current.id, "dispatched");
       }
-      return current.state === "running" ? current : null;
+      return isAt(current, "agent") ? current : null;
     });
   }
 
@@ -3558,8 +3555,8 @@ export class Orchestrator {
       { whileQueued: true },
     );
     if (
-      (item.state === "verifying" && job.queue !== JOB_KIND.reverify) ||
-      (item.state === "running" && job.queue === JOB_KIND.start)
+      (isAt(item, "closeout") && job.queue !== JOB_KIND.reverify) ||
+      (isAt(item, "agent") && job.queue === JOB_KIND.start)
     ) {
       await settleItemAwake(this.runnerWaitState(), item.id);
       await deferWorkItem(this.store, item, {
@@ -3604,7 +3601,7 @@ export class Orchestrator {
   }
 
   private async queuedRepositoryConfigReady(item: WorkItemRecord): Promise<boolean> {
-    if (item.state !== "queued") return true;
+    if (!item || !isAt(item, "slot")) return true;
     const repository = await this.repositoryForItem(item);
     if (!repository) return true;
     if (this.admissionExpired(item.id)) await this.refreshFolder(item.id, repository);
@@ -3654,7 +3651,12 @@ export class Orchestrator {
       return true;
     }
     const current = await this.store.run((q) => getWorkItemSteps(q, item.id));
-    if (current?.state !== "queued" || current.version !== item.version || current.cancelRequested)
+    if (
+      !current ||
+      !isAt(current, "slot") ||
+      current.version !== item.version ||
+      current.cancelRequested
+    )
       return false;
     await holdForPolicyOutage(this.store, {
       item: current,
@@ -3862,7 +3864,7 @@ export class Orchestrator {
     }
     const run = follows ? { id: item.currentRunId! } : await this.ensureRun(item, freshRun);
     if (!follows && !(await this.checkRunProfiles(item, run.id))) return;
-    if (kept.asked || (follows && item.state === "awaiting_input")) this.askedRuns.add(run.id);
+    if (kept.asked || (follows && isAt(item, "answer"))) this.askedRuns.add(run.id);
     item = (await this.store.run((q) => getWorkItemSteps(q, item.id)))!;
     const profiles = await this.profileSnapshot(run.id);
     const live = await this.beginLive(item.id, run.id);
@@ -3965,7 +3967,7 @@ export class Orchestrator {
         }
         if (
           (await this.stopped(item.id)) ||
-          (await this.store.run((q) => getWorkItemSteps(q, item.id)))?.state === "awaiting_input"
+          isAt(await this.store.run((q) => getWorkItemSteps(q, item.id)), "answer")
         )
           return;
         if (error instanceof ForeignPullError) {
@@ -4107,7 +4109,7 @@ export class Orchestrator {
       await this.assertJobCurrent(item.id);
       if (controller.signal.reason !== FOLLOW_UP_INTERRUPTION) controller.signal.throwIfAborted();
       const finished = await this.store.run((q) => getWorkItemSteps(q, item.id));
-      if (finished === null || finished.state === "cancelled" || finished.cancelRequested) return;
+      if (finished === null || isAt(finished, "cancelled") || finished.cancelRequested) return;
       if (executed.run.authRequired) {
         const message = executed.run.errorMessage ?? "The agent's sign-in is missing.";
         if (
@@ -4168,7 +4170,7 @@ export class Orchestrator {
       }
       if (
         executed.run.failureReason === OUT_OF_MEMORY_REASON &&
-        finished.state === "running" &&
+        isAt(finished, "agent") &&
         ((await this.retryOutOfMemory(finished, run.id)) ||
           (await this.askOutOfMemory(finished, run.id, executed.run.errorMessage)))
       )
@@ -4180,7 +4182,7 @@ export class Orchestrator {
           ? null
           : (attributionReturnHandoff(attribution, executed.run.errorMessage) ??
             (await this.mergedMainHandoff(finished, attribution)));
-      if (sendBack !== null && finished.state === "running") {
+      if (sendBack !== null && isAt(finished, "agent")) {
         await restart(this.store, finished, {
           reason: "follow_up",
           body: sendBack,
@@ -4192,7 +4194,7 @@ export class Orchestrator {
       starting = false;
       const missing = executed.run.missingObjects;
       const squashBase = finished.checkpoint?.baseSha;
-      if (missing && squashBase && finished.state === "running") {
+      if (missing && squashBase && isAt(finished, "agent")) {
         const body = missingObjectsHandoff(squashBase);
         const digest = createHash("sha256").update(body).digest("hex");
         const history = await this.store.run((q) => listWorkItemEventRowsSteps(q, finished.id));
@@ -4400,18 +4402,17 @@ export class Orchestrator {
         !controller.signal.aborted &&
         current &&
         (await this.worksOn(item.id, run.id)) &&
-        current.state !== "cancelled" &&
-        current.state !== "awaiting_input" &&
+        !isAt(current, "cancelled", "answer") &&
         !current.cancelRequested
       ) {
         const message = error instanceof Error ? error.message : String(error);
         const rewritten = savedWorkRewrittenIn(error);
         const notOnBranch = savedWorkNotOnBranchIn(error);
         const limited = issueSourceRateLimitIn(error);
-        if (limited && (current.state === "running" || current.state === "verifying"))
+        if (limited && isAt(current, "agent", "closeout"))
           await this.continueAfterRateLimit(current, limited.retryAfterMs);
         else if (error instanceof AgentHungError) {
-          if (current.state === "running") await this.askAgentHung(current, run.id, error);
+          if (isAt(current, "agent")) await this.askAgentHung(current, run.id, error);
         } else if (
           githubFault ||
           error instanceof RunnerSetupRequired ||
@@ -4522,7 +4523,7 @@ export class Orchestrator {
   ): Promise<void> {
     const job = this.leasedJobs.get(item.id);
     const current = await this.store.run((q) => getWorkItemSteps(q, item.id));
-    if (current === null || current.state !== "running") return;
+    if (current === null || !isAt(current, "agent")) return;
     const verifying = await this.store.transaction(function* (q) {
       const ended = yield* applyWorkItemEventSteps(q, item.id, "turn_ended");
       const checkpoint = {
@@ -4584,7 +4585,7 @@ export class Orchestrator {
   ): Promise<void> {
     const startRound =
       options.reverifyJobId !== undefined &&
-      (item.state === "merge_queue" || item.checkpoint?.phase === "merge_queue");
+      (isAt(item, "delivery") || item.checkpoint?.phase === "merge_queue");
     const { owned, assertCurrent, assertOwned } = await this.ownCandidate(
       item,
       candidate,
@@ -4773,7 +4774,7 @@ export class Orchestrator {
         decide = false;
         continue;
       }
-      if (verdict.result?.reviewerFault && after.state === "verifying") {
+      if (verdict.result?.reviewerFault && isAt(after, "closeout")) {
         this.reviewerFaults.set(item.id, {
           message: verdict.result.reviewerFault,
           since,
@@ -4909,7 +4910,7 @@ export class Orchestrator {
       if (
         current?.version !== item.version ||
         current.cancelRequested ||
-        (current.state !== "verifying" && current.state !== "merge_queue") ||
+        !isAt(current, "closeout", "delivery") ||
         (yield* retriedCloseoutPolicySteps(q, item.id, digest))
       )
         return false;
@@ -4983,17 +4984,13 @@ export class Orchestrator {
     const { id, currentRunId: runId } = item;
     if (!runId) throw new Error("Verification run is missing");
     const snapshotOf = (q: Q) => this.profileSnapshotSteps(q, runId);
-    const currentSteps = function* (
-      q: Q,
-      states: readonly WorkItemRecord["state"][],
-      lock = false,
-    ) {
+    const currentSteps = function* (q: Q, places: readonly Where[], lock = false) {
       const current = yield* getWorkItemSteps(q, id, lock);
       if (!current || current.cancelRequested) return null;
       if ((yield* itemWorkRunSteps(q, current)) !== runId) return null;
-      if (!states.includes(current.state)) {
+      if (!isAt(current, ...places)) {
         const question =
-          !lock && current.state === "awaiting_input"
+          !lock && isAt(current, "answer")
             ? yield* findOpenQuestionSteps(q, current.sessionId)
             : null;
         if (question?.kind !== "runner-wait") return null;
@@ -5002,18 +4999,18 @@ export class Orchestrator {
     };
     const now = this.now();
     const owned = await this.store.transaction(function* (q) {
-      const current = yield* currentSteps(q, ["verifying", "merge_queue"], true);
+      const current = yield* currentSteps(q, ["closeout", "delivery"], true);
       if (!current) throw new Error("Verification belongs to an obsolete candidate or run");
       if (recheck) {
         yield* closeActiveRunSteps(q, runId, now, "lost");
         yield* releaseRunCapacitySteps(q, runId, now);
       }
-      if (current.state === "merge_queue")
+      if (isAt(current, "delivery"))
         yield* applyWorkItemEventSteps(q, id, "reverify_requested", { now });
       return (yield* getWorkItemSteps(q, id))!;
     });
     const assertOwned = async () => {
-      if (!(await this.store.run((q) => currentSteps(q, ["verifying", "running"]))))
+      if (!(await this.store.run((q) => currentSteps(q, ["closeout", "agent"]))))
         throw new Error("Verification belongs to an obsolete candidate or run");
     };
     const assertCurrent = async () => {
@@ -5182,12 +5179,7 @@ export class Orchestrator {
     const now = this.now();
     const asked = await this.store.transaction(function* (q) {
       const current = yield* getWorkItemSteps(q, item.id);
-      if (
-        !current ||
-        current.cancelRequested ||
-        (current.state !== "running" && current.state !== "verifying")
-      )
-        return null;
+      if (!current || current.cancelRequested || !isAt(current, "agent", "closeout")) return null;
       const sessionId = questionSession(current);
       yield* askSteps(
         q,
@@ -6043,11 +6035,7 @@ export class Orchestrator {
     { role, agent, model, alternatives }: RunnerModelUnavailable,
   ): Steps<boolean> {
     const sessionId = this.questionSession(item);
-    if (
-      item.cancelRequested ||
-      !["queued", "running", "recovering", "verifying", "merge_queue"].includes(item.state)
-    )
-      return false;
+    if (item.cancelRequested || !isOpen(item)) return false;
     const reason = missingModelReason(role, agent, model);
     const status = yield* itemQuestionStatusSteps(q, item.id, reason);
     if (status) return status === "open" || status === "queued";
@@ -6102,7 +6090,7 @@ export class Orchestrator {
     const now = this.now();
     await this.store.transaction(function* (q) {
       const current = yield* getWorkItemSteps(q, item.id);
-      if (!current || current.state === "awaiting_input") return;
+      if (!current || isAt(current, "answer")) return;
       if ((yield* itemWorkRunSteps(q, current)) !== runId) return;
       yield* askSteps(
         q,
@@ -6319,7 +6307,7 @@ export class Orchestrator {
     if (
       !current ||
       current.cancelRequested ||
-      (current.state !== "verifying" && current.state !== "merge_queue") ||
+      !isAt(current, "closeout", "delivery") ||
       !(yield* rebaseBudgetForSteps(q, item.id, conflict, this.now())).allowed
     )
       return null;
@@ -6376,12 +6364,7 @@ export class Orchestrator {
     { reads, limit }: { reads: FeedbackReads | null; limit: number },
   ): Steps<{ armed: boolean } | null> {
     const current = yield* getWorkItemSteps(q, item.id);
-    if (
-      !current ||
-      current.cancelRequested ||
-      (current.state !== "verifying" && current.state !== "merge_queue")
-    )
-      return null;
+    if (!current || current.cancelRequested || !isAt(current, "closeout", "delivery")) return null;
     const rounds = yield* fixRoundsSteps(q, item.id);
     if (rounds >= limit) return null;
     const restarted = yield* restartWithFeedbackSteps(q, current, {
@@ -6996,7 +6979,7 @@ export class Orchestrator {
   }
 
   private reverifyEligible(item: WorkItemRecord): boolean {
-    return !item.cancelRequested && (item.state === "verifying" || item.state === "merge_queue");
+    return !item.cancelRequested && isAt(item, "closeout", "delivery");
   }
 
   private async replaceStaleReverify(job: Job, context: JobContext, itemId: string) {
@@ -7005,7 +6988,7 @@ export class Orchestrator {
       const item = yield* getWorkItemSteps(q, itemId, true);
       if (
         !item ||
-        item.state !== "verifying" ||
+        !isAt(item, "closeout") ||
         item.cancelRequested ||
         !(yield* context.isCurrentSteps(q))
       )
@@ -7043,7 +7026,7 @@ export class Orchestrator {
   }
 
   private async heldByPublication(item: WorkItemRecord): Promise<boolean> {
-    if (!this.options.remoteExecution || item.state !== "running") return false;
+    if (!this.options.remoteExecution || !isAt(item, "agent")) return false;
     const now = this.now();
     return await this.store.run(function* (q) {
       const runId = yield* itemWorkRunSteps(q, item);
@@ -7058,8 +7041,8 @@ export class Orchestrator {
     const { issueVm } = this.options;
     const item = await this.store.run((q) => getWorkItemSteps(q, itemId));
     if (!issueVm || !item || item.cancelRequested) return null;
-    if (item.state === "awaiting_input") return "Waiting for its issue VM to be ready";
-    if (item.state !== "verifying") return null;
+    if (isAt(item, "answer")) return "Waiting for its issue VM to be ready";
+    if (!isAt(item, "closeout")) return null;
     const placed = await prepareIssueVm(this.issueVmPlacementState(), item, issueVm);
     // Why: The person was just asked for the account, and the VM is made once it is there.
     if (placed === false) return "Waiting for the account of its agent";
@@ -7068,7 +7051,7 @@ export class Orchestrator {
 
   private async issueVmOnTheWay(item: WorkItemRecord): Promise<boolean> {
     const { issueVm } = this.options;
-    if (!issueVm || item.state !== "verifying") return false;
+    if (!issueVm || !isAt(item, "closeout")) return false;
     if (!(await prepareIssueVm(this.issueVmPlacementState(), item, issueVm))) return false;
     const vm = await this.store.run((q) => latestItemIssueVmSteps(q, item.id));
     return hasLiveIssueVm(vm) && vm?.want === "awake";
@@ -7125,7 +7108,7 @@ export class Orchestrator {
       await this.fail(item, "reverify", message, error);
       return;
     }
-    if (item.state !== "verifying" && item.state !== "merge_queue") return;
+    if (!isAt(item, "closeout", "delivery")) return;
     if (this.acceptedWhileWaiting(payload, item, head)) {
       this.options.journal?.(
         `reverify job ${jobId} for item ${itemId} ends: the check run it waited for accepted ${head}`,
@@ -7438,7 +7421,7 @@ export class Orchestrator {
     if (!repository || !configuredGitHub || !configuredHost) {
       return { kind: "failed", reason: "no_github", message: "GitHub App is not configured." };
     }
-    if (item.state !== "merge_queue") return { kind: "obsolete" };
+    if (!isAt(item, "delivery")) return { kind: "obsolete" };
     if (!(await this.admission.canMerge(item.id)).ok)
       throw new WorkBlockedError("Work that this one waits for is still open.");
 
@@ -7704,10 +7687,7 @@ export class Orchestrator {
       );
     await this.assertPublicationReady(item, live.controller.signal);
     const obsolete = await this.store.run(function* (q) {
-      return (
-        (yield* stoppedSteps(q)) ||
-        (yield* getWorkItemSteps(q, item.id))?.state === "awaiting_input"
-      );
+      return (yield* stoppedSteps(q)) || isAt(yield* getWorkItemSteps(q, item.id), "answer");
     });
     if (obsolete) return { kind: "obsolete" };
     const description = draft ? withLeftForLater(draft.body, draft.remaining ?? []) : undefined;
@@ -7737,7 +7717,7 @@ export class Orchestrator {
         })
       : published.evidence;
     const current = await this.store.run((q) => this.publicationStateSteps(q, item.id));
-    if (!current || current.state === "awaiting_input") return { kind: "obsolete" };
+    if (!current || isAt(current, "answer")) return { kind: "obsolete" };
     const now = () => this.now();
     const pullRef = { repository: repositoryName, number: published.pull.number };
     await this.store.transaction(function* (q) {
@@ -8580,7 +8560,7 @@ export class Orchestrator {
     const owner = { itemId, runId, sessionId };
     const item = yield* getWorkItemSteps(q, itemId, true);
     assertQuestionOwner(owner, item);
-    if (item.state !== "running") throw new StaleQuestionOwner(owner, "item");
+    if (!isAt(item, "agent")) throw new StaleQuestionOwner(owner, "item");
     yield* askSteps(
       q,
       { ...owner, version: item.version },
@@ -8616,7 +8596,7 @@ export class Orchestrator {
       },
     );
     const current = yield* getWorkItemSteps(q, item.id);
-    if (current?.state === "running") {
+    if (current && isAt(current, "agent")) {
       yield* saveCheckpointSteps(q, item.id, {
         ...current.checkpoint,
         phase: "awaiting_input",
@@ -8740,12 +8720,11 @@ export class Orchestrator {
       return;
     }
     let current = await this.store.run((q) => getWorkItemSteps(q, itemId));
-    if (!current || current.state === "cancelled" || current.cancelRequested) return;
-    if (current.state === "merge_queue" && current.checkpoint?.wipCommit === current.acceptedHead)
-      return;
+    if (!current || isAt(current, "cancelled") || current.cancelRequested) return;
+    if (isAt(current, "delivery") && current.checkpoint?.wipCommit === current.acceptedHead) return;
     const sessionId = this.questionSession(current);
     if (
-      current.state === "running" &&
+      isAt(current, "agent") &&
       (await this.store.run((q) => findOpenQuestionSteps(q, sessionId)))?.runId === runId
     ) {
       const open = (await this.store.run((q) => findOpenQuestionSteps(q, sessionId)))!;
@@ -8754,14 +8733,8 @@ export class Orchestrator {
       current = await this.store.run((q) => getWorkItemSteps(q, itemId));
       if (!current) return;
     }
-    const phase =
-      current.state === "awaiting_input" ||
-      current.state === "verifying" ||
-      current.state === "merge_queue" ||
-      current.state === "running"
-        ? current.state
-        : null;
-    if (phase === null) return;
+    const phase = PHASES[whereOf(current)];
+    if (phase === undefined) return;
     await this.restoreCandidate(current, await this.signalForItem(current.id));
     const { repo: worktree, ref } = await this.itemHead(current);
     let head = "";
@@ -8917,7 +8890,7 @@ export class Orchestrator {
     const now = () => this.now();
     const paused = await this.store.transaction(function* (q) {
       const item = yield* getWorkItemSteps(q, itemId);
-      if ((canAct && !(yield* canAct(q))) || item?.state !== "running" || item.cancelRequested)
+      if ((canAct && !(yield* canAct(q))) || !item || !isAt(item, "agent") || item.cancelRequested)
         return false;
       yield* applyWorkItemEventSteps(q, itemId, "pause");
       yield* cancelItemExecutionsSteps(q, itemId, "Paused by a workspace member", now());
@@ -9026,10 +8999,10 @@ export class Orchestrator {
       ...this.replies.keys(),
     ]);
     if (remembered.size === 0) return;
-    const states = await this.store.run((q) => workItemStatesSteps(q, [...remembered]));
+    const works = await this.store.run((q) => worksSteps(q, [...remembered]));
     for (const itemId of remembered) {
-      const state = states.get(itemId);
-      if (state !== undefined && state !== "failed" && !isTerminalWorkItemState(state)) continue;
+      const work = works.get(itemId);
+      if (work && !isAt(work, "retry", ...OVER)) continue;
       if (this.jobContexts.has(itemId) || this.liveItem(itemId)) continue;
       this.runStartHeads.delete(itemId);
       this.authRetries.delete(itemId);
@@ -9570,11 +9543,10 @@ export class Orchestrator {
         (current.status === "lost" && (yield* runnerSetupKeepsRunSteps(q, item.id, current.id))))
         ? yield* this.profileSnapshotSteps(q, current.id)
         : null;
-    const entry =
-      item.state === "queued"
-        ? this.repositoryAdmission(q, item)
-        : this.repositoryAdmissions.get(item.id);
-    if (item.state === "queued" && entry === undefined) return undefined;
+    const entry = isAt(item, "slot")
+      ? this.repositoryAdmission(q, item)
+      : this.repositoryAdmissions.get(item.id);
+    if (isAt(item, "slot") && entry === undefined) return undefined;
     let profiles = saved && { ...saved.profiles };
     let refusedRoute: AgentProfile | undefined;
     if (!profiles || saved?.routeExceeded?.runId === current?.id) {
@@ -9633,11 +9605,11 @@ export class Orchestrator {
         await this.askGoneAgent(item, gone);
         continue;
       }
-      if (missing && item.state === "running") {
+      if (missing && isAt(item, "agent")) {
         await this.holdForRunnerSetup(item, missing);
         continue;
       }
-      if (item.state !== "queued") continue;
+      if (!isAt(item, "slot")) continue;
       const use = missing ? undefined : await this.implementerUse(item);
       const need = missing ?? (use && (await this.options.runnerSetupNeed?.(item.id, use, now)));
       if (need?.reason === "no-runner" && (await this.options.canCreateIssueVm?.(item.id, now)))
@@ -9694,7 +9666,7 @@ export class Orchestrator {
       !pause.quotaOnly ||
       pause.resetsAt === null ||
       pause.resetsAt - this.now() <= USAGE_LIMIT_SWITCH_MS ||
-      (item.state !== "queued" && item.state !== "running") ||
+      !isAt(item, "slot", "agent") ||
       item.currentRunId === null
     )
       return false;
@@ -10162,7 +10134,7 @@ export class Orchestrator {
   private async continueAfterRateLimit(item: WorkItemRecord, retryAfterMs: number): Promise<void> {
     const key = `rate-limit:${item.id}:${item.version}`;
     await enqueueJobOnce(this.store, {
-      queue: item.state === "running" ? JOB_KIND.resume : JOB_KIND.reverify,
+      queue: isAt(item, "agent") ? JOB_KIND.resume : JOB_KIND.reverify,
       jobKey: key,
       payload: { itemId: item.id, reason: "rate-limit" },
       runAt: this.now() + Math.max(retryAfterMs, RATE_LIMIT_RETRY_MS),
@@ -10185,13 +10157,7 @@ export class Orchestrator {
     for (const line of attributionRejectionLines(cause, current.id, current.currentRunId))
       (this.options.journal ?? journal)(line);
     text = boundRunnerError(text);
-    if (
-      current.state === "queued" ||
-      current.state === "running" ||
-      current.state === "verifying" ||
-      current.state === "recovering" ||
-      current.state === "merge_queue"
-    ) {
+    if (isOpen(current)) {
       const failed = await this.store.transaction((q) =>
         failWorkItemSteps(q, current, reason, text, this.now()),
       );
@@ -10724,7 +10690,7 @@ export class Orchestrator {
       return { run: yield* getRunSteps(q, key), item: yield* getWorkItemSteps(q, live.itemId) };
     });
     if (run?.status === "lost") return "its run is lost";
-    if (!item || item.state === "cancelled") return "its item is cancelled";
+    if (!item || isAt(item, "cancelled")) return "its item is cancelled";
     const { authority } = live;
     if (
       authority &&
@@ -10874,7 +10840,8 @@ export class Orchestrator {
     if (!this.options.remoteFollowUp) return false;
     const item = await this.store.run((q) => getWorkItemSteps(q, itemId));
     return (
-      item?.state === "running" &&
+      item !== null &&
+      isAt(item, "agent") &&
       !item.cancelRequested &&
       (await this.options.remoteFollowUp(item.id, body, key))
     );
@@ -10998,19 +10965,15 @@ export class Orchestrator {
       this.shuttingDown ||
       (yield* this.signalForItemSteps(q, itemId))?.aborted === true ||
       current === null ||
-      current.state === "cancelled" ||
-      current.state === "paused" ||
+      isAt(current, "cancelled", "resume") ||
       current.cancelRequested
     );
   }
 
   private async closeoutStopped(itemId: string, preparation = false): Promise<string | null> {
     const current = await this.store.run((q) => getWorkItemSteps(q, itemId));
-    if (current === null || current.state === "cancelled") return "the task was cancelled";
-    if (
-      !(preparation && current.state === "queued") &&
-      !["running", "verifying", "merge_queue"].includes(current.state)
-    )
+    if (current === null || isAt(current, "cancelled")) return "the task was cancelled";
+    if (!(preparation && isAt(current, "slot")) && !isAt(current, "agent", "closeout", "delivery"))
       return `the task is already ${current.state}`;
     const reason = this.shuttingDown
       ? "Paws is shutting down"
@@ -11019,7 +10982,7 @@ export class Orchestrator {
         : (await this.signalForItem(itemId))?.reason === FOLLOW_UP_INTERRUPTION
           ? "a follow-up restarts it"
           : null;
-    if (reason !== null && current.state === "verifying")
+    if (reason !== null && isAt(current, "closeout"))
       this.verifyingStops.set(itemId, `Closeout result dropped: ${reason}`);
     return reason;
   }
@@ -11032,7 +10995,7 @@ export class Orchestrator {
     const reviewerFault = this.reviewerFaults.get(itemId);
     this.reviewerFaults.delete(itemId);
     const item = await this.store.run((q) => getWorkItemSteps(q, itemId));
-    if (item?.state !== "verifying" || !(await context.isCurrent())) return;
+    if (!item || !isAt(item, "closeout") || !(await context.isCurrent())) return;
     const goesOn = await this.store.run((q) =>
       hasOpenItemJobSteps(q, JOB_KIND.reverify, item.id, job.id),
     );
@@ -11151,7 +11114,7 @@ export class Orchestrator {
     const item = await this.store.run(function* (q) {
       for (const id of yield* itemIdsWithKeySteps(q, key.toUpperCase())) {
         const candidate = yield* getWorkItemSteps(q, id);
-        if (!candidate || candidate.state === "cancelled") continue;
+        if (!candidate || isAt(candidate, "cancelled")) continue;
         if (!workspaceId || (yield* pawsWorkInWorkspaceSteps(q, id, workspaceId))) return candidate;
       }
       return null;
@@ -11288,11 +11251,7 @@ export class Orchestrator {
     const now = this.now();
     const waiting = await this.store.transaction(function* (q) {
       const current = yield* getWorkItemSteps(q, item.id);
-      if (
-        !current ||
-        current.cancelRequested ||
-        (current.state !== "verifying" && current.state !== "merge_queue")
-      )
+      if (!current || current.cancelRequested || !isAt(current, "closeout", "delivery"))
         return true;
       const pending = yield* pendingVisualReviewSteps(q, current);
       if (pending === null) return false;
@@ -11318,7 +11277,7 @@ export class Orchestrator {
     effects: LinkAskEffects = {},
   ): Promise<"answered" | "forbidden" | "rejected"> {
     const itemId = (await this.store.run((q) => getQuestionSteps(q, input.questionId)))?.itemId;
-    if (itemId && (await this.store.run((q) => getWorkItemSteps(q, itemId)))?.state === "paused")
+    if (itemId && isAt(await this.store.run((q) => getWorkItemSteps(q, itemId)), "resume"))
       return "rejected";
     const outcome = await decideLinkAsk(
       this.store,
@@ -11332,7 +11291,7 @@ export class Orchestrator {
     if (
       outcome === "answered" &&
       itemId &&
-      (await this.store.run((q) => getWorkItemSteps(q, itemId)))?.state === "queued"
+      isAt(await this.store.run((q) => getWorkItemSteps(q, itemId)), "slot")
     ) {
       this.abortItem(itemId);
       await this.dispatch();
@@ -11396,7 +11355,7 @@ export class Orchestrator {
       if (result.status !== "answered") return result;
       const { question } = result;
       const item = yield* getWorkItemSteps(q, question.itemId);
-      if (item?.state !== "awaiting_input" || (yield* itemHasOpenQuestionSteps(q, item.id)))
+      if (!item || !isAt(item, "answer") || (yield* itemHasOpenQuestionSteps(q, item.id)))
         return result;
       const jobs = yield* listJobsForItemsSteps(q, [item.id]);
       if (
@@ -12124,7 +12083,11 @@ export class Orchestrator {
             ciRerun: async (reason: string) => {
               await this.assertJobCurrent(item.id);
               const current = await this.store.run((q) => getWorkItemSteps(q, item.id));
-              if (current?.state !== "running" || !(await this.worksOn(item.id, input.runId)))
+              if (
+                !current ||
+                !isAt(current, "agent") ||
+                !(await this.worksOn(item.id, input.runId))
+              )
                 return "This agent turn is no longer running.";
               return rerunItemCi({
                 store: this.store,
@@ -12596,7 +12559,7 @@ export class Orchestrator {
       if (
         !current ||
         sessionFor(current) === null ||
-        current.state !== "running" ||
+        !isAt(current, "agent") ||
         current.cancelRequested ||
         !pull ||
         (yield* getPublishedHeadSteps(q, item.id)) !== head
@@ -12638,40 +12601,39 @@ export class Orchestrator {
       session: (current: WorkItemRecord) => this.questionSession(current),
       ask: askSteps,
     };
-    const asked =
-      item.state === "running" || item.state === "verifying"
-        ? await this.store.transaction(function* (q) {
-            const current = yield* getWorkItemSteps(q, item.id);
-            if (
-              !current ||
-              current.state !== item.state ||
-              current.cancelRequested ||
-              (yield* itemWorkRunSteps(q, current)) !== item.currentRunId
-            )
-              return false;
-            const localCode = current.delivery === "local_branch";
-            if (!localCode && closed === undefined && !(yield* getItemPullRequestSteps(q, item.id)))
-              return (yield* completeWithoutPullSteps(q, current.id, help.now, current.state))
-                ? "completed"
-                : false;
-            const sessionId = help.session(current);
-            if (!sessionId) return false;
-            const question = localCode ? EMPTY_LOCAL_CHANGE : help;
-            yield* askSteps(
-              q,
-              {
-                itemId: current.id,
-                runId: current.currentRunId,
-                sessionId,
-                version: current.version,
-              },
-              "ci-help",
-              question.body,
-              { now: help.now, reason: help.reason, options: question.options },
-            );
-            return true;
-          })
-        : await askMergeHelp(this.store, help);
+    const asked = isAt(item, "agent", "closeout")
+      ? await this.store.transaction(function* (q) {
+          const current = yield* getWorkItemSteps(q, item.id);
+          if (
+            !current ||
+            current.state !== item.state ||
+            current.cancelRequested ||
+            (yield* itemWorkRunSteps(q, current)) !== item.currentRunId
+          )
+            return false;
+          const localCode = current.delivery === "local_branch";
+          if (!localCode && closed === undefined && !(yield* getItemPullRequestSteps(q, item.id)))
+            return (yield* completeWithoutPullSteps(q, current.id, help.now, whereOf(current)))
+              ? "completed"
+              : false;
+          const sessionId = help.session(current);
+          if (!sessionId) return false;
+          const question = localCode ? EMPTY_LOCAL_CHANGE : help;
+          yield* askSteps(
+            q,
+            {
+              itemId: current.id,
+              runId: current.currentRunId,
+              sessionId,
+              version: current.version,
+            },
+            "ci-help",
+            question.body,
+            { now: help.now, reason: help.reason, options: question.options },
+          );
+          return true;
+        })
+      : await askMergeHelp(this.store, help);
     if (!asked) return { kind: "obsolete" };
     await this.flush(signal);
     return asked === "completed" ? { kind: "obsolete" } : { kind: "asked" };
@@ -13124,6 +13086,13 @@ const PUSH_CONFLICT_RESTARTED =
   "Your commits conflict with the branch on GitHub, so Paws starts a new turn to resolve that. End your turn now without further changes.";
 const ACCEPTED_ON_REMOTE =
   "The branch on GitHub already has the work Closeout accepted, so Paws sent it to the merge queue. End your turn now without further changes.";
+/* Invariant: Where the work can go back to with the checkpoint that it makes there. */
+const PHASES: Partial<Record<Where, CheckpointPhase>> = {
+  agent: "running",
+  answer: "awaiting_input",
+  closeout: "verifying",
+  delivery: "merge_queue",
+};
 const FOREIGN_PULL_REASON = "foreign_pull";
 const FOLDER_LOOK_MS = 60_000;
 const RATE_LIMIT_RETRY_MS = 5_000;

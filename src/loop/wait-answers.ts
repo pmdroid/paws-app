@@ -21,7 +21,11 @@ export function* answerWaitSteps(q: Q, question: StoredQuestion, now: number) {
   const anchor = waits.find((w) => w.itemId === question.itemId);
   for (const wait of waits) {
     const item = yield* getWorkItemSteps(q, wait.itemId, true);
-    if (!item || item.state !== wait.itemState || item.cancelRequested) continue;
+    // Why: Work that went on in the meantime has no such wait any more.
+    const still = (yield* questionWaitsSteps(q, question.id)).some(
+      (one) => one.itemId === wait.itemId && one.reason === wait.reason,
+    );
+    if (!item || !still || item.cancelRequested) continue;
     if (!anchor || (wait !== anchor && !(yield* sameWaitScopeSteps(q, anchor, wait)))) {
       yield* updateWaitSteps(q, wait, { questionId: null });
       continue;

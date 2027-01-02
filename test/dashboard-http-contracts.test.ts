@@ -31,12 +31,12 @@ const workStatus = {
 const item = {
   ...identity,
   status: workStatus,
-  state: "running",
+  ...{ state: "waiting", reason: "resume", step: "implement" },
+  ...{ turnWaits: true, interrupted: true },
   blockers: [],
   currentPhase,
   version: 1,
   repository: "repo",
-  workState: "paused",
   activeMs: 1,
   held: { reason: "paused", blockers: [], files: ["a"] },
   queue: { position: 1, busySlots: 1, totalSlots: 1, ownerCap: 1, waitingFor },
@@ -50,7 +50,7 @@ const item = {
     stalled: false,
     phase: "agent",
   },
-  stateTimes: { since: at, until: at, current: "running", states: [{ state: "running", ms: 10 }] },
+  stateTimes: { since: at, until: at, current: "agent", states: [{ state: "agent", ms: 10 }] },
 };
 const pr = {
   number: 1,

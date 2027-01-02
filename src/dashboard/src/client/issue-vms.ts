@@ -1,4 +1,5 @@
-import type { ItemState, StatusIssueVm } from "../contract";
+import type { StatusIssueVm } from "../contract";
+import type { Mark } from "./ui/design";
 import { durationLabel, esc } from "./format";
 import { detailGlyph } from "./issue-detail";
 import { routeHref } from "./route";
@@ -10,7 +11,7 @@ const STATES = {
   unknown: ["awaiting_input", "Unknown"],
   deleting: ["verifying", "Removing"],
   failed: ["needs_human", "Failed"],
-} satisfies Record<StatusIssueVm["state"], [ItemState, string]>;
+} satisfies Record<StatusIssueVm["state"], [Mark, string]>;
 
 const PHASES = {
   waiting: ["queued", "Waiting"],
@@ -28,14 +29,14 @@ const PHASES = {
   asleep: STATES.asleep,
   failed: STATES.failed,
   removing: STATES.deleting,
-} satisfies Record<NonNullable<StatusIssueVm["phase"]>, [ItemState, string]>;
+} satisfies Record<NonNullable<StatusIssueVm["phase"]>, [Mark, string]>;
 
 export function issueVmStatus({ phase, state }: Pick<StatusIssueVm, "phase" | "state">) {
   return phase === undefined ? STATES[state] : PHASES[phase];
 }
 
 export function issueVmPhaseLabel(phase: string): string {
-  const known: Readonly<Record<string, [ItemState, string]>> = PHASES;
+  const known: Readonly<Record<string, [Mark, string]>> = PHASES;
   return Object.hasOwn(known, phase) ? (known[phase]?.[1] ?? "Status unknown") : "Status unknown";
 }
 

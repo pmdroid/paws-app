@@ -1,3 +1,5 @@
+import type { Where } from "../../src/dashboard/src/work-place";
+import { shown } from "../../src/dashboard/test/place";
 import type { Page, Route } from "@playwright/test";
 import type {
   IssueDetailResponse,
@@ -68,7 +70,7 @@ const question: StatusQuestion = {
 
 const child = (
   position: number,
-  state: NonNullable<StatusSplitChild["state"]>,
+  where: Where,
   change: Partial<StatusSplitChild> = {},
 ): StatusSplitChild => {
   const identifier = position === 0 ? FIRST : SECOND;
@@ -78,7 +80,7 @@ const child = (
     url: `https://linear.app/acme/issue/${identifier}`,
     merged: false,
     path: `/dashboard/issues/${identifier}`,
-    state,
+    ...shown(where),
     questions: [],
     ...change,
   };
@@ -99,8 +101,8 @@ const split = (children: StatusSplitChild[], closedAt: string | null = null): St
 
 const FIRST_MERGED = { merged: true, mergedAt: "2026-10-09T21:52:00.000Z" };
 
-const approved = split([child(0, "merge_queue"), child(1, "queued")]);
-const partial = split([child(0, "merged", FIRST_MERGED), child(1, "verifying")]);
+const approved = split([child(0, "delivery"), child(1, "slot")]);
+const partial = split([child(0, "merged", FIRST_MERGED), child(1, "closeout")]);
 const finished = split(
   [
     child(0, "merged", FIRST_MERGED),
@@ -109,17 +111,17 @@ const finished = split(
   "2026-10-09T22:05:00.000Z",
 );
 const asking = split([
-  child(0, "awaiting_input", { questions: [structuredClone(question)] }),
-  child(1, "queued"),
+  child(0, "answer", { questions: [structuredClone(question)] }),
+  child(1, "slot"),
 ]);
-const replied = split([child(0, "verifying"), child(1, "queued")]);
+const replied = split([child(0, "closeout"), child(1, "slot")]);
 
 function family() {
   const full = fullStatusFixture();
   for (const entry of full.items) {
     if (entry.id === PARENT) {
       entry.title = "Stream audit exports without loading every row";
-      entry.state = "completed";
+      Object.assign(entry, shown("finished"));
     }
     if (entry.id === FIRST) entry.title = drafts[0]!.title;
     if (entry.id === SECOND) entry.title = drafts[1]!.title;
@@ -193,7 +195,7 @@ function nativeProposalApi(): Record<string, unknown> {
   const full = family();
   const native = full.items.find((item) => item.id === PARENT)!;
   native.id = "PAWS-102";
-  native.state = "awaiting_input";
+  Object.assign(native, shown("answer"));
   native.links = [];
   delete native.session;
   const id = "Q-NATIVE-SPLIT";

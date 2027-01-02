@@ -1,6 +1,7 @@
-import { and, asc, desc, eq, gt, inArray, isNotNull, notInArray, or, sql } from "drizzle-orm";
+import { isAtSql } from "./work-at";
+import { not, and, asc, desc, eq, gt, inArray, isNotNull, or, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
-import { JOB_KIND, TERMINAL_WORK_ITEM_STATES } from "../core";
+import { OVER, JOB_KIND } from "../core";
 import { checkHoldKey } from "./check-hold";
 import type { Q } from "./db";
 import { itemWorkspaceIdsSteps } from "./item-phase-sources";
@@ -14,7 +15,7 @@ export function* unfinishedItemIdsSteps(q: Q, workspaceId?: string) {
     q.orm
       .select({ id: workItem.id })
       .from(workItem)
-      .where(notInArray(workItem.state, [...TERMINAL_WORK_ITEM_STATES, "manual", "failed"])),
+      .where(not(isAtSql(q, workItem, ...OVER, "retry"))),
   );
   const ids = rows.map((row) => row.id);
   if (workspaceId === undefined) return ids;

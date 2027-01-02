@@ -1,5 +1,6 @@
-import { and, eq, exists, isNotNull, isNull, ne, notInArray, or } from "drizzle-orm";
-import { TERMINAL_WORK_ITEM_STATES } from "../core";
+import { isAtSql } from "./work-at";
+import { not, and, eq, exists, isNotNull, isNull, ne, or } from "drizzle-orm";
+import { OVER } from "../core";
 import { agentCredentialSecretJoin } from "./agent-account-credentials";
 import { accountSlotsInUseSteps } from "./agent-accounts";
 import type { Q, Steps } from "./db";
@@ -11,10 +12,7 @@ export function* unusedPersonalSignInsSteps(
 ): Steps<{ id: string; workspaceId: string }[]> {
   const { agentAccount: a, agentAccountCredential: c, secret: s } = q.t;
   const { agentAccountBinding: b, issueVm: v, workItem: w } = q.t;
-  const unfinished = and(
-    eq(w.paidBy, "member"),
-    notInArray(w.state, [...TERMINAL_WORK_ITEM_STATES, "failed"]),
-  );
+  const unfinished = and(eq(w.paidBy, "member"), not(isAtSql(q, w, ...OVER, "retry")));
   const personal = and(
     isNotNull(a.ownerUserId),
     isNull(a.removedAt),

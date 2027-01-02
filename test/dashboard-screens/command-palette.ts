@@ -1,26 +1,26 @@
 import type { Page } from "@playwright/test";
-import { fullStatusFixture, type FullStatus } from "../../src/dashboard/test/fixtures";
+import { fullStatusFixture } from "../../src/dashboard/test/fixtures";
+import { shown } from "../../src/dashboard/test/place";
+import type { Where } from "../../src/dashboard/src/work-place";
 import { statusApi, type Screen } from "./screen";
-
-type Item = FullStatus["items"][number];
 
 const EXPORT = "Audit log export";
 const INTAKE = "Intake";
 const LIMITS = "Rate limits";
 
-const ROWS: [number, string, Item["state"], string | null, string, pull?: number][] = [
-  [118, "Choose a retention window for raw events", "awaiting_input", EXPORT, "Claude"],
-  [112, "Import job fails on empty archives", "needs_human", INTAKE, "Codex"],
-  [109, "Pick the default page size for exports", "awaiting_input", EXPORT, "Claude"],
-  [107, "Ask before a workspace passes its hourly limit", "awaiting_input", LIMITS, "Gemini"],
-  [115, "Stream large attachments to object storage", "running", INTAKE, "Codex"],
-  [116, "Show the export's progress on the download page", "running", EXPORT, "Claude"],
-  [117, "Retry a webhook with a longer wait each time", "running", null, "Claude"],
-  [110, "Sign download links on the server", "merge_queue", EXPORT, "Codex", 482],
-  [113, "Close idle database connections", "merge_queue", null, "Claude", 485],
-  [119, "Let admins cancel an export", "queued", EXPORT, "Gemini"],
-  [120, "Record who downloaded an export", "queued", EXPORT, "Codex"],
-  [121, "Read the archive's manifest first", "queued", INTAKE, "Claude"],
+const ROWS: [number, string, Where, string | null, string, pull?: number][] = [
+  [118, "Choose a retention window for raw events", "answer", EXPORT, "Claude"],
+  [112, "Import job fails on empty archives", "retry", INTAKE, "Codex"],
+  [109, "Pick the default page size for exports", "answer", EXPORT, "Claude"],
+  [107, "Ask before a workspace passes its hourly limit", "answer", LIMITS, "Gemini"],
+  [115, "Stream large attachments to object storage", "agent", INTAKE, "Codex"],
+  [116, "Show the export's progress on the download page", "agent", EXPORT, "Claude"],
+  [117, "Retry a webhook with a longer wait each time", "agent", null, "Claude"],
+  [110, "Sign download links on the server", "delivery", EXPORT, "Codex", 482],
+  [113, "Close idle database connections", "delivery", null, "Claude", 485],
+  [119, "Let admins cancel an export", "slot", EXPORT, "Gemini"],
+  [120, "Record who downloaded an export", "slot", EXPORT, "Codex"],
+  [121, "Read the archive's manifest first", "slot", INTAKE, "Claude"],
   [108, "Limit uploads to 200 MB for each file", "merged", LIMITS, "Claude", 478],
   [106, "Show the remaining rate limit in the API response", "merged", LIMITS, "Codex", 476],
   [105, "Raise the export limit for paid workspaces", "merged", LIMITS, "Claude", 475],
@@ -30,7 +30,7 @@ const ROWS: [number, string, Item["state"], string | null, string, pull?: number
 
 const full = fullStatusFixture();
 const template = full.items[0]!;
-full.items = ROWS.map(([number, title, state, project, agent, pull]) => {
+full.items = ROWS.map(([number, title, where, project, agent, pull]) => {
   const id = `ENG-${number}`;
   const pr =
     pull === undefined
@@ -40,16 +40,16 @@ full.items = ROWS.map(([number, title, state, project, agent, pull]) => {
     ...template,
     id,
     title,
-    state,
+    ...shown(where),
     agent,
     project: project === null ? null : { id: project, name: project },
     blockers: [],
-    pr: state === "merged" && pr ? { ...pr, mergedAt: "2026-10-09T19:40:00.000Z" } : pr,
+    pr: where === "merged" && pr ? { ...pr, mergedAt: "2026-10-09T19:40:00.000Z" } : pr,
     links: [],
     source: { label: "Linear", url: `https://linear.app/acme/issue/${id}` },
   };
 });
-full.mergeHistory = ROWS.filter(([, , state]) => state === "merged").map(([number]) => ({
+full.mergeHistory = ROWS.filter(([, , where]) => where === "merged").map(([number]) => ({
   ...full.mergeHistory![0]!,
   itemId: `ENG-${number}`,
 }));

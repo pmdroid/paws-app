@@ -1,5 +1,6 @@
+import { isAtSql } from "./work-at";
+import { OVER, isAt } from "../core";
 import type { RunnerCommandKind } from "./schema-pg";
-import type { WorkItemState } from "../core";
 import {
   and,
   desc,
@@ -419,7 +420,7 @@ export function* savesFinalCheckpointSteps(
 ): Steps<boolean> {
   if ((yield* itemWorkRunSteps(q, item)) !== runId) return false;
   if (!(yield* runnerCheckpointPendingSteps(q, runId, now))) return false;
-  if (!item.cancelRequested && item.state !== "cancelled") return true;
+  if (!item.cancelRequested && !isAt(item, "cancelled")) return true;
   return !(yield* branchHeldByOtherItemSteps(q, item.branchName, item.id));
 }
 
@@ -656,13 +657,6 @@ export function* confirmRunnerWorkTeardownSteps(q: Q, input: TeardownConfirmatio
   );
 }
 
-const OVER_FOR_GOOD = [
-  "merged",
-  "completed",
-  "cancelled",
-  "failed",
-] as const satisfies readonly WorkItemState[];
-
 export function* runnerFinishedRunsSteps(q: Q, runnerId: string, limit = 64) {
   const { run, runnerWork, workItem } = q.t;
   const rows = yield* q.all(
@@ -675,7 +669,7 @@ export function* runnerFinishedRunsSteps(q: Q, runnerId: string, limit = 64) {
         and(
           eq(runnerWork.runnerId, runnerId),
           isNotNull(runnerWork.teardownConfirmedAt),
-          inArray(workItem.state, OVER_FOR_GOOD),
+          isAtSql(q, workItem, ...OVER, "retry"),
         ),
       )
       .orderBy(desc(runnerWork.teardownConfirmedAt))

@@ -1,3 +1,4 @@
+import { isOver, isAt, whereOf, type Where } from "../../../core";
 import { mergeWaitsSteps } from "../../../db";
 import {
   isNativeWorkItem,
@@ -46,7 +47,7 @@ import {
   HISTORY_LIMIT,
   historyFrom,
   itemProject,
-  itemState,
+  shownPlace,
   latestByDependencyRef,
   listedRecords,
   mergePlaces,
@@ -65,7 +66,6 @@ import {
   type LiveStatusOptions,
 } from "./provider";
 
-const FINISHED_ITEM_STATES: ReadonlySet<string> = new Set(["merged", "completed", "cancelled"]);
 export const OVERVIEW_RECENTLY_FINISHED = 5;
 const OVERVIEW_CANCELLED_MS = 7 * 24 * 60 * 60 * 1000;
 
@@ -83,7 +83,7 @@ export async function readOverview(
   const cancelled = new Set(
     newest.filter(
       (record) =>
-        record.state === "cancelled" &&
+        isAt(record, "cancelled") &&
         record.archivedAt === null &&
         nowMs - (changed.get(record.id) ?? facts.get(record.id)?.createdAt ?? 0) <=
           OVERVIEW_CANCELLED_MS,
@@ -92,7 +92,7 @@ export async function readOverview(
   const others = new Set(
     await listedRecords(
       store,
-      newest.filter((record) => record.state !== "cancelled"),
+      newest.filter((record) => !isAt(record, "cancelled")),
       facts,
       nowMs,
       changed,
@@ -108,13 +108,13 @@ export async function readOverview(
   const asked = new Set(questions.map((question) => question.itemId));
   const finished = new Set(
     listed
-      .filter((record) => FINISHED_ITEM_STATES.has(record.state) && !cancelled.has(record))
+      .filter((record) => isOver(record) && !cancelled.has(record))
       .sort((left, right) => (changed.get(right.id) ?? 0) - (changed.get(left.id) ?? 0))
       .slice(0, OVERVIEW_RECENTLY_FINISHED),
   );
   const shown = listed.filter(
     (record) =>
-      !FINISHED_ITEM_STATES.has(record.state) ||
+      !isOver(record) ||
       cancelled.has(record) ||
       asked.has(publicId(record)) ||
       finished.has(record),
@@ -158,7 +158,7 @@ export async function readOverview(
     mergedTimes: (await mergedTimesFor(store, visible, facts, nowMs, changed)).mergedTimes ?? null,
     trackerAlerts: await readTrackerAlerts(options),
     pushOutages: (await readPushOutages(store, options)).pushOutages ?? [],
-    mergeQueueCount: issues.filter((item) => item.state === "merge_queue").length,
+    mergeQueueCount: shown.filter((record) => isAt(record, "delivery")).length,
   };
 }
 
@@ -226,7 +226,7 @@ function* overviewReadsSteps(
     said: Map.groupBy(yield* pullAndEndMessagesSteps(q, ids), (row) => row.itemId),
     active: yield* runnerWorkActiveForRunsSteps(
       q,
-      records.flatMap((record) => (record.state === "running" ? (works.get(record.id) ?? []) : [])),
+      records.flatMap((record) => (isAt(record, "agent") ? (works.get(record.id) ?? []) : [])),
     ),
   };
 }
@@ -246,9 +246,9 @@ type IssueContext = {
   firstQuestion: ReadonlyMap<string, string>;
 };
 
-const ENDS: Readonly<Record<string, readonly [InboxEventKind, string]>> = {
+const ENDS: Readonly<Partial<Record<Where, readonly [InboxEventKind, string]>>> = {
   merged: ["merged", "Merged"],
-  completed: ["completed", "Completed"],
+  finished: ["completed", "Completed"],
   cancelled: ["closed", "Closed"],
 };
 
@@ -264,7 +264,7 @@ function inboxEvent(
 ): OverviewIssue["inbox"] {
   const rows = said.get(record.id) ?? [];
   const pull = pulls.get(record.id);
-  const end = ENDS[record.state];
+  const end = ENDS[whereOf(record)];
   if (end) {
     const [kind, plain] = end;
     const moved = (events.get(record.id) ?? []).findLast(({ toState }) => toState === record.state);
@@ -288,10 +288,7 @@ function overviewIssue(
   const { reads, nowMs } = context;
   const id = publicId(record);
   const work = reads.works.get(record.id) ?? "";
-  const place =
-    record.state === "merge_queue" || record.state === "verifying"
-      ? context.places.get(record.id)
-      : undefined;
+  const place = isAt(record, "delivery", "closeout") ? context.places.get(record.id) : undefined;
   const blockers = blockersFrom(reads, record);
   const lastChange =
     context.changed.get(record.id) ?? context.facts.get(record.id)?.createdAt ?? nowMs;
@@ -314,7 +311,7 @@ function overviewIssue(
       now: nowMs,
     },
     reads.activity.get(record.id)!,
-    record.state === "running" && active !== undefined ? (active ? "agent" : "preparing") : null,
+    isAt(record, "agent") && active !== undefined ? (active ? "agent" : "preparing") : null,
     currentPhase,
   );
   return {
@@ -322,12 +319,11 @@ function overviewIssue(
     title: textOr(record.title, id),
     ...(inbox ? { inbox } : {}),
     repository: reads.names.get(record.id) ?? place?.repository,
-    ...(["paused", "running", "queued", "verifying"].includes(record.state) ||
-    (record.state === "failed" && isNativeWorkItem(record) && record.archivedAt === null)
+    ...(isAt(record, "resume", "agent", "slot", "closeout") ||
+    (isAt(record, "retry") && isNativeWorkItem(record) && record.archivedAt === null)
       ? { workItemId: record.id, version: record.version }
       : {}),
-    state: itemState(record.state),
-    ...(record.state === "paused" || record.state === "failed" ? { workState: record.state } : {}),
+    ...shownPlace(record),
     project: itemProject(context.facts.get(record.id)),
     blockers,
     pr: pullRequest(record, context.rows, context.options.project?.repo),

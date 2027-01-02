@@ -1,3 +1,4 @@
+import { isAt } from "../work-place";
 import type { OverviewIssue, OverviewQuestion, OverviewResponse, SetupResponse } from "../contract";
 import { safeHref } from "./format";
 import { renderIntakeAlerts } from "./intake";
@@ -51,9 +52,9 @@ export function nextSteps(overview: OverviewResponse): Map<string, Next> {
     const href = routeHref({ view: "issues", id: item.id });
     const question = asked.get(item.id);
     if (question) steps.set(item.id, questionNext(question, item.title));
-    else if (item.workState === "paused")
+    else if (isAt(item, "resume"))
       steps.set(item.id, { ...base, action: "Resume", href: `${href}#execution-controls` });
-    else if (item.workState === "failed") steps.set(item.id, { ...base, action: "Retry", href });
+    else if (isAt(item, "retry")) steps.set(item.id, { ...base, action: "Retry", href });
     else if (item.status.act)
       steps.set(item.id, { ...base, action: item.status.act.label, href: item.status.act.href });
     else if (laneOf(item.status) === "needs")
@@ -317,23 +318,23 @@ export function overviewRow(
   const ageDetail = [time, item && itemAgeLine(item)].filter(Boolean).join(" · ");
   const context = item && workContext(item);
   const blocker =
-    item?.state === "queued" &&
-    (item.held?.reason === "blocked" ? item.held.blockers[0] : item.blockers[0]);
-  const ci = item?.state === "merge_queue" && item.pr && safeHref(item.pr.url);
+    isAt(item, "slot") &&
+    (item?.held?.reason === "blocked" ? item.held.blockers[0] : item?.blockers[0]);
+  const ci = isAt(item, "delivery") && item?.pr && safeHref(item.pr.url);
   const open = ci
     ? "View CI"
     : blocker
       ? "Blocker"
-      : item?.state === "verifying"
+      : isAt(item, "closeout")
         ? "View checks"
-        : item?.state === "completed"
+        : isAt(item, "finished")
           ? "View result"
           : "Open";
   const target = ci
     ? ci.replace(/\/$/, "") + "/checks"
     : blocker
       ? routeHref({ view: "issues", id: blocker })
-      : item?.state === "verifying"
+      : isAt(item, "closeout")
         ? href + "#issue-closeout"
         : href;
   const answer = next?.action === "Answer question";

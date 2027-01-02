@@ -1,4 +1,5 @@
-import { TERMINAL_WORK_ITEM_STATES } from "../core";
+import { isAtSql } from "./work-at";
+import { OVER } from "../core";
 import {
   and,
   eq,
@@ -39,7 +40,6 @@ const outputSize = (bytes: AnyColumn, stdout: AnyColumn, stderr: AnyColumn) =>
     Number,
   );
 
-const ENDED = TERMINAL_WORK_ITEM_STATES;
 const NO_OUTPUT = {
   stdout: "",
   stderr: "",
@@ -149,7 +149,7 @@ export function* expiredCloseoutOutputsSteps(
     .from(h)
     .groupBy(h.itemId)
     .having(lt(max(h.at), cutoff));
-  const ended = and(inArray(w.state, ENDED), inArray(w.id, quiet));
+  const ended = and(isAtSql(q, w, ...OVER), inArray(w.id, quiet));
   const steps = yield* q.all(
     q.orm
       .select({

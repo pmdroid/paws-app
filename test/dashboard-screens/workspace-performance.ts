@@ -1,3 +1,5 @@
+import { shown } from "../../src/dashboard/test/place";
+import type { Where } from "../../src/dashboard/src/work-place";
 import { fullStatusFixture } from "../../src/dashboard/test/fixtures";
 import { codeHost, gitHubSession } from "./code-host";
 import { localSession, SCREEN_NOW, standaloneSession, statusApi, type Screen } from "./screen";
@@ -117,10 +119,10 @@ const history: Series[] = [
   series("outbox.wait", { kind: "linear.comment" }, () => 120),
 ];
 
-function issue(number: number, title: string, minutes: number[], state = "merged") {
+function issue(number: number, title: string, minutes: number[], where: Where = "merged") {
   const [queued, running, verifying, awaitingInput, mergeQueue] = minutes.map((n) => n * MINUTE);
   return {
-    ...{ itemId: `ENG-${number}`, identifier: `ENG-${number}`, title, state },
+    ...{ itemId: `ENG-${number}`, identifier: `ENG-${number}`, title, ...shown(where) },
     stagesMs: { queued, running, verifying, awaitingInput, mergeQueue },
   };
 }
@@ -128,7 +130,7 @@ function issue(number: number, title: string, minutes: number[], state = "merged
 const items = [
   issue(142, "Move the billing webhooks to the new queue", [6, 94, 31, 48, 12]),
   issue(138, "Export the audit log as CSV", [4, 71, 26, 0, 18]),
-  issue(151, "Show a warning before an invite link expires", [9, 62, 22, 14, 0], "running"),
+  issue(151, "Show a warning before an invite link expires", [9, 62, 22, 14, 0], "agent"),
   issue(147, "Retry failed uploads with a longer wait", [3, 38, 17, 0, 9]),
   issue(149, "Fix the time zone on the weekly report", [2, 21, 12, 0, 7]),
 ];

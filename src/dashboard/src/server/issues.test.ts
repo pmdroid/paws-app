@@ -1,3 +1,4 @@
+import { shown } from "../../test/place";
 import { describe, expect, test } from "bun:test";
 import {
   CHECK_LOG_TAIL_BYTES,
@@ -22,7 +23,7 @@ function detailOf(id: string, generatedAt = new Date().toISOString()): IssueDeta
     issue: {
       id,
       title: id,
-      state: "queued",
+      ...shown("slot"),
       agent: "claude",
       assignee: "Paws",
       owner: null,

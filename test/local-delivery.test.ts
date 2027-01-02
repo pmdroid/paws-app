@@ -219,12 +219,7 @@ test.each(["merge", "local_branch"] as const)(
 test("an item waits for local work until its owner accepted it, not until it finished", async () => {
   const db = await openStore();
   await itemIn(db, "verifying", "local_branch", "item");
-  await seed(db, (q) =>
-    q.orm.insert(q.t.workItem).values({
-      ...{ id: "next", delegationId: "next", title: "next", state: "queued" },
-      ...{ position: 0, branchName: "paws/next", createdAt: 1 },
-    }),
-  );
+  await insertQueuedItem(db, { id: "next", now: 1 });
   await db.transaction((q) =>
     saveItemDependenciesSteps(q, "next", [{ kind: "item", ref: "item" }]),
   );

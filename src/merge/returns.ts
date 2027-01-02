@@ -1,3 +1,4 @@
+import { isAt } from "../core";
 import { randomUUID } from "node:crypto";
 import {
   checkTriggers,
@@ -115,7 +116,7 @@ function* returnToAgentSteps(
   restart: MergeRestart = restartSteps,
 ): Steps<{ armed: boolean } | null> {
   const current = yield* getWorkItemSteps(q, input.item.id);
-  if (!current || current.state !== "merge_queue" || current.cancelRequested) return null;
+  if (!current || !isAt(current, "delivery") || current.cancelRequested) return null;
   const turn = yield* latestHumanTurnSteps(q, current.id);
   const returns =
     input.reason === "rebase-conflict"
@@ -191,7 +192,7 @@ export function askMergeHelp(store: Db, input: MergeHelp): Promise<boolean> {
 
 export function* askMergeHelpSteps(q: Q, input: MergeHelp): Steps<boolean> {
   const current = yield* getWorkItemSteps(q, input.itemId);
-  if (!current || current.state !== "merge_queue" || current.cancelRequested) return false;
+  if (!current || !isAt(current, "delivery") || current.cancelRequested) return false;
   const sessionId = input.session(current);
   if (sessionId === null) return false;
   yield* input.ask(

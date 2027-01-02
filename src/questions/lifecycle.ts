@@ -1,4 +1,4 @@
-import { WAIT_QUESTION } from "../core";
+import { isAt, WAIT_QUESTION } from "../core";
 import { emitSessionMirrorEventSteps, enqueueWorkspaceWebhookSteps, isActionableWait } from "../db";
 import {
   activeItemQuestionsSteps,
@@ -77,7 +77,7 @@ const SUPERSEDES: Record<QuestionKind, "session" | "item" | null> = {
   "policy-outage": null,
 };
 
-const ENDED_STATES = new Set(["cancelled", "merged", "failed", "completed"]);
+const ENDED_STATES = ["cancelled", "merged", "retry", "finished"] as const;
 
 type AskInput = {
   reason?: string;
@@ -297,7 +297,7 @@ function* promoteNextSteps(q: Q, sessionId: string, now: number): Steps<void> {
 function* staleReasonSteps(q: Q, question: StoredQuestion): Steps<string | null> {
   const item = yield* getWorkItemSteps(q, question.itemId);
   if (item === null) return "its task is gone";
-  if (item.cancelRequested || ENDED_STATES.has(item.state)) return `its task is ${item.state}`;
+  if (item.cancelRequested || isAt(item, ...ENDED_STATES)) return `its task is ${item.state}`;
   if (question.runId !== null && item.currentRunId !== question.runId)
     return "its run is no longer current";
   if (item.sessionId !== question.sessionId) return "its session moved";

@@ -1,3 +1,4 @@
+import { isAtSql, workAt } from "./work-at";
 import { itemKeySql } from "./item-key";
 import { and, asc, eq, gt, inArray, isNull, like, ne, or, sql } from "drizzle-orm";
 import {
@@ -6,6 +7,7 @@ import {
   type SlotWait,
   type WaitReason,
   type WorkItemState,
+  type WorkAt,
 } from "../core";
 import { schedulerWaitFilter } from "./wait-record";
 import { type Q, type Steps } from "./db";
@@ -24,6 +26,7 @@ export type ItemPhaseItem = {
   id: string;
   identifier: string;
   state: WorkItemState;
+  at: WorkAt | null;
   version: number;
   currentRunId: string | null;
   createdAt: number;
@@ -83,6 +86,7 @@ export function* itemPhaseSourcesSteps(
         id: i.id,
         identifier: itemKeySql(i),
         state: i.state,
+        at: workAt(q, i),
         version: i.version,
         currentRunId: i.currentRunId,
         createdAt: i.createdAt,
@@ -180,6 +184,7 @@ export function* itemPhaseSourcesSteps(
         intervalSince: itemHoldInterval.startedAt,
       })
       .from(waitRecord)
+      .innerJoin(q.t.workItem, eq(q.t.workItem.id, waitRecord.itemId))
       .leftJoin(
         itemHoldInterval,
         and(eq(itemHoldInterval.itemId, waitRecord.itemId), isNull(itemHoldInterval.endedAt)),
@@ -187,7 +192,7 @@ export function* itemPhaseSourcesSteps(
       .where(
         and(
           inArray(waitRecord.itemId, ids),
-          or(schedulerWaitFilter(q), inArray(waitRecord.itemState, ["verifying", "merge_queue"])),
+          or(schedulerWaitFilter(q), isAtSql(q, q.t.workItem, "closeout", "delivery")),
         ),
       ),
   );
