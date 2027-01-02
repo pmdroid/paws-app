@@ -31,12 +31,18 @@ export async function candidateSize(
     await git([
       "-C",
       repo,
+      // Why: A bare mirror has no working tree, so the attributes come from the measured commit.
+      "-c",
+      `attr.tree=${head}`,
       "diff",
       "--numstat",
       "--no-renames",
       `${fork}..${head}`,
       "--",
       ":(exclude,glob)**/drizzle*/meta/*_snapshot.json",
+      ":(exclude,attr:-diff)",
+      ":(exclude,attr:linguist-generated)",
+      ":(exclude,attr:linguist-generated=true)",
     ]),
   );
   return {
