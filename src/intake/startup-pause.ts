@@ -63,7 +63,9 @@ export function* startupFailedSteps(
 ): Steps<void> {
   const repository = yield* repositoryOf(q, input.itemId);
   if (repository === null) return;
-  const pause = yield* lockStartupPauseSteps(q, repository);
+  const lock = input.vmFault ? lockActiveStartupPauseSteps : lockStartupPauseSteps;
+  const pause = yield* lock(q, repository);
+  if (!pause) return;
   if (pause.line !== null) {
     if (pause.probeItemId === input.itemId)
       yield* saveStartupPauseSteps(q, {
@@ -73,7 +75,6 @@ export function* startupFailedSteps(
       });
     return;
   }
-  if (input.vmFault) return;
   const { signature, failures, count } = recordRepeatedFailure(
     pause.failures,
     input,

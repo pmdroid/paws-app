@@ -167,7 +167,7 @@ test("failures of the items' own VMs leave no trace, and one of a probe gives it
   const vmFault = (itemId: string, at: number) =>
     db.transaction((q) => startupFailedSteps(q, { itemId, message: ACP, at, vmFault: true }));
   for (const id of ["a1", "a2", "a3"]) await vmFault(id, NOW);
-  expect(await pauses(db)).toEqual([]);
+  expect(await sqlRows(db, "SELECT 1 FROM startup_pause")).toEqual([]);
   await fail(db, ["a1", "a2"]);
   expect(await pauses(db)).toEqual([]);
   await fail(db, ["a3"], { at: NOW + 2 * MIN });
