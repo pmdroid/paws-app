@@ -12,11 +12,6 @@ import { reviewRoundsDetail, type StoredQuestion } from "../questions";
 import type { CloseoutHelp } from "./closeout-help";
 import { askWithLinkSteps } from "./link-ask";
 
-export function reviewRoundLimit(detail: string | null | undefined): number | null {
-  const match = /of (\d+) allowed failed review attempts/.exec(detail ?? "");
-  return match ? Number(match[1]) : null;
-}
-
 export async function askReviewRounds(
   store: Db,
   input: {

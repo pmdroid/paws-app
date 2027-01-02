@@ -1,4 +1,4 @@
-import { CloseoutWaiting, storableJson } from "../core";
+import { CloseoutWaiting, settledCheck, storableJson } from "../core";
 import { journalCaught } from "../journal";
 import {
   APPROVAL_LIMITS,
@@ -8,7 +8,7 @@ import {
   ApprovalRefused,
   parseApproval,
 } from "./approval";
-import { CARRIED_PREFIX, countedEvidence } from "./evaluate/evaluate";
+import { countedEvidence } from "./evaluate/evaluate";
 import { canonicalJson, sha256Text } from "./policy/canonical";
 import { parseFindings } from "./review/findings";
 import type {
@@ -176,7 +176,7 @@ function acceptedEvidence(
     if (item?.kind !== "evidence" || "supported" in item)
       return notRead(`${checkId} isn't an evidence check`);
     const row = decision.items.find((entry) => entry.id === checkId);
-    if (row?.state === "skipped" && row.message !== "setup failed") return { state: "skipped" };
+    if (row?.state === "skipped" && settledCheck(row)) return { state: "skipped" };
     if (row?.state !== "passed")
       return notRead(row?.message ?? `${checkId} has no result for this commit`);
     const files = countedEvidence(item, published);
@@ -209,7 +209,7 @@ function reviewResults(
     return {
       id,
       state: row?.state === "passed" || row?.state === "skipped" ? row.state : "not_passed",
-      carried: record?.carried !== undefined || row?.message.startsWith(CARRIED_PREFIX) === true,
+      carried: record?.carried !== undefined || row?.code === "carried",
       severities: record ? record.findings.map((finding) => finding.severity) : null,
     };
   });

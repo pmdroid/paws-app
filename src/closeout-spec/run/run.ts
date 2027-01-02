@@ -26,6 +26,7 @@ import type {
   CarriedPass,
 } from "../types";
 import {
+  BEHIND_SETUP,
   carriedMessage,
   ciMessage,
   turnMessage,
@@ -69,7 +70,7 @@ import type {
   CloseoutProgressStep,
   CloseoutRoundStep,
 } from "./progress";
-import type { CloseoutStepState } from "../../core";
+import type { CloseoutCheckCode, CloseoutStepState } from "../../core";
 import { scrubText } from "./scrub";
 import {
   failedTestFiles,
@@ -94,6 +95,7 @@ export type CommandDisposition = {
   kind: string;
   state: "ran" | "skipped" | "exhausted";
   message: string;
+  code?: CloseoutCheckCode;
 };
 
 export type CloseoutRunResult = {
@@ -360,8 +362,15 @@ export async function runCloseoutCommands(raw: CloseoutRunInput): Promise<Closeo
         ({ item }) => ({ id: item.id, after: [...(earlier.get(item.id) ?? [])] }),
       );
       const started = new Map<string, Promise<unknown>>();
-      const withhold = async (item: Runnable, message: string): Promise<CommandDisposition> => {
-        const skipped = { id: item.id, kind: item.kind, state: "skipped" as const, message };
+      const withhold = async (
+        item: Runnable,
+        message: string,
+        code?: CloseoutCheckCode,
+      ): Promise<CommandDisposition> => {
+        const skipped = {
+          ...{ id: item.id, kind: item.kind, state: "skipped" as const, message },
+          ...(code ? { code } : {}),
+        };
         await input.progress?.step(identity, {
           ...stepUpdate(item, skipped, ordinalOf(actions, item.id), null),
           cause: "result",
@@ -393,9 +402,8 @@ export async function runCloseoutCommands(raw: CloseoutRunInput): Promise<Closeo
             message: typeof ran === "string" ? ran : execMessage(ran, false),
           };
         }
-        if (stop || (action.kind === "later" && failed)) {
-          return withhold(action.item, stop ? "setup failed" : "another check failed");
-        }
+        if (stop) return withhold(action.item, BEHIND_SETUP.message, BEHIND_SETUP.code);
+        if (action.kind === "later" && failed) return withhold(action.item, "another check failed");
         if (input.before && action.item.kind === "command") {
           await Promise.allSettled(
             [...(earlier.get(action.item.id) ?? [])].map((id) => started.get(id)),
@@ -718,7 +726,9 @@ function classify(
         id: item.id,
         kind: item.kind,
         state: "skipped",
-        message: skipped ?? "no changed path matches",
+        ...(skipped === undefined
+          ? { message: "no changed path matches", code: "no_path_matches" }
+          : { message: skipped }),
       },
     };
   }
@@ -726,7 +736,7 @@ function classify(
     return {
       kind: "skip",
       stop: false,
-      disposition: { id: item.id, kind: item.kind, state: "skipped", message: "setup failed" },
+      disposition: { id: item.id, kind: item.kind, ...BEHIND_SETUP },
     };
   }
   const blocked = retryBlock(
@@ -888,6 +898,7 @@ async function runOne(
     ]
       .filter((part) => part.length > 0)
       .join("\n"),
+    code: execCode(record.exec),
     attempt,
     startedAt,
     finishedAt,
@@ -1125,6 +1136,7 @@ async function recordCarried(
     cause: "result",
     state: "passed",
     detail: carriedMessage(pass.head),
+    code: "carried",
     attempt,
     startedAt: now,
     finishedAt: now,
@@ -1224,6 +1236,7 @@ async function recordFromTurn(
     cause: "result",
     state: "passed",
     detail: turnMessage(pass.at),
+    code: "from_turn",
     attempt,
     startedAt: pass.at - record.exec.durationMs,
     finishedAt: pass.at,
@@ -1332,6 +1345,7 @@ async function runRule(
     cause: "result",
     state: executionFailed(record.exec, false) ? "failed" : "passed",
     detail: execMessage(record.exec, false),
+    code: execCode(record.exec),
     attempt,
     startedAt,
     finishedAt: startedAt + ran.durationMs,
@@ -1557,6 +1571,7 @@ function stepUpdate(
     ...blankStep(item, ordinal),
     state,
     detail: disposition.message,
+    code: disposition.code ?? null,
     attempt: attempt ?? 0,
     finishedAt: Date.now(),
   };
@@ -1609,6 +1624,11 @@ function executionFailed(exec: CommandExec, setup: boolean): boolean {
   if (exec.headMoved) return true;
   if (!setup && exec.dirty) return true;
   return false;
+}
+
+function execCode(exec: CommandExec): CloseoutCheckCode | null {
+  if (exec.timedOut) return "timed_out";
+  return exec.exitCode === null ? "not_started" : null;
 }
 
 function execMessage(exec: CommandExec, setup: boolean): string {

@@ -1870,6 +1870,13 @@
       "when": 1798842903813,
       "tag": "0266_status_places",
       "breakpoints": true
+    },
+    {
+      "idx": 267,
+      "version": "7",
+      "when": 1798858421419,
+      "tag": "0267_closeout_step_code",
+      "breakpoints": true
     }
   ]
 }

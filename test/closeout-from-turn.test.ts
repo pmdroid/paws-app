@@ -162,8 +162,22 @@ test("checks the agent passed on the clean head are reused; only the review runs
   expect(repo.ran()).toEqual([]);
   expect(repo.reviews()).toBe(1);
   expect(result.decision?.items.filter((item) => item.kind === "command")).toEqual([
-    { id: "lint", kind: "command", state: "passed", attempt: 1, message: REUSED },
-    { id: "test", kind: "command", state: "passed", attempt: 1, message: REUSED },
+    {
+      id: "lint",
+      kind: "command",
+      state: "passed",
+      attempt: 1,
+      message: REUSED,
+      code: "from_turn",
+    },
+    {
+      id: "test",
+      kind: "command",
+      state: "passed",
+      attempt: 1,
+      message: REUSED,
+      code: "from_turn",
+    },
   ]);
 }, 60_000);
 

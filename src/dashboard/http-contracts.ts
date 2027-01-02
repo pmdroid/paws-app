@@ -2,6 +2,7 @@ import { z } from "zod";
 import { ISSUE_VM_WAIT_CODES } from "../core";
 import { errorBody, route, type RouteContract } from "../http-contract";
 import {
+  CLOSEOUT_CHECK_CODES,
   EVIDENCE_UPLOAD_STATES,
   ISSUE_SPLIT_STATUSES,
   ISSUE_VM_STATES,
@@ -663,7 +664,14 @@ const risk = z.object({
   base: nullable,
   classifiedAt: nullable,
   paths: z.array(z.object({ path: text, lists: z.array(z.enum(view.RISK_LISTS)) })),
-  securityReview: z.object({ state: checkState, detail: nullable, head: nullable }).nullable(),
+  securityReview: z
+    .object({
+      state: checkState,
+      detail: nullable,
+      code: z.enum(CLOSEOUT_CHECK_CODES).nullable(),
+      head: nullable,
+    })
+    .nullable(),
 });
 const ciRound = z.object({
   itemId: text,

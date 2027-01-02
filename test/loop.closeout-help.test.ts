@@ -1,6 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
 import { count, eq } from "drizzle-orm";
-import { JOB_KIND, type CloseoutItemState } from "../src/core";
+import { JOB_KIND } from "../src/core";
 import {
   applyWorkItemEvent,
   beginImplementRun,
@@ -15,6 +15,7 @@ import {
 } from "../src/db";
 import { formatEvidenceSummary } from "../src/closeout";
 import { askCloseoutHelp, questionEffects, verifyAgainSteps } from "../src/loop";
+import type { CloseoutHelpCheck } from "../src/loop/closeout-help";
 import { recoveryOptions } from "../src/loop/closeout-recovery";
 import { findOpenQuestion, getQuestion, handoffNote } from "../src/questions";
 import { answerPg as answer, askPg as ask } from "./questions";
@@ -210,10 +211,7 @@ const blocked = {
   retryBaseline: ["test:1"],
 };
 
-async function askedAbout(
-  checks: { id: string; kind: string; state: CloseoutItemState; message: string }[],
-  reason = "blocked_check",
-) {
+async function askedAbout(checks: CloseoutHelpCheck[], reason = "blocked_check") {
   const { db, asker } = await parked();
   await askCloseoutHelp(db, "ses_1", blocked, { now: NOW, reason, checks });
   const question = (await getQuestion(
@@ -256,7 +254,10 @@ for (const body of ["Retry Closeout", "  RETRY "])
 
 test("a longer reply to that question is guidance and restarts the agent with it", async () => {
   const { db, asker, question } = await askedAbout([
-    { id: "test", kind: "command", state: "failed", message: "command timed out" },
+    {
+      ...{ id: "test", kind: "command", state: "failed" },
+      ...{ message: "command timed out", code: "timed_out" },
+    },
   ]);
   expect(question.options).toEqual(["Retry Closeout"]);
   await answer(db, reply("retry, but also fix X"), questionEffects(db, { now: NOW + 100 }));
@@ -282,6 +283,21 @@ test("a check failing on the code offers no Retry Closeout, and retry restarts t
   await answer(db, reply("retry"), questionEffects(db, { now: NOW + 100 }));
   expect((await getWorkItem(db, asker.itemId))?.state).toBe("queued");
   expect((await jobs(db)).map((job) => job.jobKey)).toEqual([`closeout-guidance:${question.id}`]);
+});
+
+test("only the code of a check offers Retry Closeout, whatever its output says", async () => {
+  const options = async (code?: "timed_out" | "not_started") =>
+    (
+      await askedAbout([
+        {
+          ...{ id: "test", kind: "command", state: "failed", ...(code ? { code } : {}) },
+          message: code ? "Zzyzx" : "command exited 1\nThe request timed out and could not start.",
+        },
+      ])
+    ).question.options;
+  expect(await options()).toEqual([]);
+  expect(await options("timed_out")).toEqual(["Retry Closeout"]);
+  expect(await options("not_started")).toEqual(["Retry Closeout"]);
 });
 
 test("blocking review findings offer no Retry Closeout", async () => {

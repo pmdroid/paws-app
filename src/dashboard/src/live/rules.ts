@@ -29,9 +29,7 @@ export function skippedRules(row: CloseoutProgressRecord): string[] {
   return row.steps
     .filter(
       (step) =>
-        step.state === "skipped" &&
-        step.detail === "no changed path matches" &&
-        isRuleStep(step, row),
+        step.state === "skipped" && step.code === "no_path_matches" && isRuleStep(step, row),
     )
     .map((step) => step.id);
 }

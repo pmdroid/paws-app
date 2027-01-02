@@ -9,6 +9,7 @@ import {
   isTransient,
   isTransientGitError,
   RunnerCommandRejectedError,
+  settledCheck,
   VERIFY_STAGE_PREFIX,
 } from "../core";
 import { applyBypasses, bypassSummary, type CloseoutBypass } from "./bypass";
@@ -918,7 +919,7 @@ function checksLeft(
     const row = current.items.find((entry) => entry.id === item.id);
     if (item.after === undefined || freed.has(item.id) || !row) return false;
     if (row.state === "exhausted" || row.stage?.visualReview === true) return false;
-    if (row.state === "skipped" && row.message !== "setup failed") return false;
+    if (row.state === "skipped" && settledCheck(row)) return false;
     if (item.kind === "command" && failed.length > 0 && awaitsCi(item.id)) return false;
     return (
       (item.kind === "verify" && row.state !== "passed") ||
@@ -1374,6 +1375,7 @@ async function publishReviews(
           command: `${VERIFY_STAGE_PREFIX}${stage?.displayName ?? item.id}`,
           // Why: A check without a result has no list, which is not the same as an empty one.
           findingSeverities: stage ? findings.map((f) => f.severity) : null,
+          code: item.code ?? null,
         },
       );
       continue;
@@ -1417,6 +1419,7 @@ async function publishReviews(
             }
           : {}),
         preExisting: found ? preExistingIndexes(found) : null,
+        code: item.code ?? null,
       },
     );
   }
