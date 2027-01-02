@@ -1,7 +1,8 @@
 import { createHash } from "node:crypto";
 import { expect, test } from "bun:test";
 import type { RunAgentResult } from "../src/acp";
-import { stageToolCommand, stageToolResult } from "../src/loop/stage-tool";
+import { EXECUTION_FAILURES } from "../src/db/schema-pg";
+import { stageToolCommand, stageToolResult, toolFailure } from "../src/loop/stage-tool";
 import type { StageTool } from "../src/plugins";
 
 const x64 = { url: "https://example.com/x64", sha256: "a".repeat(64) };
@@ -64,8 +65,37 @@ test("private output is checked against the exact tool receipt before returning 
   await expect(stageToolResult(tool.name, { ...complete, cancelled: true })).rejects.toThrow(
     "complete isolated",
   );
-  const errorMessage = "The isolated environment is not available";
-  await expect(stageToolResult(tool.name, { ...complete, errorMessage })).rejects.toThrow(
+  const broken = {
+    ...complete,
+    errorMessage: "Run failed during checks: scanner could not start in its isolated environment.",
+  };
+  await expect(stageToolResult(tool.name, { ...broken, toolFailure: "sandbox" })).rejects.toThrow(
     "needs a newer runner",
+  );
+  await expect(stageToolResult(tool.name, broken)).rejects.toThrow("complete isolated");
+  await expect(stageToolResult(tool.name, { ...complete, timedOut: true })).rejects.toThrow(
+    "timed out",
+  );
+});
+
+test("each kind of failure has its own sentence, and one without a kind the general one", () => {
+  expect(
+    Object.fromEntries(EXECUTION_FAILURES.map((kind) => [kind, toolFailure(kind).message])),
+  ).toEqual({
+    timed_out: "The isolated check tool timed out.",
+    checksum: "The check tool checksum did not match.",
+    download: "The runner could not download a trusted check tool.",
+    size_limit: "The check tool exceeded its size limit.",
+    configuration: "The checkout contains an unsupported scanner configuration.",
+    history: "The trusted Git relay could not supply the required candidate history.",
+    https_destination: "The approved HTTPS destination could not be reached.",
+    output_format: "The check tool output did not match its safe report format.",
+    shared_runner: "The check requires a dedicated issue VM.",
+    sandbox:
+      "The runner could not start the check's program in its sandbox. The check needs a newer runner.",
+    no_issue_vm: "Check plugins require this work's awake VM.",
+  });
+  expect(toolFailure(null).message).toBe(
+    "The runner did not return a complete isolated check tool result.",
   );
 });

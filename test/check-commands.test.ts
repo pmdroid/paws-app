@@ -274,7 +274,10 @@ test("what went wrong on the runner is said in Paws' own words", async () => {
   const f = await fixture();
   const marker = "ghp_secret";
   const failed = closeout(f);
-  await answer(f, { errorMessage: `Checksum of ${marker} differs` });
+  await answer(f, {
+    errorMessage: `Run failed during checks: ${marker} does not match its checksum and was not run.`,
+    toolFailure: "checksum",
+  });
   expect(await failed).toEqual({
     kind: "blocked",
     reason: "The check tool checksum did not match.",

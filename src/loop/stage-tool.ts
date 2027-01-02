@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import type { RunAgentResult } from "../acp";
-import { DEDICATED_CHECK_RUNNER_REQUIRED } from "../db";
+import { DEDICATED_CHECK_RUNNER_REQUIRED, type ExecutionFailure } from "../db";
 import type { StageTool, ToolRequest, ToolResult } from "../plugins";
 import { RUNNER_TOOL_LIMITS, type RunnerCommand } from "../runner-protocol";
 
@@ -35,25 +35,22 @@ export function stageToolCommand(
 
 export class StageToolBlocked extends Error {}
 
-const TOOL_FAILURES: readonly (readonly [RegExp, string])[] = [
-  [/ran longer than|took too long/i, "The isolated check tool timed out."],
-  [/checksum/i, "The check tool checksum did not match."],
-  [/downloading|download|public internet/i, "The runner could not download a trusted check tool."],
-  [/larger than|wrote more|output limit/i, "The check tool exceeded its size limit."],
-  [/configuration not allowed/i, "The checkout contains an unsupported scanner configuration."],
-  [
-    /complete candidate history/i,
-    "The trusted Git relay could not supply the required candidate history.",
-  ],
-  [/approved HTTPS destination/i, "The approved HTTPS destination could not be reached."],
-  [/declared safe JSON rows/i, "The check tool output did not match its safe report format."],
-  [/awake VM/i, DEDICATED_CHECK_RUNNER_REQUIRED],
-  [/dedicated issue VM/i, "The check requires a dedicated issue VM."],
-  [
-    /isolated environment/i,
+const INCOMPLETE = "The runner did not return a complete isolated check tool result.";
+
+const TOOL_FAILURES: Record<ExecutionFailure, string> = {
+  timed_out: "The isolated check tool timed out.",
+  checksum: "The check tool checksum did not match.",
+  download: "The runner could not download a trusted check tool.",
+  size_limit: "The check tool exceeded its size limit.",
+  configuration: "The checkout contains an unsupported scanner configuration.",
+  history: "The trusted Git relay could not supply the required candidate history.",
+  https_destination: "The approved HTTPS destination could not be reached.",
+  output_format: "The check tool output did not match its safe report format.",
+  no_issue_vm: DEDICATED_CHECK_RUNNER_REQUIRED,
+  shared_runner: "The check requires a dedicated issue VM.",
+  sandbox:
     "The runner could not start the check's program in its sandbox. The check needs a newer runner.",
-  ],
-];
+};
 
 export type ToolRun = Pick<
   RunAgentResult,
@@ -63,21 +60,19 @@ export type ToolRun = Pick<
   | "timedOut"
   | "authRequired"
   | "errorMessage"
+  | "toolFailure"
   | "toolReport"
   | "checkToolOutput"
 >;
 
 /* Security: Says why in Paws' own words, since a runner's message can hold what the tool printed. */
-export function toolFailure(failure: string): StageToolBlocked {
-  const known = TOOL_FAILURES.find(([pattern]) => pattern.test(failure));
-  return new StageToolBlocked(
-    known?.[1] ?? "The runner did not return a complete isolated check tool result.",
-  );
+export function toolFailure(kind?: ExecutionFailure | null): StageToolBlocked {
+  return new StageToolBlocked(kind ? TOOL_FAILURES[kind] : INCOMPLETE);
 }
 
 export async function stageToolResult(name: string, result: ToolRun): Promise<ToolResult> {
-  if (result.timedOut) throw toolFailure("ran longer than");
-  if (result.errorMessage) throw toolFailure(result.errorMessage);
+  if (result.timedOut) throw toolFailure("timed_out");
+  if (result.errorMessage) throw toolFailure(result.toolFailure);
   const report = result.toolReport;
   const output = result.checkToolOutput;
   if (
@@ -93,7 +88,7 @@ export async function stageToolResult(name: string, result: ToolRun): Promise<To
     report.output.sizeBytes !== output.size ||
     report.output.path !== name + ".out"
   )
-    throw new StageToolBlocked("The runner did not return a complete isolated check tool result.");
+    throw toolFailure();
   const bytes = await output.arrayBuffer();
   if (createHash("sha256").update(Buffer.from(bytes)).digest("hex") !== report.output.sha256)
     throw new StageToolBlocked("The check tool output checksum does not match its receipt.");
