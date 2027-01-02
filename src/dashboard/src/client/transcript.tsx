@@ -18,7 +18,16 @@ const BOTTOM_SLACK = 48;
 type Load =
   | { state: "loading" }
   | { state: "ready"; entries: TranscriptEntry[] }
-  | { state: "failed"; message: string; entries: TranscriptEntry[] | null };
+  | { state: "failed"; message: string; status?: number; entries: TranscriptEntry[] | null };
+
+class TranscriptRefused extends Error {
+  constructor(
+    readonly status: number,
+    message: string,
+  ) {
+    super(message);
+  }
+}
 
 const KIND_LABEL: Record<StatusActivity["kind"], string> = {
   thought: "Thought",
@@ -31,10 +40,8 @@ const KIND_LABEL: Record<StatusActivity["kind"], string> = {
   prompt: "Handoff",
 };
 
-export function entryKind(entry: StatusActivity): string {
-  return entry.kind === "system" && entry.text.startsWith("Agent turn ended")
-    ? "Turn"
-    : KIND_LABEL[entry.kind];
+function entryKind(entry: TranscriptEntry): string {
+  return entry.turnEnded ? "Turn" : KIND_LABEL[entry.kind];
 }
 
 const FILTERS = [
@@ -55,7 +62,7 @@ function filtering(filter: TranscriptFilter): boolean {
   return filter.kind !== "all" || filter.query.trim() !== "";
 }
 
-export function matchesFilter(entry: StatusActivity, { kind, query }: TranscriptFilter): boolean {
+export function matchesFilter(entry: TranscriptEntry, { kind, query }: TranscriptFilter): boolean {
   const group =
     entry.kind === "err"
       ? "errors"
@@ -97,10 +104,12 @@ async function fetchTranscript(runId: string): Promise<TranscriptEntry[]> {
     headers: { Accept: "application/json" },
     cache: "no-store",
   });
-  if (response.status === 401) throw new Error("Sign in to Paws to read this transcript.");
-  if (response.status === 404 || response.status === 403)
-    throw new Error("This run has no transcript you can read.");
-  if (!response.ok) throw new Error(`Paws responded ${response.status}. Retrying.`);
+  const { status } = response;
+  if (status === 401)
+    throw new TranscriptRefused(status, "Sign in to Paws to read this transcript.");
+  if (status === 404 || status === 403)
+    throw new TranscriptRefused(status, "This run has no transcript you can read.");
+  if (!response.ok) throw new TranscriptRefused(status, `Paws responded ${status}. Retrying.`);
   const entries = parseTranscript(await response.json());
   if (!entries) throw new Error("Paws sent a transcript this page cannot read. Retrying.");
   return entries;
@@ -121,9 +130,8 @@ function scrollToBottom(smooth: boolean): void {
 
 const DIFF = /^(?:diff --git |@@ -\d|--- (?:a\/|\/dev\/null)|\+\+\+ (?:b\/|\/dev\/null))/m;
 
-export function transcriptFeedKind(entry: StatusActivity): FeedKind & { diff: boolean } {
-  const turn = entry.kind === "system" && entry.text.startsWith("Agent turn ended");
-  const kind = turn
+export function transcriptFeedKind(entry: TranscriptEntry): FeedKind & { diff: boolean } {
+  const kind = entry.turnEnded
     ? { icon: "running" as const, title: null, rest: "Details" }
     : feedKind(entry.kind, true);
   const diff = DIFF.test(entry.text);
@@ -136,7 +144,7 @@ export function transcriptFeedKind(entry: StatusActivity): FeedKind & { diff: bo
 }
 
 /* Invariant: `open` starts a fold open; diffs always start open. */
-function Entry({ entry, open = false }: { entry: StatusActivity; open?: boolean }) {
+function Entry({ entry, open = false }: { entry: TranscriptEntry; open?: boolean }) {
   const kind = transcriptFeedKind(entry);
   const split = entry.text.indexOf("\n");
   const title = kind.title === null ? (split < 0 ? entry.text : entry.text.slice(0, split)) : null;
@@ -174,7 +182,7 @@ function Entry({ entry, open = false }: { entry: StatusActivity; open?: boolean 
   );
 }
 
-function outputFold(entry: StatusActivity): boolean {
+function outputFold(entry: TranscriptEntry): boolean {
   const kind = transcriptFeedKind(entry);
   const split = entry.text.indexOf("\n");
   return kind.title === null && !kind.diff && split >= 0 && entry.text.slice(split + 1) !== "";
@@ -261,7 +269,7 @@ function Notice({ children }: { children: ReactNode }) {
   return <p className="transcript-note">{children}</p>;
 }
 
-function TranscriptPage({ runId }: { runId: string | null }) {
+export function TranscriptPage({ runId }: { runId: string | null }) {
   const [load, setLoad] = useState<Load>({ state: "loading" });
   const [away, setAway] = useState(false);
   const [seen, setSeen] = useState(0);
@@ -297,6 +305,7 @@ function TranscriptPage({ runId }: { runId: string | null }) {
             setLoad((current) => ({
               state: "failed",
               message: caught instanceof Error ? caught.message : "Could not load the transcript.",
+              ...(caught instanceof TranscriptRefused ? { status: caught.status } : {}),
               entries:
                 current.state === "ready"
                   ? current.entries
@@ -436,8 +445,7 @@ function TranscriptPage({ runId }: { runId: string | null }) {
         {runId && load.state === "loading" && <Notice>Loading the transcript…</Notice>}
         {load.state === "failed" && (
           <Notice>
-            {load.message}{" "}
-            {load.message.startsWith("Sign in") && <a href={dashboardPath()}>Open Paws</a>}
+            {load.message} {load.status === 401 && <a href={dashboardPath()}>Open Paws</a>}
           </Notice>
         )}
         {entries && entries.length === 0 && <Notice>Waiting for agent output.</Notice>}

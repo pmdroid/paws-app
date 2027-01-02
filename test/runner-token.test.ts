@@ -353,7 +353,10 @@ test("revoking a runner ends its open request and refuses the next one", async (
   for (const port of [p.ports.runners, p.ports.dashboard]) {
     const next = await send(port, "/v1/commands", { token });
     expect(next.status).toBe(403);
-    expect(JSON.parse(next.body)).toEqual({ error: RUNNER_IDENTITY_REJECTED });
+    expect(JSON.parse(next.body)).toEqual({
+      error: RUNNER_IDENTITY_REJECTED,
+      code: "identity_rejected",
+    });
   }
   expect((await send(p.ports.runners, "/v1/commands", { token: other.token })).status).toBe(200);
   expect(await p.stored()).not.toContain(workspaceTokenHash(token));

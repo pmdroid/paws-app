@@ -15,6 +15,7 @@ import {
   journalRunnerFailure,
 } from "../src/runner-cli";
 import { RunnerRequestError, RunnerTransportError, transportFailure } from "../src/runner-daemon";
+import { commitRejection } from "./commit-rejection";
 
 const TOKEN = "Q2xvc2VvdXRUb2tlbl9mb3JfdGVzdHNfMDEyMzQ1Njc4OQ";
 const CONTROL = new URL("https://paws.example.com/api/runner-enrollments");
@@ -284,13 +285,9 @@ test("unrecognized adapter output cannot disclose arbitrary credentials", () => 
 });
 
 test("commit attribution rejection retains a fixed diagnostic without commit details", () => {
-  expect(
-    describeRunnerFailure(
-      new Error("Commit attribution rejected: private repository details"),
-      [],
-      true,
-    ),
-  ).toBe("Commit attribution rejected.");
+  expect(describeRunnerFailure(commitRejection("author", "a".repeat(40)), [], true)).toBe(
+    "Commit attribution rejected.",
+  );
 });
 
 test("worker reasons reject plain-sentence secrets and retain service retry classification", () => {

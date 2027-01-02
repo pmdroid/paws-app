@@ -11,6 +11,7 @@ import {
   definePlugin,
   resolvePluginInputs,
   checkPluginInputs,
+  PluginSettingsChanged,
   type PluginDefinition,
 } from "../plugins";
 
@@ -148,8 +149,8 @@ test("admin revision races, trusted main admission and live credential checks", 
     for (const revision of [0, 1]) {
       const results = await race(revision);
       expect(results.filter((r) => r.status === "fulfilled")).toHaveLength(1);
-      expect(results.find((r) => r.status === "rejected")?.reason.message).toContain(
-        "revision conflict",
+      expect(results.find((r) => r.status === "rejected")?.reason).toBeInstanceOf(
+        PluginSettingsChanged,
       );
     }
     const other = pluginSettings(db, async () => "another", { installations });

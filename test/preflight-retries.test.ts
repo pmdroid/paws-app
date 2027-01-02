@@ -4,21 +4,20 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import path from "node:path";
 import { expect, test } from "bun:test";
-import { runAgent, type RunAgentOptions } from "../src/acp";
+import { runAgent, type RunAgentOptions, type RunAgentResult } from "../src/acp";
 import { reviewRequirements } from "../src/closeout-spec";
 import {
   FakeClock,
-  IDENTITY_REJECTION,
   JOB_KIND,
   MAX_STARTUP_RETRIES,
   MAX_TRANSIENT_RETRIES,
   normalizeFailure,
-  UserFacingError,
   systemClock,
 } from "../src/core";
 import {
   JobLoop,
   OutboxDispatcher,
+  listCloseoutRecoveries,
   listItemHolds,
   listJobs,
   listOutbox,
@@ -30,8 +29,10 @@ import {
   type Db,
   type StartupPause,
 } from "../src/db";
+import { NoRunnerError } from "../src/executions";
 import { startupPauseLine } from "../src/intake";
 import { RemotePreparationTimeout } from "../src/runner-backend";
+import { rejectedResult } from "./commit-rejection";
 import { emptyReview, repoLayout, stateOfPg, tickWithRestartsPg, writeOk } from "./e2e-harness";
 import { workspaceAdmission, workspaceDispatchPg } from "./fake-workspace";
 import { tempStore } from "./pglite";
@@ -76,6 +77,7 @@ test("a remote preparation that keeps timing out asks once, naming preparation, 
   );
   expect(question).not.toContain("Closeout");
   expect(question).not.toContain("Base: .");
+  expect(result.causes, result.detail).toEqual(["preparation_failed"]);
 }, 90_000);
 
 const INSTALL_FAILED =
@@ -183,9 +185,7 @@ test("a probe's first tool call lifts its repository's pause", async () => {
 
 test("an identity rejection of the agent's commit with no tool call is not a startup failure", async () => {
   const result = await runPreflight({
-    startup: {
-      message: `Run failed during agent: Commit attribution rejected. ${IDENTITY_REJECTION} No candidate was rewritten.`,
-    },
+    startup: { result: rejectedResult("author", "a".repeat(40)) },
     times: Infinity,
   });
   expect(result.state, result.detail).toBe("failed");
@@ -204,9 +204,7 @@ test("a signed-out agent account before the first tool call asks at once", async
   const result = await runPreflight({
     startup: {
       error: () =>
-        new UserFacingError(
-          "No runner can run claude for this issue right now: goldbox: agent not signed in. Check runner status in Settings.",
-        ),
+        new NoRunnerError("claude", [{ runnerId: "goldbox", code: "not_signed_in" }], ["Zzyzx"]),
     },
     times: Infinity,
   });
@@ -226,6 +224,7 @@ test("a policy that does not parse still asks for Closeout help right away", asy
   expect(result.questions, result.detail).toHaveLength(1);
   expect(result.questions[0]).toStartWith("Closeout needs your help.");
   expect(result.questions[0]).toContain("Closeout: blocked\n.agents/closeout.yaml: invalid YAML");
+  expect(result.causes, result.detail).toEqual([null]);
 }, 90_000);
 
 for (const scope of ["paths: [src/**]", "minChangedLines: 100"] as const) {
@@ -347,7 +346,7 @@ async function runPreflight(fault: {
     afterToolCall?: boolean;
     atLaunch?: boolean;
     error?: () => Error;
-    message?: string;
+    result?: Pick<RunAgentResult, "errorMessage" | "attribution">;
     failureReason?: "out_of_memory";
   };
   times: number;
@@ -365,6 +364,7 @@ async function runPreflight(fault: {
   deferrals: number[];
   failures: string[];
   questions: string[];
+  causes: unknown[];
   detail: string;
   preparations: Array<Pick<RunAgentOptions, "role">>;
 }> {
@@ -463,7 +463,8 @@ async function runPreflight(fault: {
                   return {
                     role: options.role,
                     stopReason: "error",
-                    errorMessage: fault.startup.message ?? INSTALL_FAILED,
+                    errorMessage: INSTALL_FAILED,
+                    ...fault.startup.result,
                     failureReason: fault.startup.failureReason,
                     cancelled: false,
                     timedOut: false,
@@ -558,6 +559,11 @@ async function runPreflight(fault: {
         .map((row) => /^fail:[^:]+:\d+:(.+)$/.exec(row.idempotencyKey)?.[1])
         .filter((reason): reason is string => reason !== undefined),
       questions: (await askedQuestions(db)).map((question) => question.body),
+      causes: (
+        await Promise.all((await listWorkItems(db)).map(({ id }) => listCloseoutRecoveries(db, id)))
+      )
+        .flat()
+        .map(({ cause }) => cause),
       pauses: await db.run((q) => listStartupPausesSteps(q)),
       holds: await listItemHolds(db),
       detail: JSON.stringify({

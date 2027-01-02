@@ -75,6 +75,7 @@ const entries: TranscriptEntry[] = LINES.map(([minutesAgo, session, kind, text])
   kind,
   text,
   session,
+  ...(text.startsWith("Agent turn ended") ? { turnEnded: true } : {}),
 }));
 
 const transcript = {

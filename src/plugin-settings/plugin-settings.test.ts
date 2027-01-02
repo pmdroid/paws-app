@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { withoutForeignKeys } from "../../test/pglite-fixtures";
 import { tempStore } from "../../test/pglite";
 import type { Db } from "../db";
-import { definePlugin } from "../plugins";
+import { definePlugin, PluginSettingsChanged } from "../plugins";
 import {
   readPluginSettingsSteps,
   savePluginSettingsSteps,
@@ -61,7 +61,7 @@ test("a form opened before another admin's save is refused, also when only a sha
   expect(opened).toEqual({ revision: 1, values: { test: true } });
   await save({ test: false }, "one", 2);
   await expect(save({ zone: "south" }, "two", opened.revision)).rejects.toThrow(
-    "revision conflict",
+    PluginSettingsChanged,
   );
   expect(await read("two")).toEqual({ revision: 2, values: { test: false } });
   await expect(save({ zone: "south" }, null)).rejects.toThrow("require a workspace");

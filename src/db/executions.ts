@@ -18,10 +18,10 @@ import { executionHooks } from "./execution-kinds";
 import { releaseExecutionIssueVmSteps } from "./issue-vms";
 import { jsonField, jsonFromText } from "./json-text";
 import { endExecutionHelperSteps } from "./runner-helpers";
-import { execution, type ExecutionState } from "./schema-pg";
+import { execution, type ExecutionFailure, type ExecutionState } from "./schema-pg";
 
 type Row = typeof execution.$inferSelect;
-export type { ExecutionState };
+export type { ExecutionFailure, ExecutionState };
 export type ExecutionUsage = { questions: number; tokens: number };
 
 export type NewExecution = {
@@ -47,6 +47,7 @@ export type Execution = NewExecution & {
   starts: number;
   result: unknown;
   reason: string | null;
+  reasonCode: ExecutionFailure | null;
   usage: ExecutionUsage;
   deadlineAt: number | null;
   endsBy: number | null;
@@ -74,7 +75,8 @@ export type ExecutionOutcome =
   | { unclear: string }
   | "away";
 
-export type ExecutionAnswer = { result: unknown; usage?: ExecutionUsage } | { failed: string };
+export type ExecutionFailed = { failed: string; code?: ExecutionFailure };
+export type ExecutionAnswer = { result: unknown; usage?: ExecutionUsage } | ExecutionFailed;
 
 export const EXECUTION_QUEUE = "execution";
 export const EXECUTION_ENDED_QUEUE = "execution.ended";
@@ -302,7 +304,8 @@ function retriedAs(newest: Execution, input: unknown): string {
 
 type Ending = Exclude<ExecutionState, Open>;
 
-const TOO_LONG = "It took too long.";
+export const TOOK_TOO_LONG = { failed: "It took too long.", code: "timed_out" } as const;
+const failure = ({ failed, code }: ExecutionFailed) => ({ reason: failed, reasonCode: code });
 export const looksOf = ({ kind }: Pick<Execution, "kind">) => executionHooks[kind]?.looks === true;
 
 /* Invariant: The limit of an attempt here. Another control plane that goes on with it gets no more time. The deadline of
@@ -336,7 +339,7 @@ function* endExecutionSteps(
   row: Execution,
   state: Ending,
   now: number,
-  more: Partial<Pick<Execution, "reason" | "errors" | "lost" | "usage">> & {
+  more: Partial<Pick<Execution, "reason" | "reasonCode" | "errors" | "lost" | "usage">> & {
     result?: unknown;
   } = {},
 ): Steps<void> {
@@ -495,7 +498,7 @@ function* endStoppedSteps(q: Q, row: Execution, now: number): Steps<Ending> {
 /* Invariant: An answer counts whenever it comes, also after the deadline, until something else ended the execution. */
 function* endByAnswerSteps(q: Q, row: Execution, came: ExecutionAnswer, now: number) {
   if ("failed" in came)
-    yield* endExecutionSteps(q, row, endingOf(row, "failed"), now, { reason: came.failed });
+    yield* endExecutionSteps(q, row, endingOf(row, "failed"), now, failure(came));
   else yield* endExecutionSteps(q, row, "done", now, came);
 }
 
@@ -622,7 +625,10 @@ export function* beginExecutionSteps(
     return null;
   }
   if (isOver(row, now)) {
-    yield* endExecutionSteps(q, row, endingOf(row, "failed"), now, { lost, reason: TOO_LONG });
+    yield* endExecutionSteps(q, row, endingOf(row, "failed"), now, {
+      lost,
+      ...failure(TOOK_TOO_LONG),
+    });
     return null;
   }
   if (lost >= LOST) {
@@ -631,7 +637,7 @@ export function* beginExecutionSteps(
     return null;
   }
   if (lost > row.lost && isLate(row, now)) {
-    yield* tryAgainSteps(q, job, { ...row, lost }, TOO_LONG, now);
+    yield* tryAgainSteps(q, job, { ...row, lost }, TOOK_TOO_LONG, now);
     return null;
   }
   if (lost > row.lost) yield* againSteps(q, row);
@@ -647,7 +653,7 @@ function* dueSteps(q: Q, job: Job, row: Execution, now: number): Steps<void> {
   const due = executionHooks[row.kind]?.due;
   const came = due ? yield* due(q, row, now) : null;
   if (!came) {
-    return yield* endExecutionSteps(q, row, endingOf(row, "failed"), now, { reason: TOO_LONG });
+    return yield* endExecutionSteps(q, row, endingOf(row, "failed"), now, failure(TOOK_TOO_LONG));
   }
   if ("stop" in came) {
     const until = yield* stopExecutionSteps(q, row.id, came.stop, now);
@@ -677,7 +683,7 @@ function* parkSteps(q: Q, job: Job, id: string, runAt: number) {
 export function* saveExecutionSteps(
   q: Q,
   claim: ExecutionClaim,
-  came: ExecutionOutcome | { failed: string; again: boolean },
+  came: ExecutionOutcome | (ExecutionFailed & { again: boolean }),
   now: number,
 ): Steps<boolean> {
   const { job, id } = claim;
@@ -692,7 +698,10 @@ export function* saveExecutionSteps(
     const { also, ...rest } = came;
     const { usage } = rest;
     if (isLate(row, now))
-      yield* endExecutionSteps(q, row, endingOf(row, "failed"), now, { reason: TOO_LONG, usage });
+      yield* endExecutionSteps(q, row, endingOf(row, "failed"), now, {
+        ...failure(TOOK_TOO_LONG),
+        usage,
+      });
     else {
       yield* endExecutionSteps(q, row, "done", now, rest);
       yield* wordsSteps(q, also, now);
@@ -713,7 +722,7 @@ export function* saveExecutionSteps(
   const good = { errors: 0, lost: 0 };
   if ("lookAt" in came) {
     if (isOver(row, now)) {
-      yield* endExecutionSteps(q, row, endingOf(row, "failed"), now, { reason: TOO_LONG });
+      yield* endExecutionSteps(q, row, endingOf(row, "failed"), now, failure(TOOK_TOO_LONG));
       return true;
     }
     const looksAt = untilEnd(row, came.lookAt);
@@ -730,8 +739,8 @@ export function* saveExecutionSteps(
   }
   if ("later" in came)
     return yield* waitSteps(q, job, row, came.later, { ...good, reason: storable(came.reason) });
-  if (came.again) return yield* tryAgainSteps(q, job, row, came.failed, now);
-  yield* endExecutionSteps(q, row, "failed", now, { reason: came.failed });
+  if (came.again) return yield* tryAgainSteps(q, job, row, came, now);
+  yield* endExecutionSteps(q, row, "failed", now, failure(came));
   return true;
 }
 
@@ -769,18 +778,18 @@ function* tryAgainSteps(
   q: Q,
   job: Job,
   row: Execution,
-  reason: string,
+  came: ExecutionFailed,
   now: number,
 ): Steps<boolean> {
   const errors = row.errors + 1;
   const { lost } = row;
   const next = now + (RETRY_MS[errors - 1] ?? 0);
   if (errors >= ERRORS || (row.changes && !looksOf(row)) || isOver(row, next)) {
-    const why = isOver(row, now) ? TOO_LONG : reason;
-    yield* endExecutionSteps(q, row, endingOf(row, "failed"), now, { errors, lost, reason: why });
+    const why = failure(isOver(row, now) ? TOOK_TOO_LONG : came);
+    yield* endExecutionSteps(q, row, endingOf(row, "failed"), now, { errors, lost, ...why });
     return true;
   }
-  if (!(yield* waitSteps(q, job, row, next, { errors, lost, reason: storable(reason) })))
+  if (!(yield* waitSteps(q, job, row, next, { errors, lost, reason: storable(came.failed) })))
     return false;
   yield* againSteps(q, row);
   return true;

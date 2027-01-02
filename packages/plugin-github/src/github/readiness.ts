@@ -4,6 +4,7 @@ import { journalCaught, githubCaller, countReadinessRead } from "../runtime";
 import { gitFailureReason, redact } from "../git";
 import { parse } from "yaml";
 import { z } from "zod";
+import { isIssueSourceRateLimit } from "../../../../src/plugins/api";
 import {
   acquireOperationToken,
   type GitHubCredentialInput,
@@ -481,7 +482,7 @@ async function readReadiness(input: ReadinessInput): Promise<Readiness> {
   } catch (error) {
     if (input.propagateError?.(error)) throw error;
     journalCaught(gitFailureReason(token, error), "readiness.readMergeReadiness.token", null);
-    if (error instanceof Error && LINEAR_WAIT.test(error.message))
+    if (isIssueSourceRateLimit(error))
       return {
         outcome: "pending",
         message: "Waiting for Linear's rate limit to reset before reading GitHub.",
@@ -532,8 +533,6 @@ export function headContains(
     return contains;
   });
 }
-
-const LINEAR_WAIT = /Linear GraphQL: RATELIMITED|Linear publication freshness is pending/;
 
 function mainCi(checks: readonly GitHubCheck[]): MainCi | undefined {
   if (checks.length === 0) return undefined;

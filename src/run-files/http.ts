@@ -1,5 +1,5 @@
 import { journalCaught } from "../journal";
-import { runnerFailureStatus } from "../runner-work";
+import { runnerFailureStatus, runnerRefusal } from "../runner-work";
 import { RUN_FILE_KINDS, type RunFileKind } from "./kinds";
 import { RunFileStorageError } from "./store";
 
@@ -41,7 +41,7 @@ export function createRunFileHttp(options: {
     } catch (error) {
       if (options.journal) journalCaught(error, options.journal, null);
       return Response.json(
-        { error: options.failure },
+        { error: options.failure, ...runnerRefusal(error) },
         {
           status: error instanceof RunFileStorageError ? 503 : runnerFailureStatus(error),
           headers: { "cache-control": "no-store" },

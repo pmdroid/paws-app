@@ -10,6 +10,7 @@ import {
   unique,
   uniqueIndex,
 } from "drizzle-orm/pg-core";
+import { RUNNER_TOOL_FAILURES } from "../../runner-protocol";
 import { jsonb } from "./types";
 import { workspace, workspaceUser } from "./workspace";
 
@@ -24,6 +25,9 @@ export const EXECUTION_STATES = [
   "unclear",
 ] as const;
 export type ExecutionState = (typeof EXECUTION_STATES)[number];
+
+export const EXECUTION_FAILURES = [...RUNNER_TOOL_FAILURES, "no_issue_vm"] as const;
+export type ExecutionFailure = (typeof EXECUTION_FAILURES)[number];
 
 /* Invariant: One thing to do, with who allowed it, its limits, what it cost and how it ended. It names no workflow,
  * item or machine. Its queue job `execution:<id>` is the only lease a control plane has on it.
@@ -61,6 +65,8 @@ export const execution = pgTable(
     /* Invariant: Holds `{value}`, so a result of null is still a result. An attempt that failed has its `stop` here. */
     result: jsonb(),
     reason: text(),
+    /* Invariant: Only for a failure that Paws shows in its own words. Everything else has just a reason. */
+    reasonCode: text("reason_code", { enum: EXECUTION_FAILURES }),
     usage: jsonb(),
     createdAt: bigint("created_at", { mode: "number" }).notNull(),
     endedAt: bigint("ended_at", { mode: "number" }),
@@ -80,6 +86,10 @@ export const execution = pgTable(
     check(
       "execution_check_state",
       sql`${table.state} IN ('waiting', 'working', 'away', 'stopping', 'done', 'failed', 'cancelled', 'unclear')`,
+    ),
+    check(
+      "execution_check_reason_code",
+      sql`${table.reasonCode} IS NULL OR ${table.reasonCode} IN ('timed_out', 'checksum', 'download', 'size_limit', 'configuration', 'history', 'https_destination', 'output_format', 'shared_runner', 'sandbox', 'no_issue_vm')`,
     ),
     check(
       "execution_check_away",

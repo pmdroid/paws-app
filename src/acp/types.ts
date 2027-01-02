@@ -48,7 +48,14 @@ export const FOLLOW_UP_INTERRUPTION = "follow_up";
 export type RunOutcome = StopReason | "timeout" | "error";
 
 export type AcpEvent =
-  | { type: "progress"; text: string; visible?: boolean; temporary?: true }
+  // Why: `sessionStart` marks the line with which Paws opens a session. An agent can write the same words.
+  | {
+      type: "progress";
+      text: string;
+      visible?: boolean;
+      temporary?: true;
+      sessionStart?: true;
+    }
   | {
       type: "auth_checked";
       role: AgentRole;
@@ -237,6 +244,8 @@ export interface RunAgentResult {
   handoverFailure?: "commit" | "snapshot" | "publication";
   failureReason?: RunnerResult["failureReason"];
   missingObjects?: { commit: string; objects: string[] };
+  attribution?: RunnerResult["attribution"];
+  toolFailure?: RunnerResult["toolFailure"];
   transcriptPath?: string;
   authRequired: boolean;
   errorMessage?: string;

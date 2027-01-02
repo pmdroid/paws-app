@@ -1,4 +1,5 @@
 import { asc, eq } from "drizzle-orm";
+import type { CloseoutHelpCause } from "../core";
 import { type Q, type Steps, type Db } from "./db";
 import { jsonText } from "./json-text";
 
@@ -12,6 +13,9 @@ export type CloseoutRecovery = {
   failedChecks: string[];
   retryBaseline: string[];
   summary: string;
+  cause?: CloseoutHelpCause | null;
+  // Invariant: The commit that a rewritten branch ends at, and only then.
+  causeCommit?: string | null;
   answer: string | null;
   answeredBy: string | null;
 };
@@ -50,6 +54,8 @@ export function* listCloseoutRecoveriesSteps(q: Q, itemId: string): Steps<Closeo
         failedChecks: jsonText(recovery.failedChecks),
         retryBaseline: jsonText(recovery.retryBaseline),
         summary: recovery.summary,
+        cause: recovery.cause,
+        causeCommit: recovery.causeCommit,
         answer: asked.answer,
         answeredBy: asked.answeredBy,
       })

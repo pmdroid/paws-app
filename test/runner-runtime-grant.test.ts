@@ -22,7 +22,13 @@ import {
 } from "../src/runner-answers";
 import { waitFor } from "./wait-for";
 import { openRunnerRuntime } from "../src/runner-runtime";
-import type { RunnerCommand, RunnerResult } from "../src/runner-protocol";
+import {
+  RunnerGrantExpired,
+  RunnerWorkFencedError,
+  type RunnerCommand,
+  type RunnerResult,
+} from "../src/runner-protocol";
+import { transcriptRefusal, workRefusal } from "./paws-refusal";
 
 const GRANT_MS = 60_000;
 
@@ -138,28 +144,25 @@ async function fixture(input: {
   const calls = { handOver: 0, transcript: 0, finish: 0 };
   const posted: RunnerResult[] = [];
   const handOvers: string[] = [];
+  const reported: string[] = [];
   const bundles = acceptedBundles();
-  const refuseInTransit = (endpoint: keyof InTransit) => {
+  const refuseInTransit = async (endpoint: keyof InTransit) => {
     if (input.inTransit?.[endpoint]?.includes(++calls[endpoint]))
-      throw new RunnerRequestError(403, "POST", endpoint, 1, "Runner grant expired.");
-  };
-  const expired = (token: string) => (grants.get(token) ?? 0) <= wall;
-  const refuseExpired = (token: string, path: string) => {
-    if (expired(token))
-      throw new RunnerRequestError(
-        403,
-        "POST",
-        path,
-        1,
-        "Runner work request is denied or invalid.",
+      throw await (endpoint === "handOver" ? workRefusal : transcriptRefusal)(
+        new RunnerGrantExpired(),
       );
   };
-  const handingOver = (step: string, token: string) => {
+  const expired = (token: string) => (grants.get(token) ?? 0) <= wall;
+  const refuseExpired = async (token: string, path: string) => {
+    if (expired(token)) throw await workRefusal(new RunnerGrantExpired(), path);
+  };
+  const handingOver = async (step: string, token: string) => {
     if (offline) throw new RunnerRequestError(503, "POST", step, 1);
     handOvers.push(step);
-    if (input.fenceHandOver) throw new RunnerRequestError(409, "POST", step, 1, "fenced");
-    refuseInTransit("handOver");
-    refuseExpired(token, step);
+    if (input.fenceHandOver)
+      throw await workRefusal(new RunnerWorkFencedError("The run is fenced"), step);
+    await refuseInTransit("handOver");
+    await refuseExpired(token, step);
   };
   const runtime = await openRunnerRuntime({
     root,
@@ -170,7 +173,7 @@ async function fixture(input: {
     agentRoot,
     now: () => wall,
     monotonic: () => wall,
-    onError: () => {},
+    onError: (error) => reported.push(error.message),
     async networkGit(request) {
       if (request.operation === "clone")
         git(["clone", "-q", "--bare", join(root, "origin.git"), request.dest!], request.cwd);
@@ -220,23 +223,17 @@ async function fixture(input: {
       async sendEvent(event, token) {
         const preparing = event.event.type === "progress" && event.event.preparation;
         if (!preparing && input.refuse === "fenced")
-          throw new RunnerRequestError(409, "POST", "/v1/events", 1, "Runner work is fenced.");
+          throw await workRefusal(new RunnerWorkFencedError("The run is fenced"), "/v1/events");
         if (!preparing && input.refuse === "expired-once" && !refusedOnce) {
           refusedOnce = true;
-          throw new RunnerRequestError(
-            403,
-            "POST",
-            "/v1/events",
-            1,
-            "Runner work request is denied or invalid.",
-          );
+          throw await workRefusal(new RunnerGrantExpired(), "/v1/events");
         }
-        refuseExpired(token, "/v1/events");
+        await refuseExpired(token, "/v1/events");
         sent.push({ type: preparing ? "preparation" : event.event.type, token });
         return { duplicate: false };
       },
       async answers(_runId, _generation, _after, token) {
-        refuseExpired(token, "/v1/runs/run/answers");
+        await refuseExpired(token, "/v1/runs/run/answers");
         return { answers: [] };
       },
       async postResult(_runId, _generation, result) {
@@ -244,15 +241,15 @@ async function fixture(input: {
         return { duplicate: false };
       },
       async uploadBundle(owner, chunk, token) {
-        handingOver("upload", token);
+        await handingOver("upload", token);
         return bundles.uploadBundle(owner, chunk);
       },
       async finishBundle(owner, finish, token) {
-        handingOver("finish", token);
+        await handingOver("finish", token);
         return bundles.finishBundle(owner, finish);
       },
       async bundlePublication(owner, id, token) {
-        handingOver("publication", token);
+        await handingOver("publication", token);
         wall += input.publishMs ?? 0;
         return bundles.bundlePublication(owner, id);
       },
@@ -262,17 +259,17 @@ async function fixture(input: {
         grant: async () => "grant",
       }),
       async uploadArtifact(_runId, _chunk, token) {
-        refuseExpired(token, "/v1/runs/run/artifacts");
+        await refuseExpired(token, "/v1/runs/run/artifacts");
         chunks.push(token);
         wall += input.chunkMs ?? 0;
         return { ok: true };
       },
       async uploadTranscript(_runId, chunk) {
-        refuseInTransit("transcript");
+        await refuseInTransit("transcript");
         return { offset: chunk.offset, duplicate: false };
       },
       async finishTranscript() {
-        refuseInTransit("finish");
+        await refuseInTransit("finish");
         return { uri: "transcript" };
       },
     },
@@ -290,6 +287,7 @@ async function fixture(input: {
     posted,
     calls,
     handOvers,
+    reported,
     checkpointSha,
     preserving: () => preserving,
     offline(value: boolean) {
@@ -651,6 +649,33 @@ linuxOnly(
         "publication",
       ]);
       expect(f.calls).toEqual({ handOver: 6, transcript: 2, finish: 2 });
+    } finally {
+      await f.cleanup();
+    }
+  },
+  30_000,
+);
+
+linuxOnly(
+  "a transcript upload whose permission Paws calls expired gets a new one, and is reported when that one is expired too",
+  async () => {
+    const f = await fixture({ inTransit: { transcript: [1], finish: [1, 2] } });
+    try {
+      f.progress("Working on the acme widgets");
+      f.agentExited();
+      await f.tick();
+      f.advance(600_000);
+      await f.settleUntil("preservation started", f.preserving);
+      f.advance(240_000);
+      await f.settleUntil("the refusal is reported", () =>
+        f.reported.some((line) => line.includes("Delivery grant expired")),
+      );
+      expect(f.calls).toEqual({ handOver: 0, transcript: 2, finish: 2 });
+      expect(f.posted).toHaveLength(0);
+      f.advance(60_000);
+      await f.settleUntil("failure delivered", () => f.posted.length > 0);
+      expect(f.calls.finish).toBe(3);
+      expect(f.posted[0]).toMatchObject({ failureReason: "worker_stalled" });
     } finally {
       await f.cleanup();
     }

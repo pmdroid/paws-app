@@ -105,6 +105,8 @@ import {
   type Severity,
   type TestResources,
   type TestSelect,
+  type BlockReason,
+  blockReason,
 } from "./types";
 
 export const FETCH_TIMEOUT_MS = 120_000;
@@ -209,14 +211,16 @@ export type PrepareReviewInput = {
   policyCommit?: string;
 };
 
-export type AddReviewResult = { ok: true; record: ReviewRecord } | { ok: false; message: string };
+export type AddReviewResult =
+  | { ok: true; record: ReviewRecord }
+  | ({ ok: false; message: string } & BlockReason);
 
 /* Invariant: The reviewer works between the two, also for hours and on another control plane. `record` judges again
  * whether the review still counts.
  */
 export type PreparedReview =
   | { ok: true; request: ReviewRequest; record(reviewed: ReviewResult): Promise<AddReviewResult> }
-  | { ok: false; message: string };
+  | ({ ok: false; message: string } & BlockReason);
 
 export function createGitReader(
   options: { env?: NodeJS.ProcessEnv; fetchTimeoutMs?: number; remoteTimeoutMs?: number } = {},
@@ -363,8 +367,7 @@ export async function changedRepositoryConfigError(
   if (Number(size) > ROOT_FILE_MAX_BYTES)
     return `${path} is larger than ${ROOT_FILE_MAX_BYTES} bytes`;
   const read = await filled(input, () => loadFileAt(input, head, path));
-  if (!read.ok && (read.kind === "unavailable" || read.message === `could not read ${path}`))
-    throw unreadable(read.retryAfterMs);
+  if (!read.ok && (read.kind === "unavailable" || read.unread)) throw unreadable(read.retryAfterMs);
   if (!read.ok) return read.message;
   if (read.bytes === null) return undefined;
   const text = decodeUtf8(read.bytes);
@@ -1252,6 +1255,7 @@ export async function run(input: RunRequest): Promise<DecisionDocument> {
         base: resolved.base,
         head: resolved.head,
         evidenceError: resolved.message,
+        ...blockReason(resolved),
       }),
       input.trust,
     );
@@ -1356,7 +1360,7 @@ export async function prepareReview(input: PrepareReviewInput): Promise<Prepared
     gitReader,
     input.policyCommit,
   );
-  if (!loaded.ok) return { ok: false, message: loaded.message };
+  if (!loaded.ok) return { ok: false, message: loaded.message, ...blockReason(loaded) };
   if (loaded.policy.source === "none" || loaded.policy.digest === null) {
     return { ok: false, message: "no closeout policy" };
   }
@@ -1368,7 +1372,7 @@ export async function prepareReview(input: PrepareReviewInput): Promise<Prepared
   const candidate = withTask(input.candidate, input.task);
   const env = scrubCommandEnv(input.env);
   const resolved = await resolvePair(input.repo, input.base, input.head, env);
-  if (!resolved.ok) return { ok: false, message: resolved.message };
+  if (!resolved.ok) return { ok: false, message: resolved.message, ...blockReason(resolved) };
   const evidenceDir = input.evidenceDir ?? join(input.repo, ".closeout");
   const preflight = await finish(
     input,
@@ -1586,6 +1590,7 @@ async function judge(
         base: resolved.base,
         head: resolved.head,
         evidenceError: resolved.message,
+        ...blockReason(resolved),
       }),
       input.trust,
     );
@@ -1794,9 +1799,9 @@ export async function trustedMergeResultPolicyError(
 
 async function policyLoadError(
   input: { repo: string; head: string; env?: NodeJS.ProcessEnv },
-  loaded: { message: string; unread?: true },
-): Promise<Pick<EvaluateRequest, "policyLoadError" | "policyUnread">> {
-  const unfixed = { policyLoadError: loaded.message };
+  loaded: { message: string; unread?: true } & BlockReason,
+): Promise<Pick<EvaluateRequest, "policyLoadError" | "policyUnread" | keyof BlockReason>> {
+  const unfixed = { policyLoadError: loaded.message, ...blockReason(loaded) };
   if (loaded.unread) return { ...unfixed, policyUnread: true };
   const head = await resolveRev(input.repo, input.head, scrubCommandEnv(input.env));
   if (head === null) return unfixed;
@@ -1804,6 +1809,7 @@ async function policyLoadError(
   const candidate = await filled(reader, () => loadCommitPolicy(reader, head));
   if (!candidate.ok || candidate.policy === null) return unfixed;
   return {
+    ...unfixed,
     policyLoadError: `main's ${PUBLIC_POLICY_PATH} is invalid (${loaded.message}); this branch fixes it, and Closeout can run once it merges`,
   };
 }
@@ -1865,6 +1871,7 @@ function requestOf(
   if (extra.evidenceError !== undefined) request.evidenceError = extra.evidenceError;
   if (extra.policyLoadError !== undefined) request.policyLoadError = extra.policyLoadError;
   if (extra.policyUnread) request.policyUnread = true;
+  Object.assign(request, blockReason(extra));
   if (extra.candidatePolicyError !== undefined)
     request.candidatePolicyError = extra.candidatePolicyError;
   if (extra.published !== undefined) request.published = extra.published;
@@ -1902,7 +1909,7 @@ export const COMMIT_LOOKUP_UNREACHABLE = "GitHub could not be reached; retry Clo
 
 type RevLookup =
   | { sha: string }
-  | { sha: null; local: string; github: string; repository?: string };
+  | { sha: null; local: string; github: string; repository?: string; unreachable?: true };
 
 async function lookupRev(
   repo: string,
@@ -1919,6 +1926,7 @@ async function lookupRev(
     local: existsSync(repo) ? "not found" : "no mirror",
     github: missed ? missed.outcome : "not used",
     ...(missed?.repository ? { repository: missed.repository } : {}),
+    ...(missed?.unreachable ? { unreachable: true } : {}),
   };
 }
 
@@ -1932,6 +1940,7 @@ async function resolveRev(
 
 function unresolvedMessage(
   misses: { side: "base" | "head"; rev: string; lookup: Exclude<RevLookup, { sha: string }> }[],
+  unreachable: boolean,
 ): string {
   const sides = misses.map(({ side }) => side).join(" and ");
   const commits = misses.map(({ rev }) => `${rev.slice(0, 12)}…`).join(" and ");
@@ -1943,10 +1952,9 @@ function unresolvedMessage(
         `${misses.length > 1 ? `${side}: ` : ""}local git (${lookup.local}), GitHub (${lookup.github})`,
     )
     .join("; ");
-  const outcomes = misses.map(({ lookup }) => lookup.github);
-  const cause = outcomes.some((outcome) => outcome.startsWith("error"))
+  const cause = unreachable
     ? COMMIT_LOOKUP_UNREACHABLE
-    : outcomes.includes("not found")
+    : misses.some(({ lookup }) => lookup.github === "not found")
       ? "The agent's commit may not be pushed, or the branch was force-pushed."
       : "Paws has no GitHub access for this repository.";
   return [
@@ -1963,7 +1971,7 @@ async function resolvePair(
   env: Record<string, string>,
 ): Promise<
   | { ok: true; base: string; head: string }
-  | { ok: false; base: string; head: string; message: string }
+  | { ok: false; base: string; head: string; message: string; hostUnreachable?: true }
 > {
   const base = await lookupRev(repo, baseRev, env);
   const head = await lookupRev(repo, headRev, env);
@@ -1972,11 +1980,13 @@ async function resolvePair(
       ...(base.sha === null ? [{ side: "base" as const, rev: baseRev, lookup: base }] : []),
       ...(head.sha === null ? [{ side: "head" as const, rev: headRev, lookup: head }] : []),
     ];
+    const unreachable = misses.some(({ lookup }) => lookup.unreachable);
     return {
       ok: false,
       base: base.sha ?? "",
       head: head.sha ?? "",
-      message: unresolvedMessage(misses),
+      message: unresolvedMessage(misses, unreachable),
+      ...(unreachable ? { hostUnreachable: true } : {}),
     };
   }
   return { ok: true, base: base.sha, head: head.sha };

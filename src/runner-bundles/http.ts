@@ -1,6 +1,6 @@
 import { journalCaught } from "../journal";
 import { createRunFileHttp, RunFileStorageError, runFileToken } from "../run-files";
-import { runnerFailureStatus } from "../runner-protocol";
+import { runnerFailureStatus, runnerRefusal } from "../runner-protocol";
 import type { RunBundleAccess, RunBundles } from "./store";
 
 const PUBLICATION = /^\/v1\/(runs|repository-commands)\/([^/]+)\/bundles\/([^/]+)\/publication$/;
@@ -36,7 +36,7 @@ export function createRunBundlesHttp(bundles: RunBundles) {
     } catch (error) {
       journalCaught(error, JOURNAL, null);
       const status = error instanceof RunFileStorageError ? 503 : runnerFailureStatus(error);
-      return Response.json({ error: FAILURE }, { status, headers });
+      return Response.json({ error: FAILURE, ...runnerRefusal(error) }, { status, headers });
     }
   };
 }

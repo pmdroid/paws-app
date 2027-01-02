@@ -3,7 +3,11 @@ import { journalCaught } from "../journal";
 import { readBoundedJson } from "../webhook-body";
 import { z } from "zod";
 import { RunnerWorkFencedError, type RunnerWork } from "../runner-work";
-import { RUNNER_HELPER_REPOSITORIES, RunnerRepositoryIdSchema } from "../runner-protocol";
+import {
+  RUNNER_HELPER_REPOSITORIES,
+  RunnerRepositoryIdSchema,
+  runnerRefusal,
+} from "../runner-protocol";
 import { runnerGrantToken } from "./grant";
 
 export { createCodeHostReadHttp } from "./agent-read";
@@ -19,9 +23,9 @@ export const RunnerAddedRepositorySchema = z.strictObject({
 });
 const idSchema = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/);
 
-function denied() {
+function denied(error?: unknown) {
   return Response.json(
-    { error: "Runner repository access is denied." },
+    { error: "Runner repository access is denied.", ...runnerRefusal(error) },
     { status: 403, headers: { "cache-control": "no-store" } },
   );
 }
@@ -143,7 +147,7 @@ export function createRunnerRepositoryAccess(options: {
           { error: "Runner work is fenced.", code: "fenced" },
           { status: 409, headers: { "cache-control": "no-store" } },
         );
-      return denied();
+      return denied(error);
     }
   };
 }

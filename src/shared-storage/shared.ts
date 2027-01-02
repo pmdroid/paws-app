@@ -7,6 +7,7 @@ import {
   refreshStoredSecrets,
   saveSecret,
   storedSecrets,
+  UndecryptableSecretError,
 } from "../credentials";
 import {
   createS3RunFileObjects,
@@ -65,10 +66,6 @@ export function requireSharedSettings(source: EnvSource, databaseUrl: string | n
     );
 }
 
-function undecryptable(error: unknown): boolean {
-  return error instanceof Error && error.message.startsWith("Could not decrypt Paws credentials");
-}
-
 export async function verifySharedKey(secretsDir: string): Promise<void> {
   const mismatch = new SharedStorageError(
     `PAWS_SECRET_KEY does not decrypt the secrets in the database: they were written with a different key. Start every instance with the key the deployment already uses; do not reset the database. ${RETAIN_KEY}`,
@@ -78,7 +75,7 @@ export async function verifySharedKey(secretsDir: string): Promise<void> {
     try {
       return readSecretFile(join(secretsDir, name));
     } catch (error) {
-      if (undecryptable(error)) throw mismatch;
+      if (error instanceof UndecryptableSecretError) throw mismatch;
       throw error;
     }
   };

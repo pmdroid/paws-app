@@ -524,7 +524,7 @@ describePglite((connect) => {
     s.fake.failRefresh();
     const refused = await s.ask("one", one.input);
     expect(refused?.status).toBe(409);
-    expect(await refused!.json()).toEqual({ error: SIGN_IN_REFUSED });
+    expect(await refused!.json()).toEqual({ error: SIGN_IN_REFUSED, code: "sign_in_refused" });
     s.fake.failRefresh(false);
     s.advance(60_000);
     expect(await one.ask()).toMatchObject({ state: "ready", version: 3 });
@@ -570,7 +570,7 @@ describePglite((connect) => {
     s.advance(HOUR);
     const refused = await s.ask("one", { ...one.input, afterVersion: 1 });
     expect(refused?.status).toBe(409);
-    expect(await refused!.json()).toEqual({ error: SIGN_IN_REFUSED });
+    expect(await refused!.json()).toEqual({ error: SIGN_IN_REFUSED, code: "sign_in_refused" });
     await expect(two.ask()).rejects.toThrow();
     // Why: A sign-in check still goes out, and its result says that the account has no sign-in.
     expect((await one.poll()).map((sent) => sent.credential)).toEqual([undefined]);

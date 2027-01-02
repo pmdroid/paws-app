@@ -86,6 +86,8 @@ export type RepositoryConfig = import("../closeout-spec").PolicyReadError &
     mainCommit?: string;
     missing?: true;
     error?: string;
+    // Why: The key that the schema refused, so that nobody has to look for it in `error`.
+    setting?: string;
     /* Why: Paws tried to install the plugins that the file names, and this stopped it. */
     installProblem?: string;
   };
@@ -232,7 +234,10 @@ export function parseRepositoryConfig(
     typeof value.description === "string"
   )
     value.description = value.description.trim();
-  if (!validate(value)) return invalidRepositoryConfig(schemaMessage(validate.errors?.[0]));
+  if (!validate(value)) {
+    const refused = validate.errors?.[0];
+    return invalidRepositoryConfig(schemaMessage(refused), schemaKey(refused));
+  }
   if (value.secrets?.default_for?.includes("agent"))
     return invalidRepositoryConfig("Choose the agent target explicitly for each secret.");
   if (value.preview && !livePreviewFor(value))
@@ -319,8 +324,18 @@ export function ruleFileChoice(text: string): string | null {
   return JSON.stringify(Object.entries(file.merge?.ruleFiles ?? {}).sort());
 }
 
-export function invalidRepositoryConfig(reason: string): RepositoryConfig {
-  return { vm: { packages: [] }, error: `\`${REPOSITORY_CONFIG_PATH}\` is invalid: ${reason}` };
+export function invalidRepositoryConfig(reason: string, setting?: string): RepositoryConfig {
+  return {
+    vm: { packages: [] },
+    error: `\`${REPOSITORY_CONFIG_PATH}\` is invalid: ${reason}`,
+    ...(setting === undefined ? {} : { setting }),
+  };
+}
+
+function schemaKey(error: ErrorObject | undefined): string | undefined {
+  if (error?.keyword === "additionalProperties") return String(error.params.additionalProperty);
+  if (error?.keyword === "required") return String(error.params.missingProperty);
+  return error?.instancePath.split("/").findLast((part) => part !== "" && !/^\d+$/.test(part));
 }
 
 function schemaMessage(error: ErrorObject | undefined): string {

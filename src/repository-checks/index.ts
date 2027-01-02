@@ -6,6 +6,7 @@ import {
   policyChecks,
   PolicyReadUnavailable,
   type PolicyCheck,
+  type PolicyChecks,
 } from "../closeout-spec";
 import type { CheckView, RepositoryChecksView } from "../dashboard";
 import { effectivePolicy } from "./effective";
@@ -19,7 +20,11 @@ import {
 } from "../db";
 import { journalCaught } from "../journal";
 import { closeoutRouteFor } from "../loop";
-import type { RepositoryConfig, RepositoryRoute } from "../repository-config";
+import {
+  REPOSITORY_CONFIG_PATH,
+  type RepositoryConfig,
+  type RepositoryRoute,
+} from "../repository-config";
 import type { WorkspacePrincipal } from "../workspace";
 
 type CheckPlugin = Omit<NonNullable<CheckView["plugin"]>, "id">;
@@ -39,6 +44,27 @@ function changedPaths(values: readonly string[]): string[] | null {
     !/[\p{Cc}\\]/u.test(path) &&
     path.split("/").every((part) => part !== "" && part !== "." && part !== "..");
   return paths.length <= PATHS && paths.every(valid) ? paths : null;
+}
+
+function problemOf(
+  config: RepositoryConfig,
+  policy: PolicyChecks,
+  detailed: boolean,
+): Pick<RepositoryChecksView, "error" | "problem"> | undefined {
+  const file = REPOSITORY_CONFIG_PATH;
+  if (config.missing && detailed)
+    return {
+      error: ".agents/paws.yaml is missing. Add it on the trusted branch before starting work.",
+      problem: { file, kind: "missing" },
+    };
+  if (!config.missing && config.error !== undefined) {
+    const setting = config.setting === undefined ? {} : { setting: config.setting };
+    return { error: config.error, problem: { file, kind: "invalid", ...setting } };
+  }
+  if (policy.error !== undefined) return { error: policy.error, problem: policy.problem };
+  if (config.installProblem !== undefined)
+    return { error: config.installProblem, problem: { file, kind: "install" } };
+  return undefined;
 }
 
 export function createRepositoryChecksHandler(options: {
@@ -73,21 +99,16 @@ export function createRepositoryChecksHandler(options: {
       paths.length > 0 ? { paths, ...(route ? { route } : {}) } : undefined,
     );
     const mode = config.rulecheck?.mode ?? "shadow";
-    const configError = config.missing
-      ? detailed
-        ? ".agents/paws.yaml is missing. Add it on the trusted branch before starting work."
-        : undefined
-      : config.error;
-    const error = configError ?? policy.error ?? config.installProblem;
+    const found = problemOf(config, policy, detailed);
     return {
       repository,
       mainCommit: config.mainCommit,
       policyDigest: policy.digest,
       ...(folder ? { folder: { name: folder.name, branch: folder.branch } } : {}),
-      ...(detailed && error === undefined
+      ...(detailed && found === undefined
         ? { policy: effectivePolicy(config, policy, !!folder) }
         : {}),
-      ...(error === undefined ? {} : { error }),
+      ...found,
       checks: await Promise.all(
         policy.checks.map(async ({ stage, ...check }) =>
           stage === undefined

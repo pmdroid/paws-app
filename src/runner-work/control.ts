@@ -143,6 +143,7 @@ import {
   RunnerHealthResultSchema,
   runnerCommandAccount,
   RUNNER_CHECKPOINT_LIMIT_MS,
+  RunnerGrantExpired,
 } from "../runner-protocol";
 import { workspaceSecret, workspaceTokenHash } from "../workspace";
 import { findOpenQuestionSteps } from "../questions";
@@ -423,7 +424,7 @@ export function createRunnerWork(options: {
         at,
       ))
     )
-      throw new Error("Run grant is invalid or expired.");
+      throw new RunnerGrantExpired();
     return work;
   }
   function* providerSteps(

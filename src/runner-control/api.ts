@@ -317,7 +317,7 @@ function identityRefusal(revoked: boolean): Response {
   return Response.json(
     revoked
       ? { error: RUNNER_REVOKED_FENCED, code: "fenced" }
-      : { error: RUNNER_IDENTITY_REJECTED },
+      : { error: RUNNER_IDENTITY_REJECTED, code: "identity_rejected" },
     { status: 403, headers: { "cache-control": "no-store", connection: "close" } },
   );
 }

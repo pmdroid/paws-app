@@ -404,6 +404,7 @@ export interface StatusActivity {
 export interface TranscriptEntry extends StatusActivity {
   pawsUpdate?: boolean;
   session: number;
+  turnEnded?: true;
 }
 
 export interface StatusRun {

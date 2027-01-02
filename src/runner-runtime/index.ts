@@ -25,8 +25,10 @@ import {
   RestorableAgentSchema,
 } from "../agent-sessions";
 import {
+  AgentSignInError,
   RunnerRequestError,
   isTemporaryFailure,
+  type AgentSignInCode,
   type CodeHostRelay,
   type GitRelay,
   type RunnerDaemon,
@@ -64,7 +66,6 @@ import {
 import {
   externalProvider,
   runnerCommandAccount,
-  SIGN_IN_REFUSED,
   SIGN_IN_RETRY,
   creditedLeaseUntil,
   executionAuthorityUntil,
@@ -184,6 +185,7 @@ type Active = {
     notify: boolean;
     recover?: boolean;
     failureReason?: FailureReason;
+    known?: Known;
   };
   restoring?: Promise<void>;
   abort: AbortController;
@@ -235,12 +237,13 @@ const SessionMetadataSchema = AgentSessionFinishSchema.omit({
   agentVersion: true,
 }).extend({ agent: RestorableAgentSchema });
 const SESSION_UPLOAD_TRIES = 5;
-const signInFailure = (error: unknown) =>
-  error instanceof Error && error.message === SIGN_IN_REFUSED ? SIGN_IN_REFUSED : SIGN_IN_RETRY;
+/* Why: What the runner knows about a failure beside its message. */
+type Known = { signIn?: AgentSignInCode } & Pick<RunnerResult, "attribution">;
+const signInOf = (error: unknown): Known =>
+  error instanceof AgentSignInError ? { signIn: error.code } : {};
 const LEASE_PASSED = "lease deadline passed";
 const fencedRefusal = (error: unknown): error is RunnerRequestError =>
-  error instanceof RunnerRequestError &&
-  (error.status === 409 || (error.status === 403 && /\bfenced\b/i.test(error.reason ?? "")));
+  error instanceof RunnerRequestError && (error.status === 409 || error.code === "fenced");
 const permanentRefusal = (error: unknown): error is RunnerRequestError =>
   error instanceof RunnerRequestError &&
   error.status >= 400 &&
@@ -644,7 +647,7 @@ export async function openRunnerRuntime(options: {
     entry: Active,
     result: RunnerResult,
     earlier: HandOver | undefined,
-  ): Promise<{ head: string } | { failure: string }> {
+  ): Promise<{ head: string } | ({ failure: string } & Known)> {
     const { id, command } = entry.execution;
     const { candidateSha, reviewText: _r, missingObjects: _m, ...outcome } = result;
     if (command.type !== "run" || !candidateSha) throw new Error("Unsafe candidate handoff");
@@ -674,7 +677,10 @@ export async function openRunnerRuntime(options: {
       const answer = await publicationAnswer(channel, next.receiptId!);
       if (answer!.state === "published") return { head: answer!.head };
       if (answer!.state === "refused")
-        return { failure: `Paws refused to publish the candidate: ${answer!.message}` };
+        return {
+          failure: `Paws refused to publish the candidate: ${answer!.message}`,
+          attribution: answer!.attribution,
+        };
       const onto = answer!.head;
       if (!onto) return { failure: "the branch of the candidate no longer exists" };
       if (sequence >= CANDIDATE_REBASES)
@@ -870,6 +876,7 @@ export async function openRunnerRuntime(options: {
     notify = false,
     recover = false,
     failureReason?: FailureReason,
+    known: Known = {},
   ) {
     const first = !entry.abort.signal.aborted;
     entry.abort.abort();
@@ -885,7 +892,7 @@ export async function openRunnerRuntime(options: {
           `Runner interrupted execution ${entry.execution.id} for run ${entry.execution.command.runId}: ${reason}`,
         ),
       );
-    entry.interruption ??= { reason, notify, recover, failureReason };
+    entry.interruption ??= { reason, notify, recover, failureReason, known };
     entry.cleanupSince ??= monotonic();
     journal.phase(entry.execution.id, "cleaning");
     entry.execution.phase = "cleaning";
@@ -911,7 +918,8 @@ export async function openRunnerRuntime(options: {
             `Runner kept the finished turn of execution ${entry.execution.id} for run ${entry.execution.command.runId} without delivering it: ${intent.reason}`,
           ),
         );
-      } else if (intent.notify) await fail(entry.execution, intent.reason, intent.failureReason);
+      } else if (intent.notify)
+        await fail(entry.execution, intent.reason, intent.failureReason, intent.known);
       journal.phase(entry.execution.id, "interrupted");
       entry.execution.phase = "interrupted";
       entry.teardownConfirmed = true;
@@ -921,13 +929,18 @@ export async function openRunnerRuntime(options: {
     });
     await entry.stopped;
   }
-  async function fail(execution: Execution, reason: string, failureReason?: FailureReason) {
+  async function fail(
+    execution: Execution,
+    reason: string,
+    failureReason?: FailureReason,
+    { signIn, attribution }: Known = {},
+  ) {
     const { command } = execution;
     if (journal.hasResult(execution.id)) return deliverResult(execution);
     if (command.type !== "run" && command.type !== "review" && command.type !== "checks") return;
-    const authRequired = command.type !== "checks" && reason === SIGN_IN_REFUSED;
+    const authRequired = command.type !== "checks" && signIn === "sign_in_refused";
     const tail = (
-      failureReason === "preparation_failed" || authRequired || reason === SIGN_IN_RETRY
+      failureReason === "preparation_failed" || authRequired || signIn === "sign_in_retry"
         ? ""
         : (broker.log?.(execution.id) ?? "")
     )
@@ -967,6 +980,7 @@ export async function openRunnerRuntime(options: {
           ),
         ...(candidateSha ? { candidateSha } : {}),
         ...(failureReason ? { failureReason } : {}),
+        ...(attribution ? { attribution } : {}),
       }),
       true,
     );
@@ -1090,11 +1104,9 @@ export async function openRunnerRuntime(options: {
           return value;
         } catch (error) {
           if (!(error instanceof RunnerRequestError) || error.status !== 403) throw error;
-          const grantExpired =
-            now() >= credential!.expiresAt || /grant.*(invalid|expired)/i.test(error.reason ?? "");
           credential = undefined;
           if (attempt) {
-            if (grantExpired) throw new RemoteFailure("Delivery grant expired");
+            if (error.code === "grant_expired") throw new RemoteFailure("Delivery grant expired");
             throw error;
           }
         }
@@ -1303,8 +1315,7 @@ export async function openRunnerRuntime(options: {
       if (
         !(error instanceof RunnerRequestError) ||
         error.status >= 500 ||
-        [408, 429].includes(error.status) ||
-        /grant.*(invalid|expired)/i.test(error.reason ?? "")
+        [408, 429].includes(error.status)
       )
         throw error;
     }
@@ -1642,7 +1653,10 @@ export async function openRunnerRuntime(options: {
                   // Why: A built-in agent can still finish with the sign-in that it has.
                   if (!externalProvider(command)) throw error;
                   if (!entry.abort.signal.aborted && entry.execution.phase === "running")
-                    await interrupt(entry, (error as Error).message, true);
+                    await interrupt(
+                      ...([entry, (error as Error).message, true, false, undefined] as const),
+                      signInOf(error),
+                    );
                 })
                 .catch(journalRejection("runner-runtime.pulse.signIn", report, command.itemId));
             accountWork(entry);
@@ -1737,17 +1751,17 @@ export async function openRunnerRuntime(options: {
   async function prepareCredentials(command: Execution["command"]) {
     if (!externalProvider(command) && !runnerCommandAccount(command)) return;
     if (!options.daemon.prepareCredentials) {
-      if (externalProvider(command)) throw new Error(SIGN_IN_RETRY);
+      if (externalProvider(command)) throw new AgentSignInError("sign_in_retry");
       return;
     }
     await options.daemon.prepareCredentials(command.id).catch((error: unknown) => {
       const cause = error instanceof Error ? error.cause : undefined;
       // Why: Paws answers with this reason when the provider can't renew the sign-in now. Paws tries the work again later, so the turn doesn't hold its VM until then.
-      const provider = cause instanceof RunnerRequestError && cause.reason === SIGN_IN_RETRY;
+      const provider = cause instanceof RunnerRequestError && cause.code === "sign_in_retry";
       if (!provider && isTemporaryFailure(cause)) throw new RemoteFailure(SIGN_IN_RETRY, { cause });
       // Security: An error from a plugin's sign-in can hold the sign-in itself.
-      throw new Error(
-        signInFailure(error),
+      throw new AgentSignInError(
+        error instanceof AgentSignInError ? error.code : "sign_in_retry",
         externalProvider(command) ? undefined : { cause: error },
       );
     });
@@ -1889,7 +1903,7 @@ export async function openRunnerRuntime(options: {
       } else if (preparingRepository) {
         preparationFailed(entry, reason);
       } else {
-        void interrupt(entry, reason, true).catch(
+        void interrupt(entry, reason, true, false, undefined, signInOf(error)).catch(
           journalRejection(
             "runner-runtime.launch.interrupt",
             report,
@@ -2321,7 +2335,10 @@ export async function openRunnerRuntime(options: {
       if (entry.execution.command.type !== "run" || result.cancelled || !result.agentExited)
         throw new Error("Unsafe runner candidate result");
       const published = await publishCandidate(entry, result, publication.handOver);
-      if ("failure" in published) return void (await interrupt(entry, published.failure, true));
+      if ("failure" in published) {
+        const { failure, attribution } = published;
+        return void (await interrupt(entry, failure, true, false, undefined, { attribution }));
+      }
       result.candidateSha = published.head;
       journal.published(entry.execution.id, published.head);
     }
