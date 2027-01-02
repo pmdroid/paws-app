@@ -192,7 +192,7 @@ export default {
               : [],
             repository: {
               kind: "repository",
-              source: { name: repository, read: () => ({ packages: [] }) },
+              source: { name: repository, read: () => ({ providers: ["exe-dev"], packages: [] }) },
             },
           });
         },
@@ -418,7 +418,7 @@ export default {
         "With no provider the item waits with the reason and no VM",
         (await vms("disabled")).length === 0 &&
           (await wait("disabled")) &&
-          disabledHold?.blockers[0]?.includes("no VM host or cloud provider is set up") === true,
+          disabledHold?.blockers[0]?.includes("allows only exe.dev. exe.dev has no key") === true,
         { disabledHold, journal: journal.filter((line) => line.includes("item=disabled ")) },
       );
       await applyWorkItemEvent(store, "disabled", "cancel");

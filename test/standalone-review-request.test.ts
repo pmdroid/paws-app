@@ -42,7 +42,11 @@ beforeAll(async () => {
   root = realpathSync(mkdtempSync(join(tmpdir(), "paws-review-request-")));
   ({ db: store, close } = await tempStore());
   await openLocalWorkspace(store, { ...actor, now: 1 });
-  folders = createLocalRepositories({ store, root: join(root, "copies") });
+  folders = createLocalRepositories({
+    store,
+    root: join(root, "copies"),
+    vmProviders: async () => ["host"],
+  });
   restore = setJournalSink((line) => printed.push(line));
 });
 afterEach(() => {

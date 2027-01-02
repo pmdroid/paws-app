@@ -18,7 +18,7 @@ import { RestartPaws } from "./restart-paws";
 import { settingsFacts, settingsStatus, settingsTable } from "./settings-markup";
 import { paintSaveBar } from "./settings-save-bar";
 import { renderMarkup } from "./theme";
-import { settingsChoice, settingsFold, settingsRow, settingsSection } from "./ui/design-markup";
+import { settingsFold, settingsRow, settingsSection } from "./ui/design-markup";
 import { usd, vmSpendUsage, type VmSpend } from "./vm-spend";
 import type { VmPluginStatus, VmProviderStatus } from "./vm-provider-catalogue";
 
@@ -45,7 +45,6 @@ type Host = {
   memoryTotalBytes: number | null;
 };
 const PROVIDERS_PATH = "/api/settings/vm-providers";
-const ORDER_PATH = "/api/settings/issue-vm/provider-order";
 type Note = { text: string; failed: boolean };
 type CatalogSize = { vcpus: number; memoryGb: number; diskGb: number; hourlyUsd: number | null };
 type Spend = VmSpend & {
@@ -151,10 +150,9 @@ function providerState({ installed, canPlace, status }: VmPluginStatus): string 
   if (installed === false) return settingsStatus("attention", "Plugin not installed");
   if (!status.set) return settingsStatus("off", "Not connected");
   if (!canPlace) return settingsStatus("off", "Can't make issue VMs");
-  if (status.off) return settingsStatus("off", "Off for new VMs");
   if (status.check?.state === "rejected") return settingsStatus("bad", "Key rejected");
   if (status.check?.state === "unreachable") return settingsStatus("bad", "Can't be reached");
-  return settingsStatus("ok", "On for new VMs");
+  return settingsStatus("ok", "Ready for VMs");
 }
 
 async function request<T>(engine: string, path: string, method = "GET", body?: unknown) {
@@ -218,7 +216,6 @@ export function createIssueVmSettings() {
   };
   let limits: Limits | null = null;
   let spend: Spend | null = null;
-  let order: string[] = [];
   let providers: VmProviderStatus | null = null;
   let vms: IssueVmRow[] | null = null;
   let members: Member[] = [];
@@ -276,9 +273,8 @@ export function createIssueVmSettings() {
       (id) => [id, providerName(id)],
     );
   const placeable = (id: string) =>
-    providers?.plugins.some(
-      (plugin) => plugin.id === id && plugin.canPlace && plugin.status.set && !plugin.status.off,
-    ) ?? false;
+    providers?.plugins.some((plugin) => plugin.id === id && plugin.canPlace && plugin.status.set) ??
+    false;
   const pricesRow = ({ catalog, prices }: Spend) => {
     if (!catalog) return "";
     const rows = providerNames().flatMap(([id, label]) =>
@@ -339,8 +335,8 @@ export function createIssueVmSettings() {
     const { spentUsd, monthlyLimitUsd: limit, month } = spend;
     const unavailable =
       providers !== null &&
-      !providers.plugins.some(({ canPlace, status }) => canPlace && status.set && !status.off)
-        ? `<div data-spend-unavailable>${settingsStatus("attention", "No VM provider plugin is enabled for new cloud issue VMs.")}</div>`
+      !providers.plugins.some(({ canPlace, status }) => canPlace && status.set)
+        ? `<div data-spend-unavailable>${settingsStatus("attention", "No VM provider is ready for new cloud issue VMs.")}</div>`
         : "";
     const fields = SPEND_LIMITS.map(({ key, id, label, hint }) => {
       const value = spend![key].toFixed(2);
@@ -510,47 +506,20 @@ export function createIssueVmSettings() {
       ? `<p>${catalogSize(size)}</p><p>${perHour(size.hourlyUsd)}</p>`
       : "";
   };
-  const orderRow = () => {
-    const rows = order.map((provider, index) => {
-      const name = esc(providerName(provider));
-      const move = (direction: string, offset: number) =>
-        `<button class="btn compact" data-variant="ghost" type="button" data-move="${offset}" data-index="${index}" aria-label="Move ${name} ${direction}"${off()}>Move ${direction}</button>`;
-      return `<li><span>${index + 1}. ${name}</span><span class="settings-buttons">${index ? move("up", -1) : ""}${index < order.length - 1 ? move("down", 1) : ""}</span></li>`;
-    });
-    return settingsRow(
-      {
-        label: "Placement order",
-        help: "After checking VM hosts, Paws tries available providers in this order for new issue VMs. Changes apply immediately.",
-      },
-      `<ol class="settings-grants" aria-label="Cloud provider order">${rows.join("")}</ol>${note("order")}`,
+  const choiceRow = () =>
+    settingsRow(
+      { label: "Where new VMs run" },
+      "<p>Each repository lists its providers under <code>vm.providers</code> in <code>.agents/paws.yaml</code>. Paws tries them from left to right.</p>",
     );
-  };
   const providerControls = (plugin: VmPluginStatus) => {
-    const { id, installed, canPlace, managed, status } = plugin;
+    const { id, installed, status } = plugin;
     if (installed === false) return "";
     const problem =
       status.check?.state === "rejected" || status.check?.state === "unreachable"
         ? `<p class="ds-hint" role="alert">${esc(status.check.message)}</p>`
         : "";
     const reason = plugin.note ? `<p class="ds-hint">${esc(plugin.note)}</p>` : "";
-    const hint = `issue-vm-off-${id}`;
-    const toggle =
-      canPlace && status.set && !managed
-        ? settingsChoice({
-            kind: "toggle",
-            id: `issue-vm-on-${id}`,
-            name: `on-${id}`,
-            label: "Make new VMs here",
-            "aria-describedby": status.off ? hint : undefined,
-            defaultChecked: !status.off,
-            ...{ "data-provider-on": id },
-          })
-        : "";
-    const cleanup =
-      toggle && status.off
-        ? `<p class="ds-hint" id="${esc(hint)}">Paws still cleans up the VMs it already made here.</p>`
-        : "";
-    return `${problem}${reason}${toggle}${cleanup}${note(`provider-${id}`)}<p>${pluginLink({ id: `vm-provider:${id}`, label: plugin.label })}</p>`;
+    return `${problem}${reason}<p>${pluginLink({ id: `vm-provider:${id}`, label: plugin.label })}</p>`;
   };
   const networkSection = () => {
     const net = providers?.network;
@@ -634,7 +603,7 @@ export function createIssueVmSettings() {
         `<div data-vm-provider="${esc(plugin.id)}">${providerState(plugin)}${lines ? list(lines) : ""}${providerControls(plugin)}</div>`,
       );
     });
-    return `<section id="vm-sizes" class="scroll-mt-28">${settingsSection("Cloud providers")}${orderRow()}${rows.join("")}${notes.plugins ? settingsRow({ label: "Providers" }, note("plugins")) : ""}</section>`;
+    return `<section id="vm-sizes" class="scroll-mt-28">${settingsSection("Cloud providers")}${choiceRow()}${rows.join("")}${notes.plugins ? settingsRow({ label: "Providers" }, note("plugins")) : ""}</section>`;
   };
 
   const editable = () => limits !== null || spend !== null || providers?.network !== undefined;
@@ -764,9 +733,6 @@ export function createIssueVmSettings() {
     await Promise.all([
       attempt("spend", async () => {
         spend = await request<Spend>(engine!, "/api/settings/issue-vm/spend");
-      }),
-      attempt("order", async () => {
-        order = await request<string[]>(engine!, ORDER_PATH);
       }),
       loadVms(),
       attempt("grants", fetchMembers),
@@ -918,34 +884,9 @@ export function createIssueVmSettings() {
     saved = null;
     paint();
   };
-  const switchProvider = (input: HTMLInputElement, provider: string) => {
-    const turnOff = !input.checked;
-    if (!engine || busy) {
-      input.checked = turnOff;
-      return;
-    }
-    const name = providerName(provider);
-    void run(
-      `provider-${provider}`,
-      `${name} is ${turnOff ? "off" : "on"} for new VMs.`,
-      async () => {
-        try {
-          providers = await request<VmProviderStatus>(engine!, PROVIDERS_PATH, "PUT", {
-            provider,
-            off: turnOff,
-          });
-        } catch (caught) {
-          input.checked = turnOff;
-          throw caught;
-        }
-      },
-    );
-  };
   const change = (event: Event) => {
     const target = event.target as HTMLSelectElement;
     if (target.id === "issue-vm-grant-member") recipient = target.value;
-    const provider = target.dataset.providerOn;
-    if (provider) return switchProvider(target as unknown as HTMLInputElement, provider);
   };
   const clearGrant = () => {
     recipient = "";
@@ -962,26 +903,6 @@ export function createIssueVmSettings() {
       delete notes.grants;
       clearGrant();
       repaint();
-      return;
-    }
-    const move = target.closest<HTMLElement>("[data-move]");
-    if (move && engine && !busy) {
-      const from = Number(move.dataset.index);
-      const to = from + Number(move.dataset.move);
-      const next = order.slice();
-      const provider = next[from]!;
-      next.splice(from, 1);
-      next.splice(to, 0, provider);
-      void run("order", `${providerName(provider)} moved to position ${to + 1}.`, async () => {
-        order = await request<string[]>(engine!, ORDER_PATH, "PUT", next);
-      }).then(() => {
-        const index = order.indexOf(provider);
-        root
-          ?.querySelector<HTMLElement>(
-            `[data-index="${index}"][data-move="${move.dataset.move}"], [data-index="${index}"]:only-child`,
-          )
-          ?.focus();
-      });
       return;
     }
     const revoke = target.closest<HTMLElement>("[data-revoke]")?.dataset.revoke;
@@ -1006,7 +927,6 @@ export function createIssueVmSettings() {
       limits = null;
       spend = null;
       providers = null;
-      order = [];
       vms = null;
       members = [];
       failingDeletes = [];

@@ -28,7 +28,11 @@ beforeAll(async () => {
   root = realpathSync(mkdtempSync(join(tmpdir(), "paws-returned-")));
   ({ db: store, close } = await tempStore());
   await openLocalWorkspace(store, { ...actor, now: 1 });
-  folders = createLocalRepositories({ store, root: join(root, "copies") });
+  folders = createLocalRepositories({
+    store,
+    root: join(root, "copies"),
+    vmProviders: async () => ["host"],
+  });
 });
 afterAll(async () => {
   await close();

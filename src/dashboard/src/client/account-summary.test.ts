@@ -22,6 +22,7 @@ const setup: SetupResponse = {
   agent: true,
   delegated: true,
   issueVmAllowance: true,
+  vmProviders: ["host"],
 };
 const agents = { admin: false, agents: bundledAgents };
 test("personal sign-in follows the payer for both roles and removes unavailable direct links", () => {

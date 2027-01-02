@@ -1,12 +1,6 @@
 export { loadDeploymentDefaults, loadEnv, DEFAULT_HOST, DEFAULT_PORT } from "./env";
 export type { EnvSource, PawsEnv } from "./env";
-export {
-  emptyConfigFile,
-  loadSettings,
-  parseConfigToml,
-  configFromSections,
-  writeMemberVmProviderOff,
-} from "./file";
+export { emptyConfigFile, loadSettings, parseConfigToml, configFromSections } from "./file";
 
 export {
   readSettingSections,
@@ -19,7 +13,6 @@ export {
 } from "./settings-store";
 export type { SettingSections } from "./settings-store";
 
-export type { VmSizes } from "./member-vm";
 export { issueVmSettings, parseIssueVmSettings, writeIssueVmSettings } from "./issue-vm";
 export type { IssueVmSettings, StoredIssueVmSettings } from "./issue-vm";
 export {

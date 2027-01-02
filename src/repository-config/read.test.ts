@@ -17,8 +17,8 @@ test("a VM requirements read says when its answer is there, once for each read",
   expect(read("mirror")).toBeUndefined();
   expect(read("mirror")).toBeUndefined();
   await done.promise;
-  expect(read("mirror")).toEqual({ packages: [] });
-  expect(answers).toEqual([{ packages: [] }]);
+  expect(read("mirror")).toEqual({ packages: [], missing: true });
+  expect(answers).toEqual([{ packages: [], missing: true }]);
 });
 
 const settled = async (git: ReturnType<typeof createFakeGitReader>, timeoutMs?: number) => {

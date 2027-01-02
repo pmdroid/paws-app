@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { rmSync } from "node:fs";
 import { readSecretFile } from "../src/credentials";
-import { experimentalSettings, loadSettings, vmProviderTokenPath } from "../src/config";
+import { experimentalSettings, vmProviderTokenPath } from "../src/config";
 import { updateSettingSteps, localOwnerSteps, syncSteps } from "../src/db";
 import { startPaws } from "../src/index";
 import { createFakeAgentProvider, definePlugin, PLUGIN_API_VERSION } from "../src/plugins";
@@ -159,7 +159,7 @@ test("Hetzner starts with the settings saved on its page", async () => {
   });
 }, 30_000);
 
-test("provider off switches and an existing secret survive repeated startup", async () => {
+test("Paws starts with the provider switches that an older one saved and ignores them", async () => {
   await withPluginHome(async (env) => {
     await withHomeStore(env.PAWS_HOME, (db) =>
       seedSettings(db, '[vm_sizes]\noff_providers = ["exe-dev"]\n'),
@@ -168,14 +168,9 @@ test("provider off switches and an existing secret survive repeated startup", as
     for (let restart = 0; restart < 2; restart++) {
       const paws = await startPaws(env);
       try {
-        const config = loadSettings(env.PAWS_HOME);
-        expect(config.vmSizes).toEqual({ offProviders: ["exe-dev"] });
         const catalogue = await vmCatalogue(paws.server);
         expect(catalogue).toMatchObject({
-          plugins: [
-            { id: "hetzner", canPlace: false, installed: false, status: { set: true } },
-            { id: "exe-dev", canPlace: false, installed: false, status: { off: true } },
-          ],
+          plugins: [{ id: "hetzner", canPlace: false, installed: false, status: { set: true } }],
         });
         expect(readSecretFile(token)).toBe("fixture-only-key");
         expect(JSON.stringify(catalogue)).not.toContain("fixture-only-key");

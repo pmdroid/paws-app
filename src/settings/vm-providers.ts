@@ -1,6 +1,6 @@
 import { send, readBody, type RouteContract } from "../http-contract";
 import { resourceContracts as routes } from "./resources";
-import { loadSettings, writeMemberVmProviderOff, savedVmProviderKeys } from "../config";
+import { savedVmProviderKeys } from "../config";
 import { refreshStoredSecrets } from "../credentials";
 import {
   vmProviderCheckSteps,
@@ -10,7 +10,6 @@ import {
   type Db,
   type VmProviderCheckRow,
 } from "../db";
-import { journalCaught } from "../journal";
 import { shippedPluginLabel } from "../plugins";
 import { networkFor, networkCheck, networkSchema } from "../network";
 import { isWorkspaceAdmin } from "../workspace";
@@ -24,8 +23,8 @@ type VmPluginEntry = {
   label: string;
   canPlace: boolean;
   note?: string;
-  // Why: An admin turns such a provider on and off in the plugin's own form.
-  operatorStatus?: { set: boolean; off: boolean };
+  // Why: Such a provider needs its own saved form besides the key.
+  set?: boolean;
 };
 
 export type VmPluginCatalogue = () => readonly VmPluginEntry[] | null;
@@ -60,7 +59,6 @@ export async function handleVmProvidersSettingsRequest(
   const body = (await readBody(routes.saveProviders, request, 128 * 1024).catch(
     () => null,
   )) as Record<string, unknown> | null;
-  const provider = body?.provider;
   if (body?.network !== undefined) {
     const active = networkFor(options.store);
     const parsed = networkSchema.safeParse(body);
@@ -83,32 +81,12 @@ export async function handleVmProvidersSettingsRequest(
     await options.audit("settings.vm_providers", "Selected network " + parsed.data.network);
     return status(options, op);
   }
-  if (
-    typeof provider !== "string" ||
-    !options.pluginCatalogue?.()?.some((p) => p.id === provider && !p.operatorStatus) ||
-    typeof body?.off !== "boolean"
-  )
-    return send(op, 400, { error: "Name a provider and whether it is off." });
-  try {
-    await writeMemberVmProviderOff(options.home, provider, body.off);
-  } catch (error) {
-    journalCaught(error, "vm-providers.handleVmProvidersSettingsRequest.write", null);
-    return send(op, 503, { error: "VM provider settings could not be saved" });
-  }
-  await options.audit("settings.vm_providers", `Turned ${provider} ${body.off ? "off" : "on"}`);
-  return status(options, op);
+  return send(op, 400, { error: "Name a network." });
 }
 
 const savedNetwork = (raw: string | null) => networkSchema.parse(raw ? JSON.parse(raw) : {});
 
 async function status(options: VmProvidersSettingsOptions, op: RouteContract): Promise<Response> {
-  let off: string[];
-  try {
-    off = loadSettings(options.home).vmSizes?.offProviders ?? [];
-  } catch (error) {
-    journalCaught(error, "vm-providers.status", null);
-    return send(op, 503, { error: "VM provider settings could not be read" });
-  }
   const catalogue = options.pluginCatalogue?.() ?? null;
   await refreshStoredSecrets();
   const saved = savedVmProviderKeys(options.home);
@@ -116,7 +94,7 @@ async function status(options: VmProvidersSettingsOptions, op: RouteContract): P
     catalogue && options.workspaceId
       ? await options.store.run((q) => workspaceIssueVmProvidersSteps(q, options.workspaceId!))
       : [];
-  const missing: VmPluginEntry[] = [...new Set([...saved, ...off, ...issues])]
+  const missing: VmPluginEntry[] = [...new Set([...saved, ...issues])]
     .filter((id) => catalogue && id !== "host" && !catalogue.some((p) => p.id === id))
     .map((id) => ({
       id,
@@ -125,15 +103,12 @@ async function status(options: VmProvidersSettingsOptions, op: RouteContract): P
       canPlace: false,
     }));
   const plugins = await Promise.all(
-    [...(catalogue ?? []), ...missing].map(async ({ operatorStatus, ...plugin }) => {
+    [...(catalogue ?? []), ...missing].map(async ({ set, ...plugin }) => {
       const row = await options.store.run((q) => vmProviderCheckSteps(q, plugin.id));
       return {
         ...plugin,
-        ...(operatorStatus ? { managed: true } : {}),
         status: {
-          set: saved.includes(plugin.id),
-          off: off.includes(plugin.id),
-          ...operatorStatus,
+          set: set ?? saved.includes(plugin.id),
           check: row === null ? null : publicCheck(row),
         },
       };

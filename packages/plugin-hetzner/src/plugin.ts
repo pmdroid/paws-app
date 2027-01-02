@@ -59,10 +59,6 @@ const values = z.strictObject({
       description:
         "Leave empty and Paws creates its own Cloud Firewall that blocks inbound traffic. Or give the ID of a firewall with no rules.",
     }),
-  placement: z.boolean().optional().meta({
-    title: "Allow new Hetzner issue VMs",
-    description: "Turning this off stops new VMs and still cleans up existing ones.",
-  }),
 });
 const secrets = (description: string) =>
   z.strictObject({

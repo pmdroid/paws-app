@@ -67,6 +67,7 @@ test("setup facts use configured providers and the viewer's VM allowance", async
   expect(await readSetup(f.adminCookie)).toMatchObject({
     issueVms: true,
     issueVmAllowance: true,
+    vmProviders: ["host"],
   });
   expect((await readSetup(f.cookie)).issueVms).toBe(true);
 
@@ -75,6 +76,7 @@ test("setup facts use configured providers and the viewer's VM allowance", async
     role: "member",
     issueVms: false,
     issueVmAllowance: false,
+    vmProviders: ["host"],
   });
   const now = Date.now();
   await f.db.run((q) =>
@@ -87,7 +89,11 @@ test("setup facts use configured providers and the viewer's VM allowance", async
       now,
     }),
   );
-  expect(await readSetup(f.cookie)).toMatchObject({ issueVms: true, issueVmAllowance: true });
+  expect(await readSetup(f.cookie)).toMatchObject({
+    issueVms: true,
+    issueVmAllowance: true,
+    vmProviders: ["host"],
+  });
 
   providers = ["boat"];
   expect((await readSetup(f.cookie)).issueVms).toBe(true);

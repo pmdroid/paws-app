@@ -25,6 +25,7 @@ export function agentsYaml(
 ): string {
   return stringify({
     version: 1,
+    vm: { providers: ["host"] },
     agents: { ...FIXTURE_AGENTS, ...profiles, ...(presets ? { presets } : {}) },
   });
 }

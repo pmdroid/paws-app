@@ -95,6 +95,7 @@ const examples = {
     delegated: true,
     issueVms: true,
     issueVmAllowance: true,
+    vmProviders: ["host"],
     local: true,
     workspacePays: true,
     plugins: { agent: "ready", codeHost: "restart", place: "missing" },

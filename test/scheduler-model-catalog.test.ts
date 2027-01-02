@@ -18,6 +18,7 @@ import { waitFor } from "./wait-for";
 import { offerFixtureModels, seed } from "./pglite-fixtures";
 import { pgliteDb } from "./pglite";
 import { NOW, workspaceWithRunners } from "./runner-slot-fixture";
+import { listing } from "./vm-providers";
 
 test("scheduler ticks read one model catalog per owner without retaining it across ticks", async () => {
   let catalogReads = 0;
@@ -86,7 +87,7 @@ test("scheduler ticks read one model catalog per owner without retaining it acro
           workspaceId: workspace.id,
           itemId,
           memberUserId: userId,
-          repository: { kind: "none" },
+          repository: listing("host"),
           providers: ["host"],
           now,
         }),

@@ -997,7 +997,6 @@ const savedSetup = JSON.stringify({
   primaryIpv4HourlyUsdMicros: 2_000,
   runnerVersion,
   runnerSha256: "a".repeat(64),
-  placement: true,
 });
 
 /* Why: Everything a running Paws uses, with a fake Hetzner behind the global fetch. */
@@ -1182,13 +1181,13 @@ test("a server stays known and keeps its cost record without the package, which 
   expect(await w.setting("hetzner.firewall.claim.paws-0123456789abcdef")).toBe(claim);
 });
 
-test("the key saved on Hetzner's page makes the next server, which is booked until it is deleted, also with Hetzner off", async () => {
+test("the key saved on Hetzner's page makes the next server, which is booked until it is deleted", async () => {
   const w = await switching({ token: "page-token" }, null);
   await w.install();
   const first = await w.start();
   const page = await w.page(first.plugin);
   const id = "vm-provider:hetzner";
-  const form = { location: "hel1", serverType: "cpx22", placement: true };
+  const form = { location: "hel1", serverType: "cpx22" };
   const unchecked = await page.save(id, form);
   expect(await unchecked.json()).toEqual({ error: expect.stringContaining("token") });
   const saved = await page.save(id, form, { token: "page-token" });
@@ -1205,11 +1204,9 @@ test("the key saved on Hetzner's page makes the next server, which is booked unt
 
   const replaced = await page.save(id, form, { token: "second-token" });
   expect(await replaced.json()).toEqual({ error: expect.stringContaining("still open") });
-  expect((await page.save(id, { ...form, placement: false })).status).toBe(200);
-  const off = await w.start();
-  expect(off.plugin.canPlace()).toBe(false);
+  const later = await w.start();
   await w.release();
-  for (let pass = 1; pass < 4; pass++) await off.sweep(() => Date.now() + pass * 600_000);
+  for (let pass = 1; pass < 4; pass++) await later.sweep(() => Date.now() + pass * 600_000);
   expect((await w.row())?.state).toBe("deleted");
   expect(await w.bill()).toMatchObject({ cleanup: "deleted", endedAt: expect.any(Number) });
   expect(w.api.count("DELETE", "/servers/75")).toBe(1);
@@ -1239,18 +1236,14 @@ test("Paws starts no server once its package is removed, also before the restart
   expect(w.api.count("POST", "/servers")).toBe(0);
 });
 
-test("installing the package turns nothing on", async () => {
-  const empty = await switching({}, null);
-  await empty.install();
-  const off = await switching({}, JSON.stringify({ ...JSON.parse(savedSetup), placement: false }));
-  await off.install();
-  for (const w of [empty, off]) {
-    const { plugin, sweep } = await w.start();
-    expect(plugin.canPlace()).toBe(false);
-    await sweep();
-    expect(await w.bill()).toBeNull();
-    expect(w.api.count("POST", "/servers")).toBe(0);
-  }
+test("the package makes no server before its settings are saved", async () => {
+  const w = await switching({}, null);
+  await w.install();
+  const { plugin, sweep } = await w.start();
+  expect(plugin.canPlace()).toBe(false);
+  await sweep();
+  expect(await w.bill()).toBeNull();
+  expect(w.api.count("POST", "/servers")).toBe(0);
 });
 
 // Why: `p` is the finished plugin of the built package, before Paws sees it.
@@ -1327,7 +1320,7 @@ test.each([
     expect(after.plugin.setup.note()).toContain("from earlier settings is still open");
     const page = await w.page(after.plugin);
     const id = "vm-provider:hetzner";
-    const form = { location: "hel1", serverType: "cpx22", placement: true };
+    const form = { location: "hel1", serverType: "cpx22" };
     const early = await page.save(id, form, { token: "other-token" });
     expect(await early.json()).toEqual({ error: expect.stringContaining("still open") });
 

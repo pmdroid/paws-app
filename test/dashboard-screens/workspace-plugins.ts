@@ -122,7 +122,7 @@ const sample = {
     schema: {
       type: "object",
       properties: {
-        allow: { type: "boolean", title: "Make new VMs here" },
+        allow: { type: "boolean", title: "Use spare capacity" },
         count: { type: "integer", minimum: 1 },
         region: { type: "string", enum: ["Europe", "USA"] },
       },

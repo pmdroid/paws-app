@@ -40,7 +40,6 @@ import {
   createFakeIssueVmDriver,
   issueVmDriverProblem,
   WakeCheckError,
-  handleIssueVmGrantRequest,
   enabledIssueVmProviders,
   createIssueVmDrivers,
   createVmSnapshots,
@@ -60,7 +59,7 @@ import {
 import { startupPluginSettingsSteps } from "../src/plugin-settings";
 import { fakeVmProvider } from "./fake-vm-provider";
 import { createExeDevVmPlugin, exeDevVmDefinition } from "../packages/plugin-exe-dev/src/plugin";
-import { boatVmDefinition, TEST_VMS, testOwnVms } from "./vm-providers";
+import { boatVmDefinition, listing, TEST_VMS, testOwnVms } from "./vm-providers";
 import { boatCatalogue } from "../packages/plugin-boat/src/catalogue";
 import { type PluginSettingsDeclaration, type VmProviderPlugin } from "../src/plugins";
 import { setJournalSink } from "../src/journal";
@@ -120,17 +119,17 @@ function vmHost(db: Db, cpuCount = 16) {
   );
 }
 
-const none = { kind: "none" as const };
-
+/* Why: These tests are about sizes, so the file lists every provider that there is. */
+const ALL = ["host", "exe-dev", "boat", "hetzner", "fake"];
 const repository = (cpus: number, memory_gb: number, disk_gb?: number) => ({
   kind: "repository" as const,
   source: {
     name: "acme/web",
-    read: () => ({ resources: { cpus, memory_gb, disk_gb }, packages: [] }),
+    read: () => ({ providers: ALL, resources: { cpus, memory_gb, disk_gb }, packages: [] }),
   },
 });
 
-const tick = (db: Db, drivers: IssueVmDrivers, request?: ReturnType<typeof repository>) =>
+const tick = (db: Db, drivers: IssueVmDrivers, request?: ReturnType<typeof listing>) =>
   workspaceDispatchPg(db, {
     now: Date.now(),
     issueVm: (q: Q, itemId: string) =>
@@ -138,7 +137,7 @@ const tick = (db: Db, drivers: IssueVmDrivers, request?: ReturnType<typeof repos
         workspaceId: "ws",
         memberUserId: "owner",
         itemId,
-        repository: request ?? none,
+        repository: request ?? listing(...Object.keys(drivers)),
         providers: Object.keys(drivers) as (keyof IssueVmDrivers)[],
         now: Date.now(),
       }),
@@ -799,10 +798,10 @@ test("a boat issue VM whose install fails is failed and deleted, frees its quota
 
 test("after a failed issue VM setup, an item with no usable VM provider waits with the reason", async () => {
   const { db } = await failedSetup(true);
-  expect(await tick(db, {})).toEqual([]);
+  expect(await tick(db, {}, listing("boat"))).toEqual([]);
   expect(await listItemHolds(db)).toEqual(
     hold(
-      "Waiting for an issue VM: no VM host or cloud provider is set up. An admin can add one under Workspace › Virtual machines",
+      "Waiting for an issue VM: .agents/paws.yaml allows only Boat. Boat has no key. An admin can change this under Workspace › Virtual machines",
     ),
   );
   expect(await vms(db)).toHaveLength(1);
@@ -997,7 +996,7 @@ test.each([402, 500])(
           workspaceId: "ws",
           memberUserId: "owner",
           itemId: "PAS-1",
-          repository: none,
+          repository: listing("boat"),
           providers: ["boat"],
           now: clock,
         }),
@@ -1039,8 +1038,8 @@ test.each([402, 500])(
     for (const minutes of [0, 10, 29]) {
       clock = start + 20_000 + minutes * 60_000;
       expect(await place()).toEqual({
-        wait: "Waiting for an issue VM: boat refused to create issue VMs. Paws tries again within 30 minutes",
-        why: { code: "provider_held" },
+        wait: "Waiting for an issue VM: .agents/paws.yaml allows only Boat. Boat refused to create issue VMs. Paws tries again within 30 minutes",
+        why: { code: "listed_providers" },
       });
       await sweep();
     }
@@ -1074,7 +1073,7 @@ test("a refused create leaves no live VM, and its item says why it waits", async
     workspaceId: "ws",
     memberUserId: "owner",
     itemId: "PAS-1",
-    repository: none,
+    repository: listing("boat"),
     providers: ["boat" as const],
     now: clock,
   };
@@ -1091,8 +1090,8 @@ test("a refused create leaves no live VM, and its item says why it waits", async
   expect(
     await db.transaction((q) => issueVmPlacementSteps(q, { ...input, create: false })),
   ).toEqual({
-    wait: "Waiting for an issue VM: boat refused to create issue VMs. Paws tries again within 30 minutes",
-    why: { code: "provider_held" },
+    wait: "Waiting for an issue VM: .agents/paws.yaml allows only Boat. Boat refused to create issue VMs. Paws tries again within 30 minutes",
+    why: { code: "listed_providers" },
   });
 });
 
@@ -1119,7 +1118,13 @@ test("a boat network refusal fails only the VM, not the provider", async () => {
   ).toEqual([]);
 });
 
-const candidate = (name: string, read: () => RepositoryVm | undefined) => ({ name, read });
+const candidate = (name: string, file: () => RepositoryVm | undefined) => ({
+  name,
+  read: () => {
+    const vm = file();
+    return vm && { providers: ALL, ...vm };
+  },
+});
 
 const tickCandidates = (
   db: Db,
@@ -1152,7 +1157,7 @@ test("an intake VM is sized for the largest candidate repository", async () => {
   const drivers = { host: createFakeIssueVmDriver() };
   await tickCandidates(db, drivers, [plain, large]);
   expect((await vms(db)).map((vm) => vm.spec)).toEqual([
-    { vcpus: 8, memoryGb: 16, diskGb: 100, packages: ["jq", "ripgrep"] },
+    { vcpus: 8, memoryGb: 16, diskGb: 100, packages: ["jq", "ripgrep"], providers: ALL },
   ]);
 });
 
@@ -1169,32 +1174,30 @@ test("an unreadable candidate file counts as the default size", async () => {
   const db = await world();
   await vmHost(db);
   const drivers = { host: createFakeIssueVmDriver() };
-  await tickCandidates(db, drivers, [large, candidate("acme/broken", () => ({ packages: [] }))]);
+  await tickCandidates(db, drivers, [
+    large,
+    candidate("acme/broken", () => ({ packages: [], providers: ALL })),
+  ]);
   expect((await vms(db))[0]?.spec).toEqual({
     vcpus: 8,
     memoryGb: 16,
     diskGb: 100,
     packages: ["ripgrep"],
+    providers: ALL,
   });
 });
 
-test("a merged size no provider offers creates the default VM without an oversize hold", async () => {
+test("with a merged size that no provider offers, the repository is picked first", async () => {
   const db = await world();
   await vmHost(db);
   const drivers = { host: createFakeIssueVmDriver() };
-  const lines: string[] = [];
-  const restore = setJournalSink((line) => lines.push(line));
-  closers.push(async () => restore());
   const huge = candidate("acme/huge", () => ({
     resources: { cpus: 24, memory_gb: 32 },
     packages: [],
   }));
   await tickCandidates(db, drivers, [large, huge]);
-  expect((await vms(db)).map((vm) => vm.spec)).toEqual([
-    { vcpus: 4, memoryGb: 8, diskGb: null, packages: [] },
-  ]);
+  expect(await vms(db)).toEqual([]);
   expect(await oversize(db)).toEqual([]);
-  expect(lines.filter((line) => line.includes("issue_vm_candidates_too_large"))).toHaveLength(1);
 });
 
 test("a bound repository sizes the VM from that repository only", async () => {
@@ -1202,7 +1205,13 @@ test("a bound repository sizes the VM from that repository only", async () => {
   await vmHost(db);
   const drivers = { host: createFakeIssueVmDriver() };
   await tickCandidates(db, drivers, [large], repository(2, 4, 30));
-  expect((await vms(db))[0]?.spec).toEqual({ vcpus: 2, memoryGb: 4, diskGb: 30, packages: [] });
+  expect((await vms(db))[0]?.spec).toEqual({
+    vcpus: 2,
+    memoryGb: 4,
+    diskGb: 30,
+    packages: [],
+    providers: ALL,
+  });
 });
 
 test("an intake item's live VM keeps its spec", async () => {
@@ -1212,118 +1221,13 @@ test("an intake item's live VM keeps its spec", async () => {
   await tickCandidates(db, drivers, [plain]);
   await tickCandidates(db, drivers, [plain, large]);
   expect((await vms(db)).map((vm) => vm.spec)).toEqual([
-    { vcpus: 4, memoryGb: 8, diskGb: null, packages: ["jq"] },
+    { vcpus: 4, memoryGb: 8, diskGb: null, packages: ["jq"], providers: ALL },
   ]);
-});
-
-const boatFirst = ["boat", "exe-dev", "hetzner"];
-const defaultOrder = ["exe-dev", "boat", "hetzner"];
-function orderRequest(
-  db: Db,
-  order?: unknown,
-  role: "admin" | "member" = "admin",
-  workspaceId = "ws",
-  csrf = "csrf",
-) {
-  return handleIssueVmGrantRequest(
-    new Request("http://127.0.0.1:8787/api/settings/issue-vm/provider-order", {
-      method: order === undefined ? "GET" : "PUT",
-      headers: { "content-type": "application/json", "x-paws-csrf": csrf },
-      ...(order === undefined ? {} : { body: JSON.stringify(order) }),
-    }),
-    {
-      db,
-      csrfToken: "csrf",
-      principal: { workspaceId, userId: "owner", role, authenticatedAt: 0, teamIds: [] },
-    },
-  );
-}
-
-test("only workspace admins can read and change the order and each accepted change is audited", async () => {
-  const db = await world();
-  expect(await (await orderRequest(db))!.json()).toEqual(defaultOrder);
-  expect((await orderRequest(db, boatFirst, "member"))!.status).toBe(403);
-  expect((await orderRequest(db, boatFirst, "admin", "ws", "wrong"))!.status).toBe(403);
-  for (const invalid of [
-    [],
-    ["boat", "boat", "hetzner"],
-    ["host", "boat", "exe-dev"],
-    ["exe-dev", "boat", "unknown"],
-  ])
-    expect((await orderRequest(db, invalid))!.status).toBe(400);
-  expect((await orderRequest(db, boatFirst))!.status).toBe(200);
-  expect(await (await orderRequest(db))!.json()).toEqual(boatFirst);
-  expect(await (await orderRequest(db, undefined, "admin", "other"))!.json()).toEqual(defaultOrder);
-  expect((await orderRequest(db, undefined, "member"))!.status).toBe(403);
-  const audits = await db.run((q) => q.all(q.orm.select().from(q.t.workspaceAccessAudit)));
-  expect(audits).toEqual([
-    expect.objectContaining({
-      workspaceId: "ws",
-      userId: "owner",
-      action: "settings.issue_vm_provider_order",
-      subject: "Set cloud issue VM order to boat, exe-dev, hetzner",
-    }),
-  ]);
-});
-
-test.each([
-  ["default", "exe-dev"],
-  ["ordered", "boat"],
-  ["held", "exe-dev"],
-  ["off", "exe-dev"],
-  ["missing key", "exe-dev"],
-  ["free host", "host"],
-] as const)("new VM follows cloud placement order (%s)", async (scenario, expected) => {
-  const db = await world();
-  const home = tempHome();
-  closers.push(async () => rmSync(home, { recursive: true, force: true }));
-  writeSecretFile(vmProviderTokenPath(home, "exe-dev"), "fake-key");
-  if (scenario !== "missing key") writeSecretFile(vmProviderTokenPath(home, "boat"), "fake-key");
-  if (scenario !== "default") expect((await orderRequest(db, boatFirst))!.status).toBe(200);
-  if (scenario === "held")
-    await db.run((q) =>
-      holdIssueVmProviderSteps(q, {
-        workspaceId: "ws",
-        provider: "boat",
-        status: 402,
-        since: 0,
-        until: Date.now() + 60_000,
-        message: "payment required",
-      }),
-    );
-  if (scenario === "free host") await vmHost(db);
-  const enabled = enabledIssueVmProviders(
-    {
-      boat: createFakeIssueVmDriver(),
-      "exe-dev": createFakeIssueVmDriver(),
-      host: createFakeIssueVmDriver(),
-    },
-    home,
-    { offProviders: scenario === "off" ? ["boat"] : [] },
-  );
-  const place = () =>
-    db.transaction((q) =>
-      issueVmPlacementSteps(q, {
-        workspaceId: "ws",
-        memberUserId: "owner",
-        itemId: "PAS-1",
-        repository: none,
-        providers: enabled,
-        now: Date.now(),
-      }),
-    );
-  await place();
-  const [vm] = await vms(db);
-  expect(vm?.provider).toBe(expected);
-  if (scenario === "ordered") {
-    await orderRequest(db, defaultOrder);
-    await place();
-    expect(await vms(db)).toEqual([expect.objectContaining({ id: vm!.id, provider: "boat" })]);
-  }
 });
 
 type Listed = {
   providers?: string[];
+  missing?: true;
   usable?: string[];
   resources?: { cpus: number; memory_gb: number };
   packages?: string[];
@@ -1354,7 +1258,7 @@ async function placeListed(db: Db, file: Listed | (() => Listed | undefined), he
   return { placed, provider: vm?.provider ?? null, spec: vm?.spec };
 }
 
-test("a repository's list wins over a free host and the workspace's order", async () => {
+test("a repository's list wins over a free host", async () => {
   const db = await world();
   await vmHost(db);
   const { provider, spec } = await placeListed(db, { providers: ["boat"] });
@@ -1364,14 +1268,42 @@ test("a repository's list wins over a free host and the workspace's order", asyn
   expect(attempt?.listed).toBe(true);
 });
 
-test("without a list nothing changes: a free host comes first", async () => {
+test.each([
+  [
+    { missing: true as const },
+    "acme/web has no .agents/paws.yaml on main. Add the file with `version: 1` and `vm: {providers: [host, exe-dev, boat]}`",
+  ],
+  [
+    {},
+    ".agents/paws.yaml of acme/web doesn't say where its VMs run. Add `providers: [host, exe-dev, boat]` under `vm:` on main",
+  ],
+])(
+  "a file without a list gets no new VM, and the item names the lines to add: %j",
+  async (file, wait) => {
+    const db = await world();
+    await vmHost(db);
+    const { provider, placed } = await placeListed(db, file);
+    expect(provider).toBeNull();
+    expect(placed).toEqual({
+      wait: `Waiting for an issue VM: ${wait}`,
+      why: { code: "providers_missing" },
+    });
+  },
+);
+
+test("a new Paws that can't make VMs yet suggests its own machine", async () => {
+  const { placed } = await placeListed(await world(), { usable: [] });
+  expect(placed).toMatchObject({ wait: expect.stringContaining("Add `providers: [host]` under") });
+});
+
+test("a VM that exists keeps its provider when the list goes", async () => {
   const db = await world();
   await vmHost(db);
-  const { provider, spec } = await placeListed(db, {});
-  expect(provider).toBe("host");
-  expect(spec).not.toHaveProperty("providers");
-  const [attempt] = await db.run((q) => itemIssueVmAttemptsSteps(q, "PAS-1"));
-  expect(attempt).not.toHaveProperty("listed");
+  let file: Listed = { providers: ["boat"] };
+  await placeListed(db, () => file);
+  file = {};
+  await placeListed(db, () => file);
+  expect((await vms(db)).map((vm) => vm.provider)).toEqual(["boat"]);
 });
 
 test.each([
@@ -1384,7 +1316,7 @@ test.each([
 });
 
 test.each([
-  [{ providers: ["boat"], usable: ["exe-dev"] }, undefined, "Boat is off or has no key"],
+  [{ providers: ["boat"], usable: ["exe-dev"] }, undefined, "Boat has no key"],
   [{ providers: ["other-cloud"] }, undefined, "other-cloud isn't installed"],
   [{ providers: ["boat"] }, "boat", "Boat refused to create issue VMs"],
 ] as const)("a list with no usable provider waits: %j", async (file, held, reason) => {
@@ -1424,7 +1356,9 @@ test("a size that only an unlisted provider has is too large, and names the larg
     wait: expect.stringContaining("largest: 16/32/251"),
     why: { code: "too_large" },
   });
-  expect((await placeListed(db, file)).provider).toBe("exe-dev");
+  expect((await placeListed(db, { ...file, providers: ["boat", "exe-dev"] })).provider).toBe(
+    "exe-dev",
+  );
 });
 
 test("a file that can't be read makes no VM, and the next good read places the item by its list", async () => {
@@ -1451,9 +1385,10 @@ const choosing = (db: Db, files: Listed[]) =>
       ...{ workspaceId: "ws", memberUserId: "owner", itemId: "PAS-1", now: Date.now() },
       repository: {
         kind: "choosing",
-        candidates: files.map((file, n) =>
-          candidate(`acme/r${n}`, () => ({ packages: [], ...file })),
-        ),
+        candidates: files.map((file, n) => ({
+          name: `acme/r${n}`,
+          read: () => ({ packages: [], ...file }),
+        })),
       },
       providers: ["exe-dev", "boat", "host"],
     }),
@@ -1462,15 +1397,26 @@ const choosing = (db: Db, files: Listed[]) =>
 test("work that could run in several repositories uses only what all of them allow", async () => {
   const db = await world();
   await vmHost(db);
-  await choosing(db, [{ providers: ["exe-dev", "boat"] }, {}, { providers: ["boat", "host"] }]);
+  await choosing(db, [
+    { providers: ["exe-dev", "boat"] },
+    { providers: ["host", "boat", "exe-dev"] },
+    { providers: ["boat", "host"] },
+  ]);
   expect((await vms(db)).map((vm) => vm.provider)).toEqual(["boat"]);
 });
 
 test.each([
   ["no provider in common", [{ providers: ["boat"] }, { providers: ["host"] }]],
-  ["an unreadable file", [{}, { error: "`.agents/paws.yaml` could not be read" }]],
-  ["a listed provider that isn't installed", [{}, { providers: ["other-cloud"] }]],
-  ["more than eight repositories", Array.from({ length: 9 }, () => ({}))],
+  [
+    "an unreadable file",
+    [{ providers: ["boat"] }, { error: "`.agents/paws.yaml` could not be read" }],
+  ],
+  [
+    "a listed provider that isn't installed",
+    [{ providers: ["boat"] }, { providers: ["other-cloud"] }],
+  ],
+  ["a file without a list", [{ providers: ["boat"] }, {}]],
+  ["more than eight repositories", Array.from({ length: 9 }, () => ({ providers: ["boat"] }))],
 ])("the repository is picked before a VM is made: %s", async (_, files) => {
   const db = await world();
   await vmHost(db);
@@ -1717,7 +1663,6 @@ test("a packaged provider quota refusal holds only that provider", async () => {
     ...setup,
     installed: { providers, bootstrap: setup.bootstrap },
   });
-  expect((await orderRequest(db, ["fake", ...defaultOrder]))?.status).toBe(200);
   await tick(db, { fake: drivers.fake, boat: drivers.boat });
   await createIssueVmSweep(db, { drivers })();
   expect(await readAlerts(db, Date.now(), undefined, "ws")).toContainEqual(

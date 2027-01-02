@@ -1,5 +1,5 @@
 import type { SetupResponse } from "../contract";
-import { agentsExample, pastAgentName } from "./agents";
+import { pawsFileExample, pastAgentName } from "./agents";
 import { esc } from "./format";
 import { setupStep } from "./page-states";
 import { pluginHref, routeHref } from "./route";
@@ -8,7 +8,7 @@ import { runningCodeHost } from "./running-code-host";
 type Step = {
   title: string;
   hint: string | ((setup: SetupResponse) => string);
-  example?: () => string;
+  example?: (setup: SetupResponse) => string;
   done: (setup: SetupResponse) => boolean;
   result: (setup: SetupResponse) => string;
   action?: { label: string; href: string };
@@ -142,8 +142,8 @@ const signedInSteps = (codeHost: Step): readonly Step[] => [
   {
     ...FIRST_WORK_DONE,
     title: "Start your first work",
-    hint: "Open New work on the Issues page, describe the change and pick a repository. Its .agents/paws.yaml names the agents.",
-    example: agentsExample,
+    hint: "Open New work on the Issues page, describe the change and pick a repository. Its .agents/paws.yaml names the agents and where its VMs run.",
+    example: (setup) => pawsFileExample(setup.vmProviders),
     action: { label: "Start work", href: routeHref({ view: "issues", id: null }) },
   },
 ];
@@ -154,8 +154,8 @@ const LOCAL_STEPS: readonly Step[] = [
   {
     ...FIRST_WORK_DONE,
     title: "Start your first work",
-    hint: "Open New work on the Issues page, choose a Git folder and describe the change. The folder needs a committed .agents/paws.yaml that names the agents.",
-    example: agentsExample,
+    hint: "Open New work on the Issues page, choose a Git folder and describe the change. The folder needs a committed .agents/paws.yaml that names the agents and where its VMs run.",
+    example: (setup) => pawsFileExample(setup.vmProviders),
     action: { label: "Start work", href: routeHref({ view: "issues", id: null }) },
   },
 ];
@@ -222,7 +222,7 @@ export function renderSetupChecklist(setup: SetupResponse | null | undefined): s
       state: current ? "next" : "todo",
       title: step.title,
       hint: esc(typeof step.hint === "string" ? step.hint : step.hint(setup)),
-      code: step.example?.() ?? "",
+      code: step.example?.(setup) ?? "",
       side:
         step.action && (current || index < last)
           ? `<a class="btn${current ? " primary" : ""}" href="${step.action.href}">${esc(step.action.label)}</a>`

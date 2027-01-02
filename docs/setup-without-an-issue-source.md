@@ -61,7 +61,7 @@ Admins change roles, revoke access and restore it on Workspace › Members, as d
 
 ## Set up issue VMs
 
-Each piece of work runs in a VM of its own. Add a VM host or a cloud provider in Workspace › Virtual machines ([Issue VMs](create-vm.md#issue-vms)). Until one is set up, work waits and says so. [Install a coding agent](plugins.md#choose-the-provider-of-an-agent) with its provider, then sign in to it in Settings › Agent accounts. Overview lists these steps until each is done. The repository [names its agents in `.agents/paws.yaml`](configuration.md#choose-the-agents-in-pawsyaml).
+Each piece of work runs in a VM of its own. Add a VM host or a cloud provider in Workspace › Virtual machines ([Issue VMs](create-vm.md#issue-vms)). Until one is set up, work waits and says so. [Install a coding agent](plugins.md#choose-the-provider-of-an-agent) with its provider, then sign in to it in Settings › Agent accounts. Overview lists these steps until each is done. The repository [names its agents](configuration.md#choose-the-agents-in-pawsyaml) and [its VM providers](create-vm.md#choose-providers-for-a-repository) in `.agents/paws.yaml`.
 
 ## Start the first work item
 

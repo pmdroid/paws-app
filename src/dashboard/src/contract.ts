@@ -1426,6 +1426,7 @@ export function parseSetupResponse(input: unknown) {
         ...(body.plugins === undefined ? {} : { plugins: pluginSetup(body.plugins, path) }),
         issueVms: boolean(body, "issueVms", path),
         issueVmAllowance: boolean(body, "issueVmAllowance", path),
+        vmProviders: stringArray(body, "vmProviders", path),
         agent: boolean(body, "agent", path),
         delegated: boolean(body, "delegated", path),
       };
