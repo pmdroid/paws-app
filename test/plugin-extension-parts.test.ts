@@ -12,7 +12,7 @@ import {
   partsOfExtension,
 } from "../src/plugin-packages/extension-parts";
 import { parsePluginManifest } from "../src/plugin-packages/manifest";
-import type { Extension, PluginSettingsDeclaration } from "../src/plugins";
+import type { Extension, Need, PluginSettingsDeclaration } from "../src/plugins";
 import {
   approved,
   contract,
@@ -311,6 +311,32 @@ test("only Paws gives what a person approved or what passed Closeout", () => {
       expect(refused(name, where)).toBe(`Only Paws itself can give ${name}, not "it".`);
   for (const name of ["evidence@1", "unmerged@1"])
     expect([refused(name), refused(name, "triggers")]).toEqual([null, null]);
+});
+
+test("a plugin needs exactly the parts that its steps read, and can't read the model of a file", () => {
+  const made = (needs: readonly Need[], settings?: z.ZodObject) =>
+    partsOfExtension(
+      examplePlugin("odd", {
+        steps: {
+          it: step(needs, {
+            ...{ title: "T", takes: {}, gives: Message, ...(settings ? { settings } : {}) },
+            run: async () => ({ gives: { title: "", text: "" } }),
+          }),
+        },
+      }),
+    );
+  const refused = (needs: string[], given: ReturnType<typeof made>) =>
+    extensionPartsProblem("odd", needs, false, 0, undefined, given);
+  for (const need of ["change", "helper"] as const) {
+    expect(refused([need], made([need]))).toBeNull();
+    expect(refused([], made([need]))).toContain("needs exactly what its workflow steps read");
+    expect(refused([need], made([]))).toContain("needs exactly what its workflow steps read");
+  }
+  for (const name of ["provider", "model", "effort"])
+    expect(refused([], made([], z.strictObject({ [name]: z.string() })))).toBe(
+      `Only Paws itself reads the setting ${name}, so "it" can't have it.`,
+    );
+  expect(refused([], made([], z.strictObject({ models: z.string() })))).toBeNull();
 });
 
 test("a step that changes something outside takes something approved", () => {

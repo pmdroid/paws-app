@@ -1,1 +1,1 @@
-export default ["configuration", "core", "db"];
+export default ["configuration", "core", "db", "helper-models"];

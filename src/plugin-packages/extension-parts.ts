@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import Ajv2020 from "ajv/dist/2020";
 import { z } from "zod";
 import {
+  HELPER_SETTINGS,
   isPlain,
   PAGE_ICONS,
   statesProblem,
@@ -35,7 +36,12 @@ const CHECK_NEEDS: Readonly<Record<CheckNeed, true>> = {
   reviews: true,
   programs: true,
 };
-const STEP_NEEDS: Readonly<Record<Need, true>> = { work: true, quality: true };
+const STEP_NEEDS: Readonly<Record<Need, true>> = {
+  work: true,
+  quality: true,
+  change: true,
+  helper: true,
+};
 const NEEDS: Readonly<Record<ExtensionNeed, true>> = {
   ...CHECK_NEEDS,
   ...STEP_NEEDS,
@@ -191,7 +197,10 @@ export const ExtensionManifest = {
               .array(z.strictObject({ name: field, contract: contractName, many: z.boolean() }))
               .max(10)
               .refine(...byName),
-            needs: z.array(z.enum(["work", "quality"])).max(2),
+            needs: z
+              .array(z.enum(["work", "quality", "change", "helper"]))
+              .max(4)
+              .refine(...unique<string>(String)),
             by: z.enum(["code", "helper", "agent"]),
             outside: z.literal(true).optional(),
             states: StepStatesForm.optional(),
@@ -303,14 +312,17 @@ function workflowsProblem(needs: readonly string[], { workflows }: ExtensionMani
     return "An extension that starts workflows needs workflows and lists its triggers, both or neither.";
   const used = new Set<string>(steps.flatMap((step) => step.needs));
   if (Object.keys(STEP_NEEDS).some((need) => needs.includes(need) !== used.has(need)))
-    return "An extension needs exactly what its workflow steps read, such as work or quality.";
+    return "An extension needs exactly what its workflow steps read, such as work or change.";
   const taken = [...triggers, ...steps].find(({ gives }) => RESERVED.test(gives));
   if (taken) return `Only Paws itself can give ${taken.gives}, not "${taken.name}".`;
   /* Security: These words can go to places outside that make links and mentions out of them. */
-  for (const { name, title, by, states = {} } of steps) {
+  for (const { name, title, by, states = {}, settings = {} } of steps) {
     if (!isPlain(title)) return `The title of the step "${name}" has to be plain text.`;
     const wrong = statesProblem(states as StepStates, by === "code");
     if (wrong) return `The step "${name}" can't be added: ${wrong}.`;
+    /* Invariant: In a workflow file these three always say which model a step asks. */
+    const own = HELPER_SETTINGS.find((one) => Object.hasOwn(fieldsOf(settings), one));
+    if (own) return `Only Paws itself reads the setting ${own}, so "${name}" can't have it.`;
   }
   const wild = steps.find(
     ({ outside, takes }) =>

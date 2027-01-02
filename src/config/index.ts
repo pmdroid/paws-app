@@ -60,6 +60,8 @@ export {
 export {
   agentPresetsSchema,
   agentProfileSchema,
+  modelSchema,
+  providerSchema,
   presetNamed,
   profilesProblem,
   sharesModel,

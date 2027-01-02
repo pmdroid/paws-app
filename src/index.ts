@@ -1965,6 +1965,10 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       tools: extensions.forHelper,
       openReader: () => ({ reader: repositoryReader, pathOf: repositoryPath }),
     },
+    sourceOf: (name) => {
+      const repository = repositoryBinding(name);
+      return repository && { access: repositoryAccess, repository: repositoryIdOf(repository) };
+    },
     readMerge: async (itemId) => (orchestrator ? orchestrator.readMerge(itemId) : null),
     machines: {
       async repository(name) {

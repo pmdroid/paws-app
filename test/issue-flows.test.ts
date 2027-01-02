@@ -22,6 +22,7 @@ import {
 import { outOfBlock, problems } from "../src/workflows/definition";
 import { readDefinition } from "../src/workflows/files";
 import { createPeople } from "../src/workflows/people";
+import issueMatch from "../packages/plugin-issue-match/src/index";
 import {
   actor,
   flowFile,
@@ -40,7 +41,7 @@ afterEach(async () => {
   for (const world of worlds.splice(0)) await world.end();
 });
 async function open(files: Files | null, connections = 1): Promise<IssueWorld> {
-  const world = await issueWorld(files, { connections });
+  const world = await issueWorld(files, { connections, plugins: [issueMatch()] });
   worlds.push(world);
   return world;
 }
@@ -712,12 +713,14 @@ describe("the guide", () => {
   const examples = shown.get(false)!;
 
   test("its examples are files that Paws takes, and do what it says", async () => {
-    expect(examples).toHaveLength(3);
+    expect(examples).toHaveLength(5);
     const world = await open({
       ...{ "default.yaml": examples[0]!, "ask-first.yaml": examples[1]! },
       "ask-after.yaml": examples[2]!,
     });
     const kit = await world.workflows.kitOf("workspace");
+    readDefinition(kit, examples[3]!, "default");
+    readDefinition(kit, examples[4]!, "match-first");
     const { title: _, ...normal } = readDefinition(kit, examples[0]!, "default");
     const { title: __, ...shipped } = SHIPPED_FLOW;
     expect(JSON.parse(JSON.stringify(normal))).toMatchObject(shipped);

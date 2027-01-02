@@ -5,6 +5,7 @@ import {
   workflowTeamsSteps,
   type Db,
 } from "../db";
+import { pickProblemsSteps } from "../helper-models";
 import { journalCaught } from "../journal";
 import type { Event } from "../plugins";
 import { problems, type Definition, type Kit } from "./definition";
@@ -25,15 +26,21 @@ type Ready = Readonly<{
 
 /* Invariant: The files that may start a run now: right once, allowed for their team, and with every part installed. */
 async function readyFiles(store: Db, workspaceId: string, kit: Kit): Promise<Ready[]> {
-  const files = await store.run(function* (q) {
+  return store.run(function* (q) {
     const rows = yield* workflowFilesSteps(q, workspaceId);
-    return foundFiles(rows, yield* workflowTeamsSteps(q, workspaceId));
-  });
-  return files.flatMap(({ row: { commit, createdAt }, found }) => {
-    if (found.kind === "none") return [];
-    const { id, team, value } = found.file;
-    const definition = value as Definition;
-    return problems(kit, definition).length ? [] : [{ id, team, definition, commit, createdAt }];
+    const ready: Ready[] = [];
+    for (const file of foundFiles(rows, yield* workflowTeamsSteps(q, workspaceId))) {
+      const { row, found } = file;
+      if (found.kind === "none") continue;
+      const { id, team, value } = found.file;
+      const definition = value as Definition;
+      if (problems(kit, definition).length) continue;
+      /* Invariant: An optional step with a model that is gone fails alone, and the run goes on without it. */
+      const picks = yield* pickProblemsSteps(q, workspaceId, definition.steps);
+      if (picks.some(({ optional }) => !optional)) continue;
+      ready.push({ id, team, definition, commit: row.commit, createdAt: row.createdAt });
+    }
+    return ready;
   });
 }
 

@@ -244,6 +244,7 @@ test("a local Paws offers what it can use, installs it with one request and runs
     "Agent pictures",
     "Findings",
     "Workflows",
+    "Issue match",
     "Pylon",
     "Tailscale",
     "1Password",
