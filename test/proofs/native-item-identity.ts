@@ -1,5 +1,5 @@
 import { widgetAgent } from "./fixtures/widget-agent";
-import { getWorkItemSteps } from "../../src/db";
+import { getWorkItemSteps, insertStartedRunSteps } from "../../src/db";
 import { askSteps } from "../../src/loop";
 import { findOpenQuestionSteps, getQuestionSteps } from "../../src/questions";
 import type { Proof } from "./harness";
@@ -51,6 +51,7 @@ export default {
           createdAt: Date.now(),
         }),
       );
+      yield* insertStartedRunSteps(q, NATIVE_ID, Date.now());
     });
     const item = (await proof.store.run((q) => getWorkItemSteps(q, NATIVE_ID)))!;
     proof.expect(
