@@ -129,7 +129,7 @@ describe("a control plane that dies around the call to GitHub's merge queue", ()
     expect(await h.pass(item.id)).toMatchObject(queued);
     expect(await h.pass(item.id)).toMatchObject(queued);
     expect(queue.enqueued).toEqual([{ pullRequestId: `PR_${item.pull}`, head: item.accepted }]);
-    expect(h.lines.filter(({ body }) => body.startsWith("Added "))).toHaveLength(1);
+    expect(h.lines).toEqual([]);
     queue.merge(item.pull, "queue-merge-sha");
     expect(await h.pass(item.id)).toEqual({ kind: "merged" });
     expect(h.github.merged).toEqual([]);
@@ -535,9 +535,6 @@ describe("a pull request that GitHub's merge queue doesn't let go of", () => {
       const step = await h.pass(item.id, round === 2 ? fresh(item) : undefined);
       expect(step).toMatchObject({
         ...{ kind: "wait", reason: "leaving_queue", githubQueue: { queued: true } },
-        message: expect.stringContaining(
-          mode === "still in" ? "GitHub still has the pull request" : "GitHub doesn't say whether",
-        ),
       });
       expect(host.asked).toBe(round + 1);
       expect((await mergeOf(h.db, item.id))?.result).not.toHaveProperty("seen");
@@ -654,8 +651,7 @@ describe("a pull request that GitHub's merge queue doesn't let go of", () => {
     while (pauses.length < 15) {
       expect(await loop.tick()).not.toBeNull();
       const { reason, line, lookAt } = (await wait())!;
-      expect(reason).toBe("leaving_queue");
-      expect(line).toContain("GitHub doesn't say whether the pull request left its merge queue");
+      expect({ reason, line }).toEqual({ reason: "leaving_queue", line: "" });
       pauses.push(lookAt! - h.clock.now());
       h.clock.advance(pauses.at(-1)! + (pauses.length === 14 ? 2 * 24 * 60 * 60_000 : 0));
     }
@@ -832,7 +828,7 @@ describe("a pull request that GitHub's merge queue doesn't let go of", () => {
       for (const given of [undefined, fresh(item)])
         expect(await h.pass(item.id, given)).toMatchObject({
           ...{ kind: "wait", githubQueue: { queued: true } },
-          message: "Could not read the GitHub merge queue.",
+          unread: "queue",
         });
       const { result } = (await mergeOf(h.db, item.id))!;
       expect(result).toMatchObject({ merged: false, outcome: "queued" });

@@ -230,7 +230,7 @@ describe("advanceMerge: the lane only merges mergeable(S)", () => {
     expect((await getWorkItem(h.db, "ENG-1"))?.state).toBe("verifying");
     expect(await reverifyJobs(h)).toEqual([`reverify:ENG-1:${rebased}:merge:1`]);
     expect(h.github.merged).toEqual([]);
-    expect(h.bodies("status")).toEqual([`Rebased onto main ${main.slice(0, 7)}, re-verifying.`]);
+    expect(h.bodies("status")).toEqual([]);
     expect(h.bodies("thought")).toEqual([]);
     expect(h.bodies("afterPullRequest")).toEqual([]);
 
@@ -291,7 +291,7 @@ describe("advanceMerge: the lane only merges mergeable(S)", () => {
       kind: "wait",
       reason: "ci",
       head: item.accepted,
-      message: "The pull request head changed before the merge. Reading it again.",
+      reread: true,
     });
     expect((await getWorkItem(h.db, "ENG-1"))?.state).toBe("merge_queue");
     expect(await h.remoteHead("ENG-1")).toBe(item.accepted);
@@ -331,7 +331,7 @@ describe("Manual merge policy", () => {
       reason: "review",
       queued: true,
       head: item.accepted,
-      message: "Checks passed. Waiting for a person to merge this pull request in GitHub.",
+      fact: { code: "by_hand", number: 1 },
       manualReview: receipt,
     });
     if (saved.kind !== "wait") throw new Error("Expected the manual merge wait.");
@@ -647,9 +647,7 @@ describe('advanceMerge and "When main moved before the merge"', () => {
     expect(await onMovedMain(h, head, main)).toBe(true);
     expect(rebased).toMatchObject({ kind: "wait", reason: "ci", base: main, head });
     expect((await getWorkItem(h.db, "ENG-1"))?.state).toBe("merge_queue");
-    expect(h.bodies("status")).toEqual([
-      `Branch updated onto main ${main.slice(0, 7)}, waiting for CI. Closeout does not run again, because "When main moved before the merge" for this task is set to wait for CI in Workspace → Merging.`,
-    ]);
+    expect(h.bodies("status")).toEqual([]);
     expect(await h.pass("ENG-1")).toMatchObject({ kind: "wait", reason: "ci", head });
     expect(h.github.merged).toEqual([]);
 
@@ -720,9 +718,7 @@ describe('advanceMerge and "When main moved before the merge"', () => {
     expect(await h.pass("ENG-1")).toMatchObject({ kind: "wait", reason: "ci" });
     const head = await h.remoteHead("ENG-1");
     expect(head).not.toBe(item.accepted);
-    expect(h.bodies("status")).toEqual([
-      `Main changed apps/web, which this pull request changes too. Branch updated onto main ${main.slice(0, 7)}, waiting for CI.`,
-    ]);
+    expect(await onMovedMain(h, head, main)).toBe(true);
     expect(await h.pass("ENG-1")).toEqual({ kind: "merged" });
     expect(h.github.merged.map((merge) => merge.expectedHeadSha)).toEqual([head]);
     expect(await reverifyJobs(h)).toEqual([]);
@@ -752,11 +748,11 @@ describe('advanceMerge and "When main moved before the merge"', () => {
     const h = await start({ settings: { mainMoved: "overlap" } });
     h.state.upToDateRule = true;
     const item = await h.addItem("ENG-1");
-    await h.moveMain("side.txt", "side\n");
+    const main = await h.moveMain("side.txt", "side\n");
     expect(await h.pass("ENG-1")).toMatchObject({ kind: "wait", reason: "ci" });
     const head = await h.remoteHead("ENG-1");
     expect(head).not.toBe(item.accepted);
-    expect(h.bodies("status")[0]).toContain("GitHub requires branches to be up to date");
+    expect(await onMovedMain(h, head, main)).toBe(true);
     expect(await h.pass("ENG-1")).toEqual({ kind: "merged" });
     expect(h.github.merged.map((merge) => merge.expectedHeadSha)).toEqual([head]);
     expect(await reverifyJobs(h)).toEqual([]);

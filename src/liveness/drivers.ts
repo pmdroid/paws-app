@@ -126,7 +126,7 @@ export function* itemDriversSteps(
           );
         if (record?.reason === "issue_vm" && phase?.code.startsWith("issue_vm_"))
           return wait(record.reason, record.since, phase.text);
-        if (record) return wait(record.reason, record.since, record.line);
+        if (record) return wait(record.reason, record.since, record.line || null);
         const setup = sources.setupHolds.get(id);
         if (state === "queued" && setup)
           return wait("runner_setup", setup.since, phase?.text ?? null);

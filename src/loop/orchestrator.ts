@@ -813,6 +813,7 @@ import {
   type PullMergeable,
   leaveHostQueue,
   leaveQueueHandler,
+  slowWords,
 } from "../merge";
 import { createAcpActivityReporter, LIVE_LINE_MS, publicToolText } from "./activity";
 import {
@@ -1644,11 +1645,14 @@ export class Orchestrator {
       const parked = await parkMerge(this.store, job, this.now(), waiting, mergeWaitActions);
       if (parked === "parked" || parked === "lost") return;
       const itemId = readString(job.payload, "itemId");
+      const item = itemId ? await this.store.run((q) => getWorkItemSteps(q, itemId)) : null;
+      const repository = item && (await this.repositoryForItem(item));
+      const words = slowWords(waiting, repository ? repositoryIdOf(repository) : "");
       if (
         parked === "ask" &&
         itemId &&
         (await askAboutSlowCi(this.store, itemId, {
-          checks: waiting.message,
+          checks: words,
           neverStarted: waiting.ask === true,
           now: this.now(),
         }))
@@ -1656,12 +1660,11 @@ export class Orchestrator {
         await this.flush();
         return;
       }
-      const item = itemId ? await this.store.run((q) => getWorkItemSteps(q, itemId)) : null;
       if (item)
         await this.fail(
           item,
           "merge",
-          withAcceptedBranch(`merge timed out waiting for GitHub: ${waiting.message}`, item),
+          withAcceptedBranch(`merge timed out waiting for GitHub: ${words}`, item),
         );
     });
     jobs.register(JOB_KIND.queueConflicts, async (job, context) => {
@@ -7288,7 +7291,7 @@ export class Orchestrator {
             return published;
           const debounceUntil = ciWaitReadAt + (this.options.ciReadDebounceMs ?? 60_000);
           return this.now() < debounceUntil
-            ? { kind: "wait", reason: "ci", message: "Waiting to read CI again.", debounceUntil }
+            ? { kind: "wait", reason: "ci", debounceUntil }
             : published;
         },
         openPull: (item) => this.openPullForMerge(item, run),
@@ -7369,7 +7372,12 @@ export class Orchestrator {
         function* (this: Orchestrator, q: Q) {
           const item = yield* getWorkItemSteps(q, itemId);
           if (item?.state === "merge_queue")
-            yield* this.statusAfterPullRequestSteps(q, item, step.message, step.reason);
+            yield* this.statusAfterPullRequestSteps(
+              q,
+              item,
+              step.line ?? `${item.key}: waiting to merge`,
+              step.reason,
+            );
         }.bind(this),
       );
     return step;

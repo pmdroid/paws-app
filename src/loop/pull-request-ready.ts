@@ -40,10 +40,10 @@ export async function waitForReady(
   const call = { signal };
   const current = readyValue(await host.changes.read(change, call));
   if (!current || current.state !== "open" || current.head.commit !== head) return null;
-  const wait = (message: string, at = now + 60000): MergeStep => ({
+  const wait = (line: string, at = now + 60000): MergeStep => ({
     kind: "wait",
     reason: "review",
-    message,
+    line,
     recheckAt: at,
     head,
   });
@@ -73,7 +73,7 @@ export async function waitForReady(
       return {
         kind: "wait",
         reason: "ci",
-        message: "CI failed on the draft.",
+        line: "CI failed on the draft.",
         recheckAt: now + 60000,
       };
     }

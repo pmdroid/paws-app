@@ -14,7 +14,6 @@ export type MergeQueuePosition = {
   aheadItemId: string | null;
   busy: boolean;
   nextItemId: string | null;
-  notifiedPosition: number | null;
 };
 
 const HOLDING = ["merge_queue", "verifying"] as const satisfies readonly WorkItemState[];
@@ -129,16 +128,6 @@ export function* returnToMergeQueueSteps(q: Q, itemId: string) {
   );
 }
 
-export function* markMergeQueueNotifiedSteps(q: Q, itemId: string, position: number) {
-  const { mergeQueueEntry } = q.t;
-  yield* q.exec(
-    q.orm
-      .update(mergeQueueEntry)
-      .set({ notifiedPosition: position })
-      .where(eq(mergeQueueEntry.itemId, itemId)),
-  );
-}
-
 type MergeHeld = (q: Q, itemId: string) => Steps<boolean>;
 
 export function* listMergeQueuesSteps(q: Q, held?: MergeHeld) {
@@ -153,7 +142,6 @@ export function* listMergeQueuesSteps(q: Q, held?: MergeHeld) {
         projectName: sql<
           string | null
         >`CASE WHEN ${workItem.projectId} = ${mergeQueueEntry.lane} OR ${mergeQueueEntry.lane} LIKE ${workItem.projectId} || ':%' THEN ${workItem.projectName} END`,
-        notifiedPosition: mergeQueueEntry.notifiedPosition,
         state: workItem.state,
       })
       .from(mergeQueueEntry)

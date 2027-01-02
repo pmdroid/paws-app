@@ -100,7 +100,7 @@ test("a merge waiting behind the task ahead reads again within 15 minutes, and a
     });
     const loop = new JobLoop(db, clock);
     loop.register(JOB_KIND.merge, async (job) => {
-      await parkMerge(db, job, clock.now(), { queued: true, reason: "ahead", message: "Second." });
+      await parkMerge(db, job, clock.now(), { queued: true, reason: "ahead", line: "Second." });
     });
     expect((await loop.tick())?.id).toBe(id);
     expect((await getJob(db, id))!.runAt).toBeLessThanOrEqual(clock.now() + 15 * 60_000);
@@ -179,7 +179,7 @@ describe("merge CI wait", () => {
       await parkMerge(db, job, clock.now(), {
         queued: reason === "review",
         reason,
-        message: reason === "review" ? "Waiting for an approving review." : "CI 4 of 6 done.",
+        line: reason === "review" ? "Waiting for an approving review." : "CI 4 of 6 done.",
       });
     });
     await loop.tick();
@@ -209,7 +209,7 @@ describe("merge CI wait", () => {
       await parkMerge(db, job, clock.now(), {
         queued: true,
         reason: "policy",
-        message: "The Closeout policy on main doesn't load.",
+        line: "The Closeout policy on main doesn't load.",
         githubQueue: { queued: false },
       });
     });
@@ -430,7 +430,7 @@ describe("merge job retries", () => {
       const itemId = (job.payload as { itemId: string }).itemId;
       expect((await db.run((q) => mergeWaitsSteps(q, [itemId]))).get(itemId)).toMatchObject({
         reason: "rate_limit",
-        line: "Waiting for GitHub's API rate limit to reset at 08:05 UTC",
+        detail: { until: resetAt },
       });
     }
     expect(new Set(parked.map((job) => job.runAt)).size).toBe(3);

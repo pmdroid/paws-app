@@ -8,7 +8,7 @@ export const LOOK_MS = 30_000;
 export const PENDING_MERGE = "Waiting for GitHub to confirm the previous merge outcome.";
 
 export function pendingMergeOutcome(): MergeStep {
-  return { kind: "wait", reason: "merge_outcome", message: PENDING_MERGE };
+  return { kind: "wait", reason: "merge_outcome" };
 }
 
 export type HostOf = (repository: string) => Pick<CodeHost, "changes" | "mergeQueue"> | null;

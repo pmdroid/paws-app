@@ -102,7 +102,7 @@ export function waitState(
   if (fact?.code === "host_queue") return own(MERGE, "host_lane", at);
   if (fact?.code === "lane") return own(MERGE, "lane", { ahead: fact.ahead });
   if (fact?.code === "by_hand") return own(MERGE, "by_hand", { ...at, number: fact.number });
-  if (fact?.code === "feedback") return null;
+  if (fact?.code === "feedback") return own(MERGE, "feedback");
   switch (reason) {
     case "check_hold":
       return typeof detail.checkId === "string"
@@ -111,7 +111,7 @@ export function waitState(
     case "ci":
       return fact?.code === "checks"
         ? own(MERGE, "ci", { passed: fact.passed, all: fact.total })
-        : null;
+        : own(MERGE, "ci_wait");
     case "review":
     case "github_review":
       return pullNumber === null ? null : own(MERGE, "review", { ...at, number: pullNumber });

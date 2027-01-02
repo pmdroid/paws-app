@@ -7,6 +7,7 @@ import { laneTurn, serialMergeStep, type LaneTurn, type SerialMergeFacts } from 
 const S = "a".repeat(40);
 const S2 = "c".repeat(40);
 const MAIN = "b".repeat(40);
+const THREAD = "https://github.test/acme/app/pull/7#discussion_r1";
 
 function facts(overrides: Partial<MergeFacts> = {}): MergeFacts {
   return {
@@ -33,7 +34,7 @@ function pull(
     head: S,
     base: MAIN,
     containsMain: true,
-    readiness: { outcome: "ready", message: "CI passed", ...readiness } as Readiness,
+    readiness: { outcome: "ready", ...readiness } as Readiness,
     review: "none",
     ...rest,
   };
@@ -232,7 +233,6 @@ describe("merge lane turn", () => {
         kind: "carry",
         head: S2,
         base: MAIN,
-        message: `Branch updated onto main ${MAIN.slice(0, 7)}, waiting for CI. Closeout does not run again, because "When main moved before the merge" for this task is set to wait for CI in Workspace → Merging.`,
       },
       leaveQueue: false,
     });
@@ -255,30 +255,22 @@ describe("merge lane turn", () => {
   test("with overlap, a head main's commits do not touch merges without a rebase", async () => {
     const lane = fakeLane(
       { containsMain: false, apart: true },
-      { read: pull({}, { containsMain: false, apart: true, shared: [] }) },
+      { read: pull({}, { containsMain: false, apart: true }) },
     );
     const turn = await lane.turn;
     expect(lane.calls).toEqual(["read", `squash:${S}`]);
     expect(stepFor(turn, { mainMoved: "overlap" }).step).toEqual({ kind: "merged" });
   });
 
-  test("with overlap, a shared file or GitHub's up-to-date rule rebases and names why", async () => {
+  test("with overlap, a head main's commits touch is rebased and waits for CI", async () => {
     const shared = await fakeLane(
       { containsMain: false, apart: false },
-      { read: pull({}, { containsMain: false, apart: false, shared: ["apps/web"] }) },
+      { read: pull({}, { containsMain: false, apart: false }) },
     ).turn;
     expect(stepFor(shared, { mainMoved: "overlap" }).step).toMatchObject({
       kind: "carry",
       head: S2,
-      message: `Main changed apps/web, which this pull request changes too. Branch updated onto main ${MAIN.slice(0, 7)}, waiting for CI.`,
-    });
-    const rule = await fakeLane(
-      { containsMain: false, apart: false },
-      { read: pull({}, { containsMain: false, apart: false, shared: [], upToDateRule: true }) },
-    ).turn;
-    expect(stepFor(rule, { mainMoved: "overlap" }).step).toMatchObject({
-      kind: "carry",
-      message: expect.stringContaining("GitHub requires branches to be up to date"),
+      base: MAIN,
     });
   });
 
@@ -304,7 +296,6 @@ describe("merge lane turn", () => {
       step: {
         kind: "wait",
         reason: "ci",
-        message: "The pull request head changed before the merge. Reading it again.",
         reread: true,
         base: MAIN,
         head: S,
@@ -325,7 +316,6 @@ describe("merge lane turn", () => {
         kind: "wait",
         reason: "review",
         queued: true,
-        message: "Could not read the pull request's reviews.",
         waitReason: "review_unreadable",
         base: MAIN,
         head: S,
@@ -375,7 +365,6 @@ describe("merge lane turn", () => {
       step: {
         kind: "wait",
         reason: "ci",
-        message: "Main moved before the merge. Reading it again.",
         reread: true,
         base: MAIN,
         head: S,
@@ -402,7 +391,6 @@ describe("merge lane turn", () => {
           message: "CI failed on the candidate commit",
           readiness: {
             outcome: "ci_failed",
-            message: "CI failed on the candidate commit",
             failedChecks: [{ name: "ci", url: null }],
           },
         },
@@ -426,7 +414,6 @@ describe("merge lane turn", () => {
           message: "Waiting for 1 unresolved review thread(s).",
           readiness: {
             outcome: "pending",
-            message: "Waiting for 1 unresolved review thread(s).",
             unresolvedThreads: 1,
           },
         },
@@ -441,7 +428,7 @@ describe("merge lane turn", () => {
   test("pending CI waits on S and keeps the place", async () => {
     const lane = fakeLane(
       { ci: "pending" },
-      { read: pull({ outcome: "pending", message: "Waiting for checks: ci." }) },
+      { read: pull({ outcome: "pending", waitingFor: ["ci"] }) },
     );
     const turn = await lane.turn;
     expect(lane.calls).toEqual(["read"]);
@@ -449,7 +436,7 @@ describe("merge lane turn", () => {
       step: {
         kind: "wait",
         reason: "ci",
-        message: "Waiting for checks: ci.",
+        ci: { outcome: "pending", waitingFor: ["ci"] },
         base: MAIN,
         head: S,
       },
@@ -463,8 +450,8 @@ describe("merge lane turn", () => {
       {
         read: pull({
           outcome: "pending",
-          message: "Waiting for 1 unresolved review thread(s).",
           unresolvedThreads: 1,
+          threads: [THREAD],
         }),
       },
     ).turn;
@@ -473,8 +460,8 @@ describe("merge lane turn", () => {
         kind: "wait",
         reason: "review",
         queued: true,
-        message: "Waiting for 1 unresolved review thread(s).",
         fact: { code: "threads", open: 1 },
+        asks: { threads: [THREAD] },
         base: MAIN,
         head: S,
       },
@@ -487,7 +474,7 @@ describe("merge lane turn", () => {
     expect(stepFor(review).step).toMatchObject({
       kind: "wait",
       reason: "review",
-      message: "Changes were requested on the pull request. It merges once approved.",
+      fact: { code: "changes_requested" },
     });
   });
 
@@ -534,7 +521,6 @@ describe("merge lane turn", () => {
         read: pull({
           outcome: "blocked",
           why: "unreadable",
-          message: "could not read GitHub CI and review threads",
         }),
       },
     ).turn;
@@ -548,7 +534,6 @@ describe("merge lane turn", () => {
         read: pull({
           outcome: "blocked",
           why: "closed",
-          message: "pull request is no longer open",
         }),
       },
     );
