@@ -216,10 +216,10 @@ describePglite((connect) => {
     expect(after[0]).toMatchObject({ idle: true, hasRunWork: true });
   });
 
-  test("the overview reports host numbers, slots and each session's phase", async () => {
+  test("the overview reports host numbers, slots and its sessions", async () => {
     const db = await open();
     await db.run(function* (q) {
-      const { closeoutProgress, linearSession, runnerCapacity, runnerHelper, workItem } = q.t;
+      const { linearSession, runnerCapacity, runnerHelper, workItem } = q.t;
       yield* insertRunnerSteps(q, "box");
       yield* recordRunnerHostStatusSteps(q, "box", { cpuPercent: 1 }, 40);
       yield* recordRunnerHostStatusSteps(
@@ -244,34 +244,10 @@ describePglite((connect) => {
       yield* insertWorkSteps(q, "run-4", { createdAt: 4 });
       yield* insertWorkSteps(q, "run-ended", { createdAt: 5, status: "ended", endedAt: 6 });
       yield* q.exec(
-        q.orm.update(workItem).set({ state: "verifying" }).where(eq(workItem.id, "item-run-1")),
-      );
-      yield* q.exec(
         q.orm
           .update(workItem)
           .set({ checkpoint: jsonValue(q, { phase: "merge_queue" }) })
           .where(eq(workItem.id, "item-run-2")),
-      );
-      const progress = (id: string, itemId: string, decision: string, updatedAt: number) => ({
-        id,
-        itemId,
-        taskId: "task",
-        base: "base",
-        head: "head",
-        policyDigest: "digest",
-        decision,
-        startedAt: 1,
-        updatedAt,
-      });
-      yield* q.exec(
-        q.orm
-          .insert(closeoutProgress)
-          .values([
-            progress("p1", "item-run-3", "accepted", 9),
-            progress("p2", "item-run-3", "rejected", 9),
-            progress("p3", "item-run-4", "rejected", 8),
-            progress("p4", "item-run-4", "accepted", 9),
-          ]),
       );
       yield* q.exec(q.orm.insert(linearSession).values({ sessionId: "s", createdAt: 0 }));
       const helper = (id: string, purpose: string | null) => ({
@@ -313,19 +289,17 @@ describePglite((connect) => {
       codingAgents: [],
     });
     expect(
-      runner!.running.map(({ runId, phase, startedAt, movable }) => ({
+      runner!.running.map(({ runId, startedAt, movable }) => ({
         runId,
-        phase,
         startedAt,
         movable,
       })),
     ).toEqual([
-      { runId: "run-1", phase: "closeout", startedAt: 1, movable: true },
-      { runId: "run-2", phase: "merging", startedAt: 2, movable: false },
-      { runId: "run-3", phase: "fixing", startedAt: 3, movable: true },
+      { runId: "run-1", startedAt: 1, movable: true },
+      { runId: "run-2", startedAt: 2, movable: false },
+      { runId: "run-3", startedAt: 3, movable: true },
       {
         runId: "run-4",
-        phase: "working",
         startedAt: 4,
         movable: true,
       },

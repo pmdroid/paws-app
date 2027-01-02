@@ -145,8 +145,8 @@ function choiceFields(
   );
 }
 
-export function fieldProblem(message: string): string {
-  const text = message.replace(/^conflictProne\w+\s*/, "");
+function fieldProblem(field: string, message: string): string {
+  const text = message.replace(`${field} `, "");
   return text.charAt(0).toUpperCase() + text.slice(1);
 }
 
@@ -259,7 +259,7 @@ function conflictProneFields(data: MergeSettingsView, view: View): string {
       unit: rule.unit,
       max: rule.max,
       value,
-      problem: view.error && view.field === rule.key ? fieldProblem(view.error) : null,
+      problem: view.error && view.field === rule.key ? fieldProblem(rule.key, view.error) : null,
     });
   }).join("");
 }

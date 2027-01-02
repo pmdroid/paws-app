@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { fullStatusFixture, pageData } from "../../test/fixtures";
 import type { StatusQuestion, StatusSplit, StatusSplitDraft } from "../contract";
 import { openSplitFeedback, selectSplitDraft, splitCard, splitDecisionWord } from "./issue-split";
-import { splitBranch, splitParentStatus, splitRail } from "./issue-split-progress";
+import { splitBranch, splitRail } from "./issue-split-progress";
 import { render } from "./render";
 
 const draft = (title: string, waitsFor: number[] = []): StatusSplitDraft => ({
@@ -300,7 +300,6 @@ test("automatic approval, partial filing and filed children", () => {
     children: [{ position: 0, identifier: "ENG-201", url: null, merged: false }],
   });
   const filing = text(splitCard({ split: filingSplit, identifier: "ENG-102", tracker: "Linear" }));
-  expect(splitParentStatus(filingSplit)).toBe("Filing sub-issues");
   expect(text(splitBranch(filingSplit))).toContain("Split approved automatically");
   expect(filing).toContain("Paws approved the split automatically");
   expect(text(splitRail({ split: filingSplit }))).toContain("1 of 2 filed so far.");
@@ -356,7 +355,6 @@ test("automatic approval, partial filing and filed children", () => {
     filedAt: "2026-12-21T10:05:00.000Z",
     closedAt: "2026-12-21T12:00:00.000Z",
   });
-  expect(splitParentStatus(closedSplit)).toBe("Done · Both sub-issues merged");
   expect(
     text(splitCard({ split: closedSplit, identifier: "ENG-102", tracker: "Linear" })),
   ).toContain("Paws marked ENG-102 done.");

@@ -69,9 +69,7 @@ function build() {
         position: null,
         itemId: id,
         repository: lane.repository,
-        enqueuedAt: ago(minutes),
         acceptedAt: ago(minutes),
-        detail: null,
         settings: QUEUE,
         steps: ["Rebase onto main", "Re-run Closeout", "Squash merge"].map((name) => ({
           name,
@@ -106,7 +104,6 @@ lanes.wait(AUDIT, EXPORT, {
   position: 1,
   waitingFor: "ci",
   wait: { code: "branch_updated", main: "a1c9e07" },
-  detail: "Branch updated onto main a1c9e07, waiting for CI.",
   ciWait: {
     head: "b7e21aa",
     startedAt: ago(9),
@@ -160,8 +157,6 @@ busy.wait(AUDIT, ["ENG-105", "CSV and JSON formatters", 484, 72], {
   position: 2,
   waitingFor: "ci",
   wait: { code: "branch_updated", main: "a1c9e07" },
-  detail:
-    "Main changed src/export/csv.ts, which this pull request changes too. Branch updated onto main a1c9e07, waiting for CI.",
   ciWait: { head: "b7e21aa", startedAt: ago(9), checks: [], passed: 5, total: 7 },
   waiting: {
     kind: "pr_ci",
@@ -175,7 +170,6 @@ busy.wait(
   {
     position: 3,
     waitingFor: "ahead",
-    detail: "Starts when #484 merges",
     after: { itemId: "ENG-105", files: ["src/export/csv.ts"] },
     settings: { order: "queue", mainMoved: "closeout", rule: "Bug" },
   },
@@ -183,12 +177,10 @@ busy.wait(
 busy.wait(AUDIT, ["ENG-108", "Store the export format on the job", 487, 12], {
   waitingFor: "review",
   wait: { code: "changes_requested" },
-  detail: "Changes were requested on the pull request. It merges once approved.",
 });
 busy.wait(RUNNERS, ["ENG-136", "Enroll issue VMs automatically", 481, 34], {
   position: 1,
   waitingFor: "closeout",
-  detail: "Re-checking, keeps its place.",
 });
 busy.wait(RUNNERS, ["ENG-137", "Drop root before the first checkout", 489, 5], {
   position: 2,
@@ -198,7 +190,6 @@ busy.wait(SITE, ["ENG-120", "Landing copy", 31, 4], {
   waitingFor: "ci",
   settings: GREEN,
   wait: { code: "no_checks" },
-  detail: "Waiting for CI on the candidate commit.",
 });
 busy.finish(SEARCH, ["ENG-147", "Rank palette results by recency", 477, 26], "conflict");
 busy.finish(RUNNERS, ["ENG-133", "Report the runner's free disk space", 473, 210], "ci_failed");

@@ -91,7 +91,6 @@ export function* itemDriversSteps(
       { ...sources, items: group },
       now,
       {
-        kind: "dashboard",
         workspaceId,
         runnerNames: "all",
         issues: new Set(group.map((item) => item.identifier)),

@@ -16,7 +16,7 @@ import {
   render,
   type RenderModel,
 } from "./render";
-import { parseRoute, routeHref, type Route } from "./route";
+import { parseRoute, type Route } from "./route";
 import { checkKey } from "./closeout";
 import { clock24, esc } from "./format";
 import type { WorkStatus } from "../contract";
@@ -667,138 +667,18 @@ describe("status views", () => {
     ).toBe("?state=done&project=none&agent=Codex&q=a");
   });
 
-  test("a queued item shows its place in line on the run and issue pages", () => {
+  test("an item that waits shows the line of its status and no words of its own", () => {
     const snapshot = fullStatusFixture();
-    const run = snapshot.runs.find((entry) => entry.id === "r-102");
-    const item = snapshot.items.find((entry) => entry.id === run?.itemId);
-    if (!run || !item) throw new Error("missing fixture");
-    item.state = "queued";
-    const before = render(model({ snapshot, route: { view: "issues", id: run.itemId } })).content;
-    expect(before).not.toContain("in line");
+    const item = snapshot.items[0]!;
     item.queue = { position: 2, busySlots: 4, totalSlots: 4 };
-    const page = render(model({ snapshot, route: { view: "issues", id: run.itemId } })).content;
-    expect(page).toContain("Queued, 2nd in line. 4 of 4 runner slots are busy.");
-    expect(page).toContain('<span class="result-icon" aria-hidden="true">2</span>');
-    expect(page).toContain(`Paws starts ${item.id} when a slot frees.`);
-    expect(page).toContain('data-issue-glyph="not_started" data-label');
-    item.queue = { position: 11, busySlots: 1, totalSlots: 1 };
-    const issue = render(model({ snapshot, route: { view: "issues", id: item.id } })).content;
-    expect(issue).toContain("Queued, 11th in line. 1 of 1 runner slot is busy.");
-    item.state = "running";
-    expect(
-      render(model({ snapshot, route: { view: "issues", id: run.itemId } })).content,
-    ).not.toContain("in line");
-  });
-
-  test("a queued item names what it waits for instead of slots", () => {
-    const snapshot = fullStatusFixture();
-    const item = snapshot.items[0]!;
-    item.state = "queued";
-    delete item.held;
-    const issue = () => render(model({ snapshot, route: { view: "issues", id: item.id } })).content;
-    const until = Date.UTC(2026, 10, 18, 21, 30);
-    item.queue = {
-      position: 1,
-      busySlots: 1,
-      totalSlots: 4,
-      waitingFor: {
-        kind: "quota",
-        text: "Waiting for an agent account's quota: claude-main resets at 2026-11-18 21:30 UTC",
-        until,
-      },
-    };
-    const quota =
-      issue().match(/<section class="closeout-result queue-notice".*?<\/section>/)?.[0] ?? "";
-    expect(quota).toContain(
-      esc(
-        `Waiting for an agent account's quota: claude-main resets at 2026-11-18 21:30 UTC until ${clock24(new Date(until).toISOString())}`,
-      ),
-    );
-    expect(quota).toContain(
-      `<a href="${esc(routeHref({ view: "settings", page: "agent-accounts" }))}">Manage agent accounts</a>`,
-    );
-    expect(quota).not.toContain("runner slot");
-    expect(quota).not.toContain("when a slot frees");
-    item.queue = {
-      position: 2,
-      busySlots: 4,
-      totalSlots: 4,
-      waitingFor: { kind: "slots", text: "Queued, 2nd in line. 4 of 4 runner slots are busy." },
-    };
-    const slots = issue();
-    expect(slots).toContain("Queued, 2nd in line. 4 of 4 runner slots are busy.");
-    expect(slots).toContain(`Paws starts ${item.id} when a slot frees.`);
-    expect(slots).not.toContain("Manage agent accounts");
-  });
-
-  test("a held item shows why it waits on its issue page", () => {
-    const snapshot = fullStatusFixture();
-    const item = snapshot.items[0]!;
-    item.state = "queued";
-    item.blockers = [];
-    delete item.queue;
-    const issue = () => render(model({ snapshot, route: { view: "issues", id: item.id } })).content;
-    expect(issue()).not.toContain("Waiting:");
-    const lines: [NonNullable<typeof item.held>, string][] = [
-      [{ reason: "blocked", blockers: ["PAS-367"] }, "Waiting: blocked by PAS-367"],
-      [{ reason: "blocked", blockers: [] }, "Waiting: blocked by another issue"],
-      [{ reason: "project", blockers: [] }, "Waiting: its project has not released it yet"],
-      [{ reason: "cap", blockers: [] }, "Waiting: its owner already runs the most items at once"],
-      [{ reason: "slot", blockers: [] }, "Waiting: no free slot on any runner"],
-      [{ reason: "workspace", blockers: [] }, "Waiting: its workspace is not ready"],
-      [
-        { reason: "overlap", blockers: ["PAS-785"], files: ["src/dashboard/src/live/provider.ts"] },
-        "Held: waiting for PAS-785 to merge (both change provider.ts)",
-      ],
-    ];
-    for (const [held, line] of lines) {
-      item.held = held;
-      expect(issue()).toContain(line);
+    item.held = { reason: "blocked", blockers: ["PAS-367"] };
+    for (const state of ["queued", "merge_queue"] as const) {
+      item.state = state;
+      item.status = workStatus({ means: "waiting", line: "Waiting for PAS-367" });
+      const page = render(model({ snapshot, route: { view: "issues", id: item.id } })).content;
+      expect(page).toContain("Waiting for PAS-367");
+      expect(page).not.toMatch(/in line|slots are busy|Waiting: |blocked by PAS-367/);
     }
-    item.held = { reason: "slot", blockers: [] };
-    item.queue = { position: 2, busySlots: 4, totalSlots: 4 };
-    expect(issue()).toContain("Queued, 2nd in line. 4 of 4 runner slots are busy.");
-    expect(issue()).toContain("Waiting: no free slot on any runner.");
-    item.state = "running";
-    expect(issue()).not.toContain("Waiting:");
-  });
-
-  test("an item in the merge queue shows its place on the run and issue pages", () => {
-    const snapshot = fullStatusFixture();
-    const run = snapshot.runs.find((entry) => entry.id === "r-102");
-    const item = snapshot.items.find((entry) => entry.id === run?.itemId);
-    if (!run || !item) throw new Error("missing fixture");
-    item.state = "merge_queue";
-    const before = render(model({ snapshot, route: { view: "issues", id: run.itemId } })).content;
-    expect(before).not.toContain("queue</h3>");
-    item.mergeQueue = { repository: "acme/platform", position: 2, total: 3, ahead: "ENG-101" };
-    const page = render(model({ snapshot, route: { view: "issues", id: run.itemId } })).content;
-    expect(page).toContain("Second in the acme/platform queue");
-    expect(page).toContain("ENG-101 merges first.");
-    item.mergeQueue = { repository: "acme/platform", position: 1, total: 1, ahead: null };
-    const issue = render(model({ snapshot, route: { view: "issues", id: item.id } })).content;
-    expect(issue).toContain("First in the acme/platform queue");
-    expect(issue).toContain("This pull request moves now");
-    item.state = "verifying";
-    item.mergeQueue = {
-      repository: "acme/platform",
-      position: 1,
-      total: 3,
-      ahead: null,
-      rechecking: true,
-    };
-    const rechecking = render(model({ snapshot, route: { view: "issues", id: item.id } })).content;
-    expect(rechecking).toContain("Re-checking, keeps its place.");
-    expect(rechecking).not.toContain("Not in the merge queue yet.");
-    item.state = "merge_queue";
-    item.mergeQueue = { repository: "acme/platform", position: 2, total: 3, ahead: null };
-    expect(render(model({ snapshot, route: { view: "issues", id: item.id } })).content).toContain(
-      "This pull request moves now",
-    );
-    item.state = "running";
-    expect(
-      render(model({ snapshot, route: { view: "issues", id: run.itemId } })).content,
-    ).not.toContain("acme/platform queue");
   });
 
   test("an item in the GitHub merge queue shows GitHub's position and state", () => {

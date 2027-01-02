@@ -1,5 +1,6 @@
 import {
   ACCOUNT_RESET_SLACK_MS,
+  agentLabel,
   bindingAccountHealthSteps,
   commandAccountSteps,
   getItemCandidateSteps,
@@ -63,12 +64,12 @@ export async function withCheckActivity(
   const lastEvent = work
     ? await store.run((q) => lastRunnerWorkEventTimeSteps(q, work.runId))
     : null;
-  const slot = activity.slotWait?.runners.length ? { kind: "slot" as const } : null;
+  const slot = activity.slotWait?.runners.length ? says("waiting for a free runner slot") : null;
   const reviewer = work?.purpose === "review" ? work : null;
   const pause = activity.usagePause;
   const reviewWait =
     pause && pause.resumeAt > now
-      ? usageLimit(pause.agent, pause.resetsAt)
+      ? usageLimit(store, pause.agent, pause.resetsAt)
       : reviewer || reviewPhase
         ? await reviewerWait(store, item, reviewer?.commandId, now, readers)
         : null;
@@ -138,9 +139,17 @@ function candidateWait(head: string, runUrl: string | null, since: number): Stat
   return { kind: "ci", check: "test", head, runUrl, since: new Date(since).toISOString() };
 }
 
-function usageLimit(agent: string, resetsAt: number | null): StatusCheckWait {
-  return { kind: "usage_limit", agent, resetsAt: iso(resetsAt) };
+const says = (line: string): StatusCheckWait => ({ kind: "line", line });
+const WEEKDAY = new Intl.DateTimeFormat("en-GB", { weekday: "short", timeZone: "UTC" });
+function usageLimit(store: Db, agent: string, resetsAt: number | null): StatusCheckWait {
+  const until =
+    resetsAt === null
+      ? ""
+      : ` until ${WEEKDAY.format(resetsAt)} ${iso(resetsAt)!.slice(11, 16)} UTC`;
+  return says(`waiting: ${agentLabel(store, agent)} usage limit${until}`);
 }
+const signIn = (store: Db, agent: string) =>
+  says(`waiting: ${agentLabel(store, agent)} not signed in on its runner`);
 
 async function reviewerWait(
   store: Db,
@@ -161,8 +170,8 @@ async function reviewerWait(
         );
       if (!health) return null;
       return health.state === "auth_required"
-        ? { kind: "sign_in", agent: health.agent }
-        : usageLimit(health.agent, health.resetsAt);
+        ? signIn(store, health.agent)
+        : usageLimit(store, health.agent, health.resetsAt);
     });
   const runId = item.currentRunId;
   if (!runId || !readers?.reviewerPlacement) return null;
@@ -173,11 +182,11 @@ async function reviewerWait(
   const found = profile && (await readers.reviewerPlacement(item.id, profile, now));
   if (!found || found.runners.some((runner) => runner.rejection === null)) return null;
   const quota = found.runners.find((runner) => runner.code === "quota_cooldown");
-  if (quota) return usageLimit(found.agent, quota.cooldown?.until ?? null);
+  if (quota) return usageLimit(store, found.agent, quota.cooldown?.until ?? null);
   return found.runners.some(
     (runner) => runner.hostConfig === "sign-in" || runner.code === "auth_expired",
   )
-    ? { kind: "sign_in", agent: found.agent }
+    ? signIn(store, found.agent)
     : null;
 }
 

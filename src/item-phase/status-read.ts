@@ -83,10 +83,7 @@ type FlowRules = Readonly<{
 }>;
 /* Security: Why nobody can press the buttons of a run now, and whether this person may. */
 type RunSight = Readonly<{ stopped: string | null; presses: boolean }>;
-export type StatusReads = Pick<
-  Extract<PhaseAudience, { kind: "dashboard" }>,
-  "runnerNames" | "issues" | "accessDetail"
-> &
+export type StatusReads = Pick<PhaseAudience, "runnerNames" | "issues" | "accessDetail"> &
   Readonly<{
     flows: FlowRules;
     /* Invariant: `ownWords` of the workflows, which lie above this module. Null when the step can't say this state. */
@@ -733,9 +730,7 @@ function* factsSteps(
   const phases = new Map<string, CurrentPhase>();
   const { runnerNames, issues, accessDetail } = reads;
   for (const workspaceId of new Set(sources.items.map((item) => item.workspaceId))) {
-    const audience: PhaseAudience = {
-      ...{ kind: "dashboard", workspaceId, runnerNames, issues, accessDetail },
-    };
+    const audience: PhaseAudience = { workspaceId, runnerNames, issues, accessDetail };
     const found = yield* currentPhasesForItemsSteps(q, sources, now, audience, (_, id) =>
       syncSteps(() => vms.get(id) ?? null),
     );

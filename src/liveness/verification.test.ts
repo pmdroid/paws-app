@@ -58,7 +58,6 @@ test.each([
     const saved = await wait({ reason });
     const phase = await db.run((q) =>
       currentPhasesForItemsSteps(q, [id], clock.now(), {
-        kind: "dashboard",
         workspaceId: null,
         runnerNames: "all",
         issues: "all",

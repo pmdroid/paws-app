@@ -38,37 +38,27 @@ const entry = (
   position: number | null,
   waitingFor: "ahead" | "ci" | "review",
   minutes: number,
-  detail: string | null,
   settings: (typeof snapshot.mergeQueue)[number]["settings"] = queue,
 ) => ({
   position,
   itemId,
   repository,
-  enqueuedAt: at(minutes),
   acceptedAt: at(minutes),
   waitingFor,
-  detail,
   settings,
   steps: [],
 });
 snapshot.mergeQueue = [
-  entry(
-    "ENG-101",
-    "acme/platform",
-    1,
-    "ci",
-    50,
-    "Branch updated onto main 9f1c2ab, waiting for CI.",
-  ),
-  entry("ENG-105", "acme/platform", 2, "ahead", 35, "Starts when #479 merges"),
-  entry("ENG-107", "acme/platform", 3, "ahead", 10, "Starts when #415 merges", {
+  entry("ENG-101", "acme/platform", 1, "ci", 50),
+  entry("ENG-105", "acme/platform", 2, "ahead", 35),
+  entry("ENG-107", "acme/platform", 3, "ahead", 10, {
     order: "queue",
     mainMoved: "closeout",
     rule: "Bug",
   }),
-  entry("ENG-120", "acme/web", null, "ci", 5, null, green),
-  entry("ENG-121", "acme/web", null, "review", 125, null, green),
-  entry("ENG-131", null, null, "ci", 3, null),
+  entry("ENG-120", "acme/web", null, "ci", 5, green),
+  entry("ENG-121", "acme/web", null, "review", 125, green),
+  entry("ENG-131", null, null, "ci", 3),
 ];
 snapshot.mergeHistory = [
   ...(snapshot.mergeHistory ?? []),

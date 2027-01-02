@@ -9,7 +9,7 @@ import { pruneTextDrafts } from "./draft-store";
 import { esc, plainTask, safeHref, utcClock } from "./format";
 import { detailGlyph } from "./issue-detail";
 import { closedQuestionNotices, trackQuestions, questionOptions } from "./issue-questions";
-import { statusLine } from "./meaning";
+import { MEANING, statusLine } from "./meaning";
 import type { GlyphState } from "./ui/design";
 import { LINK_ASK_ACTIONS, LINK_ASK_ANCHORS } from "./link-ask";
 import {
@@ -82,12 +82,12 @@ function stagesAt(at: number, text: string, ended = false): ChildStage[] {
     id,
     name: STAGE_NAMES[id],
     ...(index < at
-      ? { state: "done" as const, text: "Done" }
+      ? { state: "done" as const, text: MEANING.done.label }
       : index === at
         ? { state: "current" as const, text }
         : ended
           ? { state: "not_reached" as const, text: "Not reached" }
-          : { state: "upcoming" as const, text: "Not started" }),
+          : { state: "upcoming" as const, text: MEANING.not_started.label }),
   }));
 }
 
@@ -124,7 +124,7 @@ export function childProgress(split: StatusSplit, position: number): ChildProgre
     ...base,
     kind: "blocked",
     ...(says ?? { label: `Waiting for ${waitsOn.join(" and ")}`, glyph: "queued" }),
-    stages: stagesAt(0, "Blocked"),
+    stages: stagesAt(0, MEANING[child?.status?.means ?? "waiting"].label),
   });
   if (child === undefined) {
     if (waitsOn.length) return blocked();
@@ -149,11 +149,12 @@ export function childProgress(split: StatusSplit, position: number): ChildProgre
     return { ...base, kind: "unseen", label: "Filed", glyph: "queued", stages: [] };
   }
   const own = { ...base, ...says };
+  const now = MEANING[child.status!.means].label;
   if (state === "awaiting_input" || (child.questions?.length ?? 0) > 0)
     return {
       ...own,
       kind: "question",
-      stages: stagesAt(state === "verifying" ? 1 : state === "merge_queue" ? 2 : 0, "Needs you"),
+      stages: stagesAt(state === "verifying" ? 1 : state === "merge_queue" ? 2 : 0, now),
     };
   switch (state) {
     case "queued":
@@ -163,26 +164,26 @@ export function childProgress(split: StatusSplit, position: number): ChildProgre
       return {
         ...own,
         kind: "working",
-        stages: stagesAt(0, "In progress"),
+        stages: stagesAt(0, now),
       };
     case "verifying":
       return {
         ...own,
         kind: "checking",
-        stages: stagesAt(1, "In progress"),
+        stages: stagesAt(1, now),
       };
     case "merge_queue":
       return {
         ...own,
         kind: "merging",
-        stages: stagesAt(2, "Waiting to merge"),
+        stages: stagesAt(2, now),
       };
     case "merged":
       // Invariant: The item merged but the split has not recorded it yet: not done until it does.
       return {
         ...own,
         kind: "merging",
-        stages: stagesAt(2, "Recording the merge"),
+        stages: stagesAt(2, now),
       };
     case "completed":
       return {
@@ -194,13 +195,13 @@ export function childProgress(split: StatusSplit, position: number): ChildProgre
       return {
         ...own,
         kind: "stopped",
-        stages: stagesAt(0, "Stopped", true),
+        stages: stagesAt(0, now, true),
       };
     case "needs_human":
       return {
         ...own,
         kind: "failed",
-        stages: stagesAt(0, "Failed", true),
+        stages: stagesAt(0, now, true),
       };
   }
 }
@@ -242,26 +243,6 @@ function names(list: readonly string[]): string {
 
 export function splitFamily(split: StatusSplit): boolean {
   return split.status === "approved" || split.status === "auto";
-}
-
-export function splitParentStatus(split: StatusSplit | undefined): string | null {
-  if (split === undefined || !splitFamily(split)) return null;
-  const tally = splitTally(split);
-  const asking = split.children.filter(
-    (child) => childItemId(child) !== null && (child.questions?.length ?? 0) > 0,
-  );
-  if (split.closedAt !== null) return `Done · ${capital(every(tally.total))} merged`;
-  if (asking.length)
-    return asking.length === 1
-      ? `${asking[0]!.identifier} needs your input`
-      : `${asking.length} sub-issues need your input`;
-  if (split.filedAt === null) return "Filing sub-issues";
-  if (tally.total > 0 && tally.merged === tally.total) return "Completing the split";
-  if (tally.merged === 0) return `Waiting for ${every(tally.total)} to merge`;
-  const open = split.drafts.flatMap((_, index) =>
-    childAt(split, index)?.merged === true ? [] : [dependencyName(split, index)],
-  );
-  return `Waiting for ${names(open)} to merge`;
 }
 
 const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);

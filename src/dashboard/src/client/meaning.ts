@@ -1,4 +1,4 @@
-import type { Means, WorkStatus, WorkStatusRound, WorkStatusStep } from "../contract";
+import type { Means, StepState, WorkStatus, WorkStatusRound, WorkStatusStep } from "../contract";
 import { esc } from "./format";
 import type { StatusShape } from "./ui/design";
 
@@ -25,6 +25,12 @@ export const MEANING: Readonly<Record<Means, Meaning>> = {
   done: { label: "Done", shape: "merged", tone: "ok", lane: "done" },
   cancelled: { label: "Cancelled", shape: "stopped", tone: "mute", lane: "done" },
   unknown: { label: "No sign", shape: "unknown", tone: "warn", lane: "active" },
+};
+/* Invariant: A step of the merge job has no status of its own, so this says its meaning. */
+export const MERGE_STEP: Readonly<Record<StepState, Means>> = {
+  done: "done",
+  run: "working",
+  wait: "not_started",
 };
 export const laneOf = ({ means }: Pick<WorkStatus, "means">): Lane => MEANING[means].lane;
 export const laneName = (lane: Lane) => LANES.find(([id]) => id === lane)![1];
@@ -131,6 +137,7 @@ const ENDS: Record<NonNullable<WorkStatusRound["outcome"]>, string> = {
   asked: "asked a person",
   abandoned: "given up",
 };
+export const causeWords = (cause: WorkStatusRound["cause"]): string => CAUSES[cause];
 export const roundWords = ({ cause, round, most, outcome }: WorkStatusRound) => ({
   number: most === null ? String(round) : `${round} of ${most}`,
   cause: CAUSES[cause],

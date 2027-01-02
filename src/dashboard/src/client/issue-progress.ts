@@ -1,11 +1,8 @@
 import type {
   StatusCheck,
-  StatusCiRound,
   StatusCloseoutAttempt,
   StatusItem,
-  StatusMergeEntry,
   StatusMergeOutcome,
-  StatusQuestion,
   StatusVerdict,
 } from "../contract";
 import { attemptsOf } from "./closeout";
@@ -168,441 +165,38 @@ export function keptDecisions(
   return decisions;
 }
 
-export type ProgressStepKind =
-  | "verified"
-  | "rechecking"
-  | "ci_repair"
-  | "queue"
-  | "rebase"
-  | "conflict"
-  | "escalation"
-  | "merged";
-
-export type ProgressStepState = "done" | "current" | "waiting" | "failed";
-
-export interface ProgressStep {
-  kind: ProgressStepKind;
-  state: ProgressStepState;
-  title: string;
-  detail: string;
-  files?: string[];
-  reply?: string;
-  pr?: { number: number; url: string };
-}
-
-export interface MergeProgressInput {
-  item: Pick<
-    StatusItem,
-    "state" | "pr" | "timeline" | "mergeQueue" | "githubQueue" | "mergePhase" | "held"
-  >;
-  verdict: StatusVerdict | undefined;
-  entry: StatusMergeEntry | undefined;
-  ciRounds: readonly StatusCiRound[];
-  outcome: StatusMergeOutcome | undefined;
-  question: StatusQuestion | undefined;
-  questionHref: string;
-}
-
-const NEXT: Record<StatusMergeEntry["waitingFor"], string> = {
-  ci: "Paws waits for CI, then merges automatically.",
-  ahead: "Paws merges automatically when the pull requests ahead have merged.",
-  review: "Paws merges automatically once the pull request review passes.",
-  branch_update: "Paws updates the branch onto main, then merges automatically.",
-  closeout: "Closeout re-checks the updated head, then Paws merges automatically.",
-  rate_limit: "Paws merges automatically once the code host's rate limit resets.",
-  flow: "Paws goes on once the workflow of this issue lets it.",
-};
-
 function short(sha: string | null | undefined): string {
   return sha ? sha.slice(0, 7) : "";
 }
 
-function lastAt(item: MergeProgressInput["item"], match: (event: string) => boolean): number {
-  const event = item.timeline?.findLast((entry) => match(entry.event));
-  return event ? Date.parse(event.at) : Number.NaN;
-}
+const acceptedAttempt = (verdict: StatusVerdict | undefined) =>
+  verdict && attemptsOf(verdict).findLast((attempt) => attempt.decision === "accepted");
 
-function restarts(item: MergeProgressInput["item"], reason: string) {
-  return (item.timeline ?? []).filter(
-    (event) => event.kind === "restart" && event.reason === reason,
-  );
-}
+/* Invariant: Once Closeout accepted it, the merge queue page has the checks of a pull request and its place. */
+export const inMergeQueue = (
+  item: Pick<StatusItem, "state">,
+  verdict: StatusVerdict | undefined,
+): boolean => item.state === "merge_queue" && acceptedAttempt(verdict) !== undefined;
 
-function fixing(item: MergeProgressInput["item"], reason: string): boolean {
-  const events = item.timeline ?? [];
-  const restart = events.findLastIndex((event) => event.kind === "restart");
-  if (restart < 0 || events[restart]!.reason !== reason) return false;
-  return (
-    events.findLastIndex(
-      (event) => event.event === "turn_ended" || event.event === "closeout_accepted",
-    ) < restart
-  );
-}
-
-export function mergeProgress(input: MergeProgressInput): ProgressStep[] {
-  const { item, verdict, entry } = input;
-  const steps: ProgressStep[] = [];
-  const attempts = verdict ? attemptsOf(verdict) : [];
-  const latest = attempts.at(-1);
-  const accepted = attempts.findLast((attempt) => attempt.decision === "accepted");
-  const merged = item.state === "merged";
-  const pr = item.pr ? { number: item.pr.number, url: item.pr.url } : undefined;
-
-  if (accepted) {
-    const superseded = latest !== accepted;
-    const queued = !superseded && item.state === "merge_queue";
-    const next = merged
-      ? "Paws merged it automatically."
-      : superseded
-        ? "A newer revision is being checked."
-        : queued
-          ? entry
-            ? NEXT[entry.waitingFor]
-            : item.mergePhase === "ci"
-              ? NEXT.ci
-              : "Paws merges automatically."
-          : item.state === "completed"
-            ? ""
-            : "The work went back to the agent; Closeout checks the next revision.";
-    steps.push({
-      kind: "verified",
-      state: queued ? "current" : "done",
-      title: `Closeout verified ${short(accepted.headSha) || "the revision"}`,
-      detail: `${accepted.baseSha ? `On base ${short(accepted.baseSha)}. ` : ""}${next}`.trim(),
-    });
-  }
-
-  const recheck =
-    !merged &&
-    (item.mergeQueue?.rechecking === true ||
-      entry?.waitingFor === "closeout" ||
-      (item.state === "verifying" &&
-        item.timeline?.findLast((event) => event.kind !== "ci_rerun")?.event ===
-          "reverify_requested"));
-  if (recheck) {
-    const headMoved = accepted && latest && !sameCommit(accepted.headSha, latest.headSha);
-    const baseMoved = accepted && latest && !sameCommit(accepted.baseSha, latest.baseSha);
-    const why = headMoved
-      ? `the head moved to ${short(latest!.headSha)}`
-      : baseMoved
-        ? `main moved to ${short(latest!.baseSha)}`
-        : "the branch changed";
-    steps.push({
-      kind: "rechecking",
-      state: "current",
-      title: "Rechecking",
-      detail: `Closeout runs again because ${why}.${item.mergeQueue?.rechecking ? " The item keeps its place in the queue." : ""}`,
-    });
-  }
-
-  const round = input.ciRounds.at(-1);
-  if (round) {
-    const failed = round.checks.filter((check) => check.state === "failed").map((c) => c.name);
-    const repaired = Date.parse(round.recordedAt) < lastAt(item, (e) => e === "closeout_accepted");
-    const names = failed.length ? ` ${failed.join(", ")} failed on ${short(round.head)}.` : "";
-    if (round.next === "agent")
-      steps.push({
-        kind: "ci_repair",
-        state: merged || repaired ? "done" : "current",
-        title: `CI repair${round.fix ? `: fix ${round.fix} of ${round.fixLimit}` : ""}`,
-        detail:
-          `${names.trim()} ${merged || repaired ? "The agent fixed it and Closeout accepted the fix." : "The agent has the failing log."}`.trim(),
-      });
-    else if (round.next === "failed")
-      steps.push({
-        kind: "ci_repair",
-        state: "failed",
-        title: "CI repair stopped",
-        detail: `${names.trim()} No CI fixes are left (${round.fixLimit} allowed).`.trim(),
-      });
-  }
-
-  if (!merged && item.state === "merge_queue" && item.mergeQueue) {
-    const queue = item.mergeQueue;
-    steps.push({
-      kind: "queue",
-      state: queue.position === 1 ? "current" : "waiting",
-      title: `Queue position ${queue.position} of ${queue.total}`,
-      detail: `${queue.repository}${queue.ahead ? ` · ${queue.ahead} merges first` : queue.position === 1 ? " · merges next" : ""}.${item.githubQueue ? ` ${item.githubQueue.line}` : ""}`,
-    });
-  }
-
-  const rebase = entry?.steps.find((step) => /rebase|update/i.test(step.name));
-  if (!merged && (rebase || entry?.waitingFor === "branch_update"))
-    steps.push({
-      kind: "rebase",
-      state: rebase?.state === "done" ? "done" : rebase?.state === "wait" ? "waiting" : "current",
-      title: "Automatic rebase",
-      detail: rebase
-        ? `${rebase.name}${rebase.detail ? `: ${rebase.detail}` : ""}.`
-        : "Paws updates the branch onto main.",
-    });
-
-  const conflicts = restarts(item, "conflict");
-  if (conflicts.length) {
-    const active = !merged && fixing(item, "conflict");
-    const files = entry?.after?.files.length
-      ? entry.after.files
-      : item.held?.reason === "overlap" && item.held.files?.length
-        ? item.held.files
-        : undefined;
-    steps.push({
-      kind: "conflict",
-      state: active ? "current" : "done",
-      title: `Conflict recovery: attempt ${conflicts.length}`,
-      detail: active
-        ? "The branch conflicted with main. The agent is rebasing and resolving the conflict."
-        : "The branch conflicted with main and the agent resolved it.",
-      ...(files ? { files: [...files] } : {}),
-    });
-  }
-
-  const asked = input.question;
-  if (
-    asked &&
-    !merged &&
-    (round?.next === "asked" ||
-      conflicts.length > 0 ||
-      (item.timeline ?? []).some((event) => event.from === "merge_queue"))
-  )
-    steps.push({
-      kind: "escalation",
-      state: "failed",
-      title: "Paws needs your guidance",
-      detail: asked.title,
-      reply: input.questionHref,
-    });
-
-  if (merged) {
-    const sha = item.pr?.mergeSha;
-    const at = item.pr?.mergedAt ?? input.outcome?.at;
-    steps.push({
-      kind: "merged",
-      state: "done",
-      title: pr ? `Merged PR #${pr.number}` : "Merged",
-      detail: [sha ? `Squashed as ${short(sha)}` : "", at ? `at ${utcClock(at)} UTC` : ""]
-        .filter(Boolean)
-        .join(" "),
-      ...(pr ? { pr } : {}),
-    });
-  }
-  return steps;
-}
-
-const GLYPHS: Record<ProgressStepState, Parameters<typeof detailGlyph>[0]> = {
-  done: "merged",
-  current: "running",
-  waiting: "queued",
-  failed: "needs_human",
-};
-
-const STEP_STATE_LABELS: Record<ProgressStepState, string> = {
-  done: "Done",
-  current: "In progress",
-  waiting: "Waiting",
-  failed: "Needs you",
-};
-
-export type OutcomeKind = "ready" | "queue" | "conflict" | "merged";
-
-export interface IssueOutcome {
-  kind: OutcomeKind;
-  glyph: Parameters<typeof detailGlyph>[0];
-  title: string;
-  summary: string;
-  evidence: string;
-  queue: string;
-}
-
-export interface OutcomeInput {
-  item: Pick<StatusItem, "id" | "title" | "state" | "pr" | "mergeQueue" | "githubQueue">;
-  verdict: StatusVerdict | undefined;
-  entry: StatusMergeEntry | undefined;
-  steps: readonly ProgressStep[];
-  outcome: StatusMergeOutcome | undefined;
-}
-
-const ORDINALS = ["First", "Second", "Third", "Fourth", "Fifth", "Sixth", "Seventh", "Eighth"];
-
-function chip(text: string): string {
-  return `<code>${esc(text)}</code>`;
-}
-
-function outcomeRow(
-  position: string,
-  glyph: Parameters<typeof detailGlyph>[0],
-  body: string,
-  end: string,
+/* Invariant: The facts of the merge that the status line does not have: when, as which commit, with which verified changes. */
+export function mergedSection(
+  item: Pick<StatusItem, "state" | "pr">,
+  verdict: StatusVerdict | undefined,
+  outcome: StatusMergeOutcome | undefined,
 ): string {
-  return `<div class="issue-outcome-row" role="listitem"><small>${esc(position)}</small>${detailGlyph(glyph)}<span class="issue-outcome-row-text">${body}</span><small>${esc(end)}</small></div>`;
-}
-
-/* Invariant: The result of the work after Closeout, as the issue page states it: ready to queue, its place in the merge queue, a conflict the agent is resolving, or the merge. Null before Closeout accepts the work, and while Paws waits for a person: the question below says what it needs. */
-export function issueOutcome(input: OutcomeInput): IssueOutcome | null {
-  const { item, verdict, entry, steps } = input;
-  if (steps.some((step) => step.kind === "escalation")) return null;
-  const accepted = verdict
-    ? attemptsOf(verdict).findLast((attempt) => attempt.decision === "accepted")
-    : undefined;
-  const pr = item.pr ? `PR #${item.pr.number}` : "";
-  const prChip = item.pr ? chip(`#${item.pr.number}`) : "the branch";
-  if (item.state === "merged") {
-    const at = item.pr?.mergedAt ?? input.outcome?.at;
-    const clock = at ? utcClock(at) : "";
-    const sha = short(item.pr?.mergeSha);
-    const verified = short(accepted?.headSha);
-    return {
-      kind: "merged",
-      glyph: "merged",
-      title: `Paws merged ${pr || "the work"} into main${clock ? ` at ${clock} UTC` : ""}`,
-      summary: "",
-      evidence: sha
-        ? `Merge commit ${chip(sha)}${verified ? ` includes the verified changes from ${chip(verified)}` : ""}.`
-        : verified
-          ? `The merge includes the verified changes from ${chip(verified)}.`
-          : "",
-      queue: "",
-    };
-  }
-  const conflict = steps.find((step) => step.kind === "conflict" && step.state === "current");
-  if (conflict) {
-    const files = conflict.files ?? [];
-    return {
-      kind: "conflict",
-      glyph: "needs_human",
-      title: files.length
-        ? `Auto-merge paused for ${files.length === 1 ? "one conflicting file" : `${files.length} conflicting files`}`
-        : "Auto-merge paused for a merge conflict",
-      summary: `The agent is rebasing ${prChip} onto ${chip("main")} and resolving the conflict.`,
-      evidence: "Closeout checks the fix before it goes back to the merge queue.",
-      queue: files.length
-        ? `<div class="issue-outcome-queue" role="list" aria-label="Conflicting files">${files
-            .map((file) => outcomeRow("", "needs_human", chip(file), "Changed on both branches"))
-            .join("")}</div>`
-        : "",
-    };
-  }
-  if (item.state !== "merge_queue" || !accepted) return null;
-  const queue = item.mergeQueue;
-  if (queue) {
-    const position = queue.position;
-    const ordinal = ORDINALS[position - 1];
-    const rows: string[] = [];
-    if (position > 2)
-      rows.push(
-        outcomeRow(
-          position === 3 ? "1" : `1–${position - 2}`,
-          "queued",
-          esc(position === 3 ? "1 earlier pull request" : `${position - 2} earlier pull requests`),
-          "Ahead",
-        ),
-      );
-    if (position > 1)
-      rows.push(
-        outcomeRow(
-          String(position - 1),
-          "merge_queue",
-          queue.ahead ? chip(queue.ahead) : esc("Next pull request"),
-          "Merges first",
-        ),
-      );
-    rows.push(
-      outcomeRow(
-        String(position),
-        "merge_queue",
-        `${item.pr ? `${chip(`#${item.pr.number}`)} ` : ""}<b>${esc(item.pr?.title ?? item.title)}</b>`,
-        "This issue",
-      ),
-    );
-    const summary = queue.rechecking
-      ? `Closeout runs again on ${prChip}. It keeps its place in the queue.`
-      : queue.ahead
-        ? `Paws will merge ${prChip} automatically after ${chip(queue.ahead)} merges.`
-        : esc(entry ? NEXT[entry.waitingFor] : "Paws merges automatically.");
-    return {
-      kind: "queue",
-      glyph: "merge_queue",
-      title: `${ordinal ? `${ordinal} in line` : `Number ${position} in line`} for main`,
-      summary,
-      evidence: item.githubQueue ? esc(item.githubQueue.line) : "",
-      queue: `<div class="issue-outcome-queue" role="list" aria-label="Merge queue">${rows.join("")}</div>`,
-    };
-  }
-  const total = accepted.checks.length;
-  const passed = accepted.checks.filter(
-    (check) => checkProgress(check, false).kind === "passed",
-  ).length;
-  const sha = short(accepted.headSha);
-  const counted = total
-    ? `${passed === total ? `All ${total} ${total === 1 ? "check" : "checks"}` : `${passed} of ${total} checks`} passed${sha ? ` on ${chip(sha)}` : ""}. `
-    : "";
-  return {
-    kind: "ready",
-    glyph: "merged",
-    title: `Closeout passed. Paws is adding ${pr || "the work"} to the merge queue.`,
-    summary: `${counted}${esc(
-      entry
-        ? NEXT[entry.waitingFor]
-        : "Paws will merge automatically when the branch reaches the front and checks pass.",
-    )}`,
-    evidence: "",
-    queue: "",
-  };
-}
-
-export function outcomeSection(outcome: IssueOutcome | null): string {
-  if (!outcome) return "";
-  return `<section id="issue-outcome" class="issue-outcome" data-outcome="${outcome.kind}" aria-labelledby="issue-outcome-title"><h2 id="issue-outcome-title">${detailGlyph(outcome.glyph)}<span>${esc(outcome.title)}</span></h2>${outcome.summary ? `<p class="issue-outcome-summary">${outcome.summary}</p>` : ""}${outcome.evidence ? `<p class="issue-outcome-evidence">${outcome.evidence}</p>` : ""}${outcome.queue}</section>`;
-}
-
-export function mergeRailSection(
-  steps: readonly ProgressStep[],
-  input: { itemId: string; blocked: boolean; open: (key: string) => boolean },
-): string {
-  const rows = steps
-    .filter((step) => step.kind !== "verified")
-    .map((step) => {
-      const end =
-        step.kind === "merged"
-          ? (/\bat (\d\d:\d\d UTC)$/.exec(step.detail)?.[1] ?? STEP_STATE_LABELS.done)
-          : step.kind === "ci_repair" && step.state === "failed"
-            ? "Stopped"
-            : STEP_STATE_LABELS[step.state];
-      const href = step.pr ? safeHref(step.pr.url) : null;
-      const link = href
-        ? ` <a class="issue-text-action" href="${esc(href)}" data-pr-link>Pull request #${step.pr!.number}</a>`
-        : "";
-      const reply = step.reply
-        ? ` <a class="issue-text-action" href="${esc(step.reply)}">Reply</a>`
-        : "";
-      const note =
-        step.kind === "merged"
-          ? link
-            ? `<p class="issue-fold-note">${link.trim()}</p>`
-            : ""
-          : step.detail || reply
-            ? `<p class="issue-fold-note">${esc(step.detail)}${reply}</p>`
-            : "";
-      const attrs = `data-progress-step="${step.kind}" data-progress-state="${step.state}"${step.state === "current" ? ' aria-current="step"' : ""}`;
-      if (step.kind === "conflict" && step.files?.length) {
-        const key = `conflict:${input.itemId}`;
-        const open = input.open(key);
-        const attempt = /attempt (\d+)$/.exec(step.title)?.[1];
-        const count = `${step.files.length === 1 ? "1 file" : `${step.files.length} files`}${attempt && attempt !== "1" ? ` · attempt ${attempt}` : ""}`;
-        const current = step.state === "current";
-        const fold = `<details class="issue-fold" ${attrs}${open ? " open" : ""}><summary data-action="section-toggle" data-item="${esc(key)}" data-attempt="1" data-open="${open}">${detailGlyph(current ? "needs_human" : GLYPHS[step.state])}<span class="issue-fold-label">Conflict check</span><small>${esc(count)}</small></summary>${open ? `<pre aria-label="Conflicting files">${esc(step.files.join("\n"))}</pre>` : ""}</details>`;
-        return current
-          ? `${fold}<div class="issue-fold-row" data-progress-step="rebase" data-progress-state="current">${detailGlyph("running")}<span class="issue-fold-label">Rebasing onto main</span></div>`
-          : `${fold}${note}`;
-      }
-      return `<div class="issue-fold-row" ${attrs}>${detailGlyph(GLYPHS[step.state])}<span class="issue-fold-label">${esc(step.title)}</span><small>${esc(end)}</small></div>${note}`;
-    });
-  if (input.blocked)
-    rows.push(
-      `<div class="issue-fold-row" data-progress-step="blocked">${detailGlyph("queued")}<span class="issue-fold-label">Merge</span><small>Blocked</small></div>`,
-    );
-  if (!rows.length) return "";
-  return `<section id="issue-merge-progress" class="issue-checks-group" aria-labelledby="issue-merge-progress-heading"><h2 id="issue-merge-progress-heading">Merge</h2>${rows.join("")}</section>`;
+  if (item.state !== "merged") return "";
+  const chip = (sha: string) => `<code>${esc(sha)}</code>`;
+  const at = item.pr?.mergedAt ?? outcome?.at;
+  const clock = at ? utcClock(at) : "";
+  const sha = short(item.pr?.mergeSha);
+  const verified = short(acceptedAttempt(verdict)?.headSha);
+  const title = `Paws merged ${item.pr ? `PR #${item.pr.number}` : "the work"} into main${clock ? ` at ${clock} UTC` : ""}`;
+  const evidence = sha
+    ? `Merge commit ${chip(sha)}${verified ? ` includes the verified changes from ${chip(verified)}` : ""}.`
+    : verified
+      ? `The merge includes the verified changes from ${chip(verified)}.`
+      : "";
+  return `<section id="issue-outcome" class="issue-outcome" data-outcome="merged" aria-labelledby="issue-outcome-title"><h2 id="issue-outcome-title">${detailGlyph("merged")}<span>${esc(title)}</span></h2>${evidence ? `<p class="issue-outcome-evidence">${evidence}</p>` : ""}</section>`;
 }
 
 export function pullRequestRailSection(
@@ -613,9 +207,7 @@ export function pullRequestRailSection(
   if (!pr) return "";
   const href = safeHref(pr.url);
   const number = `<code>#${pr.number}</code>`;
-  const accepted = verdict
-    ? attemptsOf(verdict).findLast((attempt) => attempt.decision === "accepted")
-    : undefined;
+  const accepted = acceptedAttempt(verdict);
   const merged = item.state === "merged" && pr.mergeSha;
   const commit = merged
     ? (["Merge commit", pr.mergeSha] as const)

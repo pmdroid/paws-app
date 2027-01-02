@@ -34,41 +34,6 @@
   font: var(--t-meta) / 1.65 var(--font-mono);
   overflow-wrap: anywhere;
 }
-.issue-layout .issue-outcome-queue {
-  margin-top: var(--s-3);
-}
-.issue-layout .issue-outcome-row {
-  display: flex;
-  align-items: center;
-  gap: var(--s-2);
-  min-height: var(--row);
-  border-bottom: 1px solid var(--g3);
-}
-.issue-layout .issue-outcome-row:first-child {
-  border-top: 1px solid var(--g3);
-}
-.issue-layout .issue-outcome-row small {
-  color: var(--g7);
-  font-size: var(--t-meta);
-  font-variant-numeric: tabular-nums;
-}
-.issue-layout .issue-outcome-row small:empty {
-  display: none;
-}
-.issue-layout .issue-outcome-row small:last-child {
-  margin-left: auto;
-  white-space: nowrap;
-}
-.issue-layout .issue-outcome-row code {
-  padding: 0;
-  background: none;
-}
-.issue-layout .issue-outcome-row-text {
-  min-width: 0;
-}
-.issue-layout .issue-outcome-row b {
-  font-weight: 600;
-}
 
 /* Checks, merge and pull request. */
 .issue-layout .issue-checks-group + .issue-checks-group {
@@ -222,9 +187,6 @@
 /* Mock breakpoint 850px: headings wrap; the rail stacks below the main column. */
 @media (max-width: 850px) {
   .issue-layout :is(.issue-outcome, .issue-checks) h2 {
-    flex-wrap: wrap;
-  }
-  .issue-layout .issue-outcome-row {
     flex-wrap: wrap;
   }
 }

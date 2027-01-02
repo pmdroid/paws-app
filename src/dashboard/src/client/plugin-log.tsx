@@ -18,11 +18,10 @@ function logText({ action, subject }: AuditEntry, id: string): string {
   if (action === "plugin.removed") return "Removed";
   if (action === "plugin.turned_on") return "Turned on again";
   if (action === "agent.default_provider") return `Default provider ${subject}`;
-  return [` of ${id}`, ` for ${id}`, ` ${id}`]
-    .reduce((text, name) => text.replace(name, ""), subject)
-    .replace(/^(?:Saved|Removed) credential (.+)$/, (line, slot) =>
-      line.replace(` ${slot}`, ` "${slot}"`),
-    );
+  return [` of ${id}`, ` for ${id}`, ` ${id}`].reduce(
+    (text, name) => text.replace(name, ""),
+    subject,
+  );
 }
 
 export function PluginLog({

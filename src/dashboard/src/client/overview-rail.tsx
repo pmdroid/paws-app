@@ -1,8 +1,8 @@
 import { Clock3 } from "lucide-react";
 import type { OverviewIssue, OverviewResponse } from "../contract";
 import { ago } from "./format";
+import { statusLine } from "./meaning";
 import { routeHref } from "./route";
-import { stateName } from "./state-times";
 
 export type RunnerPresence = {
   online: number;
@@ -23,29 +23,10 @@ export function workContext(item: {
 }
 
 export function OverviewRail({ overview }: { overview: OverviewResponse }) {
-  const activity = (state: string) => {
-    switch (state) {
-      case "running":
-        return "started work";
-      case "merge_queue":
-        return "entered the merge queue";
-      case "awaiting_input":
-        return "needs input";
-      case "verifying":
-        return "started Closeout";
-      case "completed":
-        return "finished";
-      default:
-        return stateName(state);
-    }
-  };
   const events = overview.issues
-    .flatMap((item) => {
-      const last = item.timeline?.findLast(
-        (event) => event.kind === "transition" && event.from !== event.to,
-      );
-      return last ? [{ id: item.id, at: last.at, label: activity(last.to) }] : [];
-    })
+    .flatMap(({ id, status }) =>
+      status.since ? [{ id, at: status.since, label: statusLine(status) }] : [],
+    )
     .sort((a, b) => b.at.localeCompare(a.at))
     .slice(0, 3);
   if (!events.length) return null;

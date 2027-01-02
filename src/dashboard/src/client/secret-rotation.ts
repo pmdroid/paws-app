@@ -10,7 +10,6 @@ export type SecretRotation = {
   label: string;
   path: string;
   fields: { name: string; label: string; optional?: boolean; plain?: boolean }[];
-  pendable?: boolean;
   note?: string;
 };
 
@@ -83,7 +82,7 @@ export function mountSecretRotations(
           result: { kind: "success", text: `Rotated. ${said("message")}`.trim() },
         });
       const reason = said("error") || `Request failed (${response.status}).`;
-      if (row.pendable && /\bpending\b|\bRetry\b/.test(reason))
+      if (answer?.["pending"] === true)
         Object.assign(row, { since: row.since ?? Date.now(), open: false });
       const refused = [403, 409].includes(response.status);
       row.result = {
