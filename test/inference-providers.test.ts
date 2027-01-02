@@ -331,3 +331,21 @@ test("helper declarations require a workspace-key provider and matching, bounded
       }),
     ).toContain("helper");
 });
+
+test("each provider puts the key in its own header, and only OpenRouter refuses more", () => {
+  const bearer = { authorization: `Bearer ${KEY}` };
+  expect(anthropic().keyHeaders!("anthropic-messages", KEY)).toEqual({ "x-api-key": KEY });
+  expect(openai().keyHeaders!("openai-responses", KEY)).toEqual(bearer);
+  expect(openrouter().keyHeaders!("anthropic-messages", KEY)).toEqual(bearer);
+  const own = { tools: [{ type: "openrouter:web_search", name: KEY }] };
+  const fields = ["models", "fallbacks", "route", "preset", "plugins", "provider"];
+  for (const body of [
+    ...fields.map((name) => ({ [name]: [KEY] })),
+    ...[own, { tools: [{ type: "namespace", ...own }] }, { input: [own] }],
+  ]) {
+    expect(openrouter().refused!("openai-responses", body)).toMatch(/^Paws doesn't (?!.*private)/);
+    expect(openai().refused!("openai-responses", body)).toBeNull();
+  }
+  const plain = { model: "m", other: 1, tools: [{ type: "function" }] };
+  expect(openrouter().refused!("openai-chat", plain)).toBeNull();
+});

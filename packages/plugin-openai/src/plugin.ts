@@ -12,7 +12,7 @@ export const createProvider = (
         kind: "inference-provider",
         name: "openai",
         apiVersion: PLUGIN_API_VERSION,
-        implementationVersion: "0.3.0",
+        implementationVersion: "0.4.0",
         needs: [],
       }),
       helpers,
@@ -31,8 +31,8 @@ export const createProvider = (
       modelsDev: "openai",
       keyCheck: {
         url: "https://api.openai.com/v1/models",
-        headers: (key) => ({ authorization: `Bearer ${key}` }),
       },
+      keyHeaders: (key) => ({ authorization: `Bearer ${key}` }),
     },
     request,
   );

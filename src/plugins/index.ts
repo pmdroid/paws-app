@@ -269,6 +269,7 @@ export type * from "./agent-runner-api";
 export type * from "./inference-api";
 export type * from "./model-catalog-api";
 export { inferenceProviderProblem, takesKey } from "./inference-provider";
+export { offeredToolTypes } from "./model-tools";
 export { fakeInferenceProvider } from "./fake-inference-provider";
 export type * from "./code-host-api";
 export type * from "./code-host-parts";

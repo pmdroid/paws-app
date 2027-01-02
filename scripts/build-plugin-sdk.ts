@@ -25,6 +25,7 @@ const TYPES = [
   "model-catalog-api",
   "option-text",
   "maker-provider",
+  "model-tools",
   "extensions",
   "extension",
   "extension-api",

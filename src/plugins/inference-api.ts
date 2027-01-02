@@ -45,6 +45,10 @@ export interface InferenceProvider extends Partial<PluginActions> {
   readonly endpoints?: Readonly<Partial<Record<InferenceProtocol, `https://${string}`>>>;
   /* Security: False only when the provider refuses the key. Any other failure throws, and no message holds the key. */
   checkKey?(key: string, signal: AbortSignal): Promise<boolean>;
+  // Security: Only the headers that carry the key. Without it, Paws can't make a runner's calls to this provider.
+  keyHeaders?(protocol: InferenceProtocol, key: string): Readonly<Record<string, string>>;
+  // Security: Why this service may not get the request, or null. The runner reads it, so it repeats no value.
+  refused?(protocol: InferenceProtocol, body: Readonly<Record<string, unknown>>): string | null;
   // Invariant: Needs no key, and leaves out entries that pick another model per request.
   readonly catalogProvider?: string;
   models?(

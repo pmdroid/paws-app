@@ -2,13 +2,18 @@ import { helpers } from "./helpers";
 import { z } from "zod";
 import {
   definePlugin,
+  offeredToolTypes,
   PLUGIN_API_VERSION,
   type InferencePrice,
   type InferenceProvider,
 } from "../../../src/plugins/api";
 
 const API = "https://openrouter.ai/api";
+const bearer = (key: string) => ({ authorization: `Bearer ${key}` });
 const PROTOCOLS = ["openai-chat", "openai-responses", "anthropic-messages"] as const;
+
+/* Security: Each of them lets a request reach another model, another service or saved settings of the account. */
+const REFUSED_FIELDS = ["models", "fallbacks", "route", "preset", "plugins", "provider"];
 
 const Models = z.object({ data: z.array(z.unknown()) });
 const Model = z.looseObject({
@@ -59,7 +64,7 @@ export function createProvider(
       kind: "inference-provider",
       name: "openrouter",
       apiVersion: PLUGIN_API_VERSION,
-      implementationVersion: "0.2.0",
+      implementationVersion: "0.3.0",
       needs: [],
     }),
     helpers,
@@ -75,9 +80,16 @@ export function createProvider(
       "openai-responses": `${API}/v1`,
       "anthropic-messages": API,
     },
+    keyHeaders: (_protocol, key) => bearer(key),
+    refused(_protocol, body) {
+      const field = REFUSED_FIELDS.find((name) => (body[name] ?? null) !== null);
+      if (field) return `Paws doesn't send OpenRouter the field "${field}".`;
+      const own = [...offeredToolTypes(body)].some((type) => type.startsWith("openrouter:"));
+      return own ? "Paws doesn't send OpenRouter its own tools." : null;
+    },
     async checkKey(key, signal) {
       const response = await request(`${API}/v1/key`, {
-        headers: { authorization: `Bearer ${key}` },
+        headers: bearer(key),
         redirect: "error",
         signal,
       });
