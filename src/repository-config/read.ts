@@ -161,8 +161,9 @@ function repositoryConfigFrom(
   receivePlugins?: (value: Record<string, unknown>) => void,
 ): RepositoryConfig {
   if (!read.ok) {
+    const answered = "kind" in read ? read.kind : undefined;
     const kind =
-      ("kind" in read ? read.kind : undefined) ??
+      answered ??
       (read.message === `could not read ${REPOSITORY_CONFIG_PATH}` ? "unavailable" : undefined);
     return {
       vm: { packages: [] },
@@ -170,7 +171,7 @@ function repositoryConfigFrom(
         ? { kind, retryAfterMs: "retryAfterMs" in read ? read.retryAfterMs : undefined }
         : {}),
       error:
-        kind === "unavailable"
+        answered === "unavailable"
           ? read.message
           : `\`${REPOSITORY_CONFIG_PATH}\` could not be read: ${read.message}`,
     };
