@@ -1,3 +1,4 @@
+import { isAt } from "../core";
 import { randomUUID } from "node:crypto";
 import {
   commentsWaitingLineSteps,
@@ -19,7 +20,7 @@ export function* feedbackSeenSteps(q: Q, itemId: string, now: number): Steps<voi
   const item = yield* getWorkItemSteps(q, itemId);
   const sessionId = item && questionSession(item);
   if (item === null || sessionId === null || sessionId === "") return;
-  if (item.state === "awaiting_input") {
+  if (isAt(item, "answer")) {
     const prefix = `linear-comments-waiting:${itemId}:`;
     const line = yield* commentsWaitingLineSteps(q, itemId);
     if (line === null) return;

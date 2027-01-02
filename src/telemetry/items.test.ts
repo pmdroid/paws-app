@@ -76,9 +76,11 @@ const dispatched = {
   "event.name": "paws.item.transition",
   "paws.issue": "PAS-1",
   "paws.item_id": "PAS-1",
-  "paws.from": "queued",
+  "paws.from": "open",
+  "paws.from.step": "implement",
   "paws.event": "dispatched",
-  "paws.to": "running",
+  "paws.to": "open",
+  "paws.to.step": "implement",
   "paws.version": 1,
   "paws.repository": "acme/app",
   "paws.runner_id": "runner-1",
@@ -142,9 +144,9 @@ test("scopes pick their target states and the repository and runner can be left 
   expect(await records()).toEqual([
     {
       ...rest,
-      "paws.from": "running",
       "paws.event": "run_failed",
-      "paws.to": "failed",
+      "paws.to": "waiting",
+      "paws.to.reason": "retry",
       "paws.version": 2,
     },
   ]);

@@ -1,3 +1,4 @@
+import { isAt } from "../core";
 import { dashboardIssuePath } from "../dashboard-links";
 import {
   activeQuestionsWithPrefixSteps,
@@ -57,7 +58,7 @@ export async function reconcileStoppedBlockers(store: Db, now: number) {
       const [question] = yield* activeQuestionsWithPrefixSteps(q, PREFIX, id);
       if (!question?.reason) return;
       const item = yield* getWorkItemSteps(q, question.itemId, true);
-      if (!item || item.state !== "awaiting_input" || item.cancelRequested) return;
+      if (!item || !isAt(item, "answer") || item.cancelRequested) return;
       if ((yield* stillStopped(q, item.id, question.reason)).length) return;
       yield* cancelItemQuestionsSteps(q, item.id, now, { questionId: id });
       const body =
@@ -82,7 +83,7 @@ export async function reconcileStoppedBlockers(store: Db, now: number) {
 export function* answerStoppedBlockersSteps(q: Q, question: StoredQuestion, now: number) {
   if (!question.reason.startsWith(PREFIX)) return false;
   const item = yield* getWorkItemSteps(q, question.itemId, true);
-  if (!item || item.state !== "awaiting_input" || item.cancelRequested) return true;
+  if (!item || !isAt(item, "answer") || item.cancelRequested) return true;
   const answer = question.answer?.trim().toLowerCase();
   if (answer === CANCEL.toLowerCase()) {
     yield* applyWorkCommandSteps(

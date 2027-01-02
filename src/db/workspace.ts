@@ -1,3 +1,6 @@
+import { isAtSql } from "./work-at";
+import { OVER } from "../core";
+import { alias } from "drizzle-orm/pg-core";
 import { startOnboardingSteps } from "./onboarding";
 import { and, asc, desc, eq, gt, inArray, isNull, lt, notExists, sql } from "drizzle-orm";
 import { type Q, type Db } from "./db";
@@ -446,7 +449,7 @@ export function* pruneWorkspaceAccessAuditSteps(q: Q, cutoff: number, limit: num
           ))
           AND NOT (a.action = 'execution.pause' AND EXISTS (
             SELECT 1 FROM work_item i WHERE i.id = a.subject
-              AND i.state NOT IN ('merged','completed','cancelled')
+              AND NOT ${isAtSql(q, alias(q.t.workItem, "i"), ...OVER)}
           ))
           AND NOT (a.action = 'session.created' AND EXISTS (
             SELECT 1 FROM workspace_member m

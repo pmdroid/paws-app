@@ -1,3 +1,4 @@
+import { isAt } from "../core";
 import { and, asc, eq, exists, inArray, isNotNull, isNull, ne, or, sql } from "drizzle-orm";
 import type { Q, Steps } from "./db";
 import {
@@ -190,7 +191,7 @@ function* workExecutionStandsSteps(
   item: Pick<WorkItemRecord, "id" | "cancelRequested" | "state">,
 ): Steps<boolean> {
   const work = yield* workExecutionSteps(q, executionId);
-  if (work?.itemId !== item.id || item.cancelRequested || item.state === "cancelled") return false;
+  if (work?.itemId !== item.id || item.cancelRequested || isAt(item, "cancelled")) return false;
   const execution = yield* executionSteps(q, executionId);
   if (!execution || !isOpenExecution(execution.state)) return false;
   return (yield* getItemCandidateSteps(q, item.id))?.sha === work.head;

@@ -1,4 +1,4 @@
-import type { ItemState } from "../contract";
+import type { Mark } from "./ui/design";
 import { esc } from "./format";
 import { statusGlyph } from "./ui/design-markup";
 
@@ -13,7 +13,7 @@ const STEP_GLYPHS = {
   done: ["merged", "Done"],
   next: ["awaiting_input", "Next"],
   todo: ["queued", "Not started"],
-} as const satisfies Record<SetupStepState, readonly [ItemState, string]>;
+} as const satisfies Record<SetupStepState, readonly [Mark, string]>;
 
 export function setupStep(step: {
   state: SetupStepState;
@@ -26,6 +26,6 @@ export function setupStep(step: {
   return `<li class="setup-step" data-setup-step="${step.state}"${step.state === "next" ? ' aria-current="step"' : ""}>${stateGlyph(glyph)}<div><span class="setup-step-title">${esc(step.title)}</span><span class="sr-only">${label}</span>${step.hint ? `<p class="setup-step-hint">${step.hint}</p>` : ""}${step.code ? `<pre class="setup-step-code"><code>${esc(step.code)}</code></pre>` : ""}</div>${step.side ? `<div class="setup-step-side">${step.side}</div>` : ""}</li>`;
 }
 
-function stateGlyph(state: ItemState): string {
+function stateGlyph(state: Mark): string {
   return `<div aria-hidden="true">${statusGlyph({ state, glyphOnly: true })}</div>`;
 }

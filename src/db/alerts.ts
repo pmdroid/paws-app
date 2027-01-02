@@ -28,7 +28,8 @@ import {
 } from "drizzle-orm";
 import type { AnyColumn } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
-import { JOB_KIND } from "../core";
+import { JOB_KIND, TURN_BEGINS, statesAt } from "../core";
+import { isAtSql } from "./work-at";
 import type { CloseoutFailedTests } from "./closeout-progress";
 import { agentLabel } from "./agent-id";
 import { type Q, type Steps } from "./db";
@@ -246,9 +247,7 @@ export function* runningAlertFactsSteps(q: Q, now: number) {
   const entered = q.orm
     .select({ at: event.at })
     .from(event)
-    .where(
-      and(eq(event.itemId, item.id), eq(event.toState, "running"), ne(event.fromState, "running")),
-    )
+    .where(and(eq(event.itemId, item.id), inArray(event.event, [...TURN_BEGINS])))
     .orderBy(desc(event.version))
     .limit(1);
   const lastEvent = q.orm
@@ -276,7 +275,7 @@ export function* runningAlertFactsSteps(q: Q, now: number) {
       )
       .leftJoin(run, eq(run.id, work.runId))
       .leftJoin(runner, eq(runner.id, work.runnerId))
-      .where(eq(item.state, "running"))
+      .where(isAtSql(q, item, "agent"))
       .orderBy(item.linearIdentifier, item.id),
   );
 }
@@ -511,7 +510,7 @@ export function* quotaExhaustionFactsSteps(q: Q): Steps<QuotaExhaustionFacts> {
       .select({ identifier: itemKeySql(workItem), waitingFor: queuePosition.waitingFor })
       .from(queuePosition)
       .innerJoin(workItem, eq(workItem.id, queuePosition.itemId))
-      .where(eq(workItem.state, "queued")),
+      .where(isAtSql(q, workItem, "slot")),
   )) as QuotaExhaustionFacts["queued"];
   return { accounts: [...accounts.values()], paused, queued };
 }
@@ -537,7 +536,7 @@ export function* mergeStallFactsSteps(q: Q): Steps<MergeStallFacts> {
     q.orm
       .select({ at: max(e.at) })
       .from(e)
-      .where(eq(e.toState, "merged")),
+      .where(eq(e.event, "merge_accepted")),
   );
   const lastMergeAt = merged?.at == null ? null : Number(merged.at);
   const items = yield* q.all(
@@ -548,7 +547,7 @@ export function* mergeStallFactsSteps(q: Q): Steps<MergeStallFacts> {
       .where(
         and(
           eq(w.cancelRequested, 0),
-          or(eq(w.state, "merge_queue"), and(eq(w.state, "verifying"), isNotNull(m.itemId))),
+          or(isAtSql(q, w, "delivery"), and(isAtSql(q, w, "closeout"), isNotNull(m.itemId))),
         ),
       ),
   );
@@ -589,7 +588,7 @@ export function* mergeStallFactsSteps(q: Q): Steps<MergeStallFacts> {
       q.orm
         .select({ at: max(e.at) })
         .from(e)
-        .where(and(eq(e.itemId, item.id), eq(e.toState, "merge_queue"))),
+        .where(and(eq(e.itemId, item.id), eq(e.event, "closeout_accepted"))),
     );
     const since = item.readyAt ?? entered?.at ?? null;
     if (since === null) continue;
@@ -646,7 +645,7 @@ export function* failureOccurrencesSteps(q: Q, since: number): Steps<FailureOccu
     .select({ one: sql`1` })
     .from(workItemEvent)
     .where(
-      sql`${workItemEvent.itemId} = ${workItem.id} and ${workItemEvent.at} = ${outbox.createdAt} and ${workItemEvent.toState} = 'failed' and ${workItemEvent.event} <> 'answer_stopped' and ${workItemEvent.reason} not like 'cap:%'`,
+      sql`${workItemEvent.itemId} = ${workItem.id} and ${workItemEvent.at} = ${outbox.createdAt} and ${inArray(workItemEvent.toState, statesAt("retry"))} and ${workItemEvent.event} <> 'answer_stopped' and ${workItemEvent.reason} not like 'cap:%'`,
     );
   const asked = yield* q.all(
     q.orm

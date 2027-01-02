@@ -1,5 +1,5 @@
 import type { GateResult } from "../closeout";
-import { JOB_KIND } from "../core";
+import { isAt, JOB_KIND } from "../core";
 import {
   checkHoldKey,
   closeoutWaitSteps,
@@ -64,7 +64,7 @@ export function* holdForCheckSteps(
     return null;
   }
   const current = yield* getWorkItemSteps(q, itemId);
-  if (current?.state !== "verifying" || current.cancelRequested) return null;
+  if (!current || !isAt(current, "closeout") || current.cancelRequested) return null;
   yield* closeoutWaitSteps(
     q,
     itemId,

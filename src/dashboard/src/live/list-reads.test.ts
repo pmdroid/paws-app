@@ -211,12 +211,14 @@ async function reads(extra: number) {
   const calls = store.calls();
   const response = await provider.overview();
   expect(response.issues.find((issue) => issue.id === "PAS-2")).toMatchObject({
-    state: "queued",
+    state: "open",
+    turnWaits: true,
     workItemId: "PAS-2",
     version: 0,
   });
   expect(response.issues.find((issue) => issue.id === "PAS-1")).toMatchObject({
-    state: "running",
+    state: "open",
+    step: "implement",
     workItemId: "PAS-1",
     version: 1,
   });
@@ -230,12 +232,12 @@ const digest = (json: string) => createHash("sha256").update(json).digest("hex")
 
 const LIST_RESPONSE_DIGESTS = [
   [
-    "878f7f5c0105e10fe62a1067a21eab9f5e3b1e320886600a31a2029c4bed375a",
-    "67fb9f63e5eaea7ac19755d8ba61e65d96e1f94f1605184621365456ac0d7d17",
+    "83a8dea0846cc6ae9ced91f88025408c630d13753faefd03f3cedeb9edcc9731",
+    "9c155823d75632f6cd2ea87dd9ba726502dc8dd7d5c589dc93437339638cd677",
   ],
   [
-    "a37f6375f534fd6f0129dc308d36ce12a0bed34ffb8b259caf9ebc8221c317e7",
-    "c406c07aca1e8c823f136a205b55f00b47823925afa64ca50f51c7c6ce6f406d",
+    "1c55ecb3aaea4b39761fce68e687dbbd7a6ab464944d2325babe4c11287f085e",
+    "2e78949866109e4d2081c8c0353a714974b22d490e1abcc1c5232ff0d8e48731",
   ],
 ];
 

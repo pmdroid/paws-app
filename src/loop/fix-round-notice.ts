@@ -1,4 +1,4 @@
-import { JOB_KIND } from "../core";
+import { isAt, JOB_KIND } from "../core";
 import {
   currentItemQueueWaitSteps,
   enqueueOutboxOnceSteps,
@@ -67,7 +67,7 @@ function* noticeSteps(
 
 function* waitLineSteps(q: Q, itemId: string): Steps<string> {
   const item = yield* getWorkItemSteps(q, itemId);
-  if (item?.state === "queued") {
+  if (isAt(item, "slot")) {
     const blockers = yield* blockingIssuesSteps(q, itemId);
     if (blockers.length > 0) return `Waiting for ${list(blockers)} to merge first.`;
     const wait = yield* currentItemQueueWaitSteps(q, itemId);

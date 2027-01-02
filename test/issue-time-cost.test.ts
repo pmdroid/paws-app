@@ -151,8 +151,8 @@ test("an item with no external issue reference gets its figures under its own id
     expect(detail?.timeCost?.issue.elapsed?.ms).toBeGreaterThanOrEqual(HOUR);
     expect(detail?.timeCost?.issue.agent.status).toBe("none");
     expect(detail?.timeCost?.items[0]?.intervals.map((entry) => entry.state)).toEqual([
-      "queued",
-      "running",
+      "slot",
+      "agent",
     ]);
   } finally {
     await close();

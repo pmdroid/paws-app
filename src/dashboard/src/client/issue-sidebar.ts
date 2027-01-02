@@ -1,3 +1,4 @@
+import { isAt } from "../work-place";
 import { usageSummary, usageBreakdown } from "./run-summary";
 import { agentMark } from "./agent-mark";
 import { pastAgentName } from "./agents";
@@ -58,12 +59,11 @@ export function issuePropertiesList(
   const pr = item.pr;
   if (pr) {
     const url = safeHref(pr.url);
-    const state =
-      item.state === "merged"
-        ? "Merged"
-        : pr.state
-          ? pr.state[0]!.toUpperCase() + pr.state.slice(1)
-          : "";
+    const state = isAt(item, "merged")
+      ? "Merged"
+      : pr.state
+        ? pr.state[0]!.toUpperCase() + pr.state.slice(1)
+        : "";
     const link = (html: string, path = "") =>
       url
         ? `<a data-issue-link href="${esc(url + path)}" target="_blank" rel="noopener noreferrer">${html}${issueIcon(ChevronRight)}</a>`

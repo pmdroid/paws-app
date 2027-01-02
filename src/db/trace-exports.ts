@@ -1,14 +1,11 @@
-import type { WorkItemState } from "../core";
+import { OVER } from "../core";
+import { isAtSql, workAt } from "./work-at";
 import { itemKeySql } from "./item-key";
-import { and, asc, eq, gte, inArray, isNotNull, isNull, lt, max, or } from "drizzle-orm";
+import { and, asc, eq, gte, isNotNull, isNull, lt, max, or } from "drizzle-orm";
 import { type Q } from "./db";
 
-const FINAL = [
-  "merged",
-  "completed",
-  "cancelled",
-  "failed",
-] as const satisfies readonly WorkItemState[];
+/* Invariant: Failed work may go on later. Its trace is sent again then. */
+const FINAL = [...OVER, "retry"] as const;
 
 export function* itemsToTraceSteps(q: Q, query: { since: number; limit: number }) {
   const { workItem: w, workItemEvent: e, traceExport: x } = q.t;
@@ -19,13 +16,14 @@ export function* itemsToTraceSteps(q: Q, query: { since: number; limit: number }
         id: w.id,
         identifier: itemKeySql(w),
         state: w.state,
+        at: workAt(q, w),
         createdAt: w.createdAt,
         endedAt,
       })
       .from(w)
-      .innerJoin(e, and(eq(e.itemId, w.id), eq(e.toState, w.state)))
+      .innerJoin(e, eq(e.itemId, w.id))
       .leftJoin(x, eq(x.itemId, w.id))
-      .where(inArray(w.state, FINAL))
+      .where(isAtSql(q, w, ...FINAL))
       .groupBy(w.id, x.endedAt)
       .having(and(gte(endedAt, query.since), or(isNull(x.endedAt), lt(x.endedAt, endedAt))))
       .orderBy(asc(endedAt), asc(w.id))
@@ -37,7 +35,14 @@ export function* itemTraceRowsSteps(q: Q, itemId: string) {
   const { workItemEvent: e, run, closeoutStep: s, closeoutProgress: p } = q.t;
   const events = yield* q.all(
     q.orm
-      .select({ at: e.at, fromState: e.fromState, toState: e.toState })
+      .select({
+        at: e.at,
+        event: e.event,
+        fromState: e.fromState,
+        fromStep: e.fromStep,
+        toState: e.toState,
+        toStep: e.toStep,
+      })
       .from(e)
       .where(eq(e.itemId, itemId))
       .orderBy(asc(e.version)),

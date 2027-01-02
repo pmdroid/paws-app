@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { fullStatusFixture, issueResource } from "../test/fixtures";
+import { savedMove } from "../test/place";
 import { parseIssueDetailResponse, readTimeCost } from "./contract";
 import { issueVmRate } from "./live/time-cost-reads";
 import { timeCostFor } from "./live/time-costs";
@@ -15,13 +16,12 @@ function model() {
         role: "issue",
         key: "item-1",
         title: "No external issue",
-        state: "running",
+        state: "agent",
         createdAt: T0,
         events: [
           {
             at: T0 + MIN,
-            fromState: "queued",
-            toState: "running",
+            ...savedMove("slot", "agent"),
             event: "dispatched",
             kind: "transition",
             reason: null,
@@ -33,7 +33,7 @@ function model() {
         role: "sibling",
         key: "item-2",
         title: "Sibling",
-        state: "queued",
+        state: "slot",
         createdAt: T0,
         events: [],
       },

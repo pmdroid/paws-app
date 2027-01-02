@@ -1,11 +1,12 @@
 import {
-  isTerminalWorkItemState,
+  whereOf,
+  isAt,
+  isOver,
   issueVmWaitKind,
   slotWait,
   WAIT_REASONS,
   type SlotWait,
   type WaitReason,
-  type WorkItemState,
 } from "../core";
 import {
   newestFlowHeadsSteps,
@@ -46,7 +47,6 @@ import {
   type StatusFacts,
   type StepFact,
   type Who,
-  type WorkFact,
 } from "./status";
 import { doneState, ownState, PULL, waitState, type OwnState, type OwnWords } from "./own-words";
 import { leavingStatusOf, type LeavingStatus } from "./outside";
@@ -272,7 +272,7 @@ function questionOf(context: Context, work: Work): StepFact["ask"] {
       ...{ code: "question", ...asked, ...who, since: open.createdAt, answerable: true },
       detail: seen ? open.body : null,
     };
-  if (item.state !== "awaiting_input") {
+  if (!isAt(item, "answer")) {
     const setup = sources.setupHolds.get(item.id);
     if (!setup || setup.workspacePays || setup.reason === "no-runner") return null;
     if (!phase.code.startsWith("setup_")) return null;
@@ -300,20 +300,19 @@ function workSpeaks(context: Context, work: Led, use: string): Speaks {
   const ofVm = code.startsWith("issue_vm_") ? work.vm?.outside : undefined;
   const outside = leavesAsSaid(code) ? sentence(ofVm ?? text) : null;
   const ask = questionOf(context, work);
-  if (item.state === "failed")
+  if (isAt(item, "retry"))
     return {
       ...{ ...SILENCE, ask },
       stuck: { code, line: text, outside, since, ...starterOf(context, work) },
     };
-  if (item.state === "awaiting_input") return { ...SILENCE, ask };
-  if (item.state === "paused" || item.state === "manual")
+  if (isAt(item, "answer")) return { ...SILENCE, ask };
+  if (isAt(item, "resume", "retry"))
     return { ...SILENCE, ask, hold: { code, line: text, outside, since, means: "waiting" } };
-  const doing = ownState(item.state, work.facts, use, code, context.reads.codeHost);
+  const doing = ownState(item, work.facts, use, code, context.reads.codeHost);
   const own = ownSpeaks(context, work, doing);
   /* Invariant: Paws asked the code host for the pull request or for the merge, and this goes on without the work's own job. */
   const calls =
-    item.state === "merge_queue" &&
-    (use === PULL ? work.facts.publishes : doing?.state !== "running");
+    isAt(item, "delivery") && (use === PULL ? work.facts.publishes : doing?.state !== "running");
   /* Why: A wait for the code host was over when the call went out. */
   const passed = calls && doing?.state !== "confirming";
   const rows = waitsOf(work).filter(({ reason }) => {
@@ -341,7 +340,7 @@ function workSpeaks(context: Context, work: Led, use: string): Speaks {
     );
     if (!rows.some((row) => row.reason === reason))
       spoken.push(now.hold ? { hold: { ...now.hold, since: now.hold.since ?? since } } : now);
-  } else if (item.state === "queued" && kind === "waiting") {
+  } else if (isAt(item, "slot") && kind === "waiting") {
     const position = code === "runner_queue" ? sources.positions.get(item.id) : undefined;
     const facts: Numbers = {
       ...(slot && code === "runner_wait" ? { ...numbersOf(slot), why: slot.code } : {}),
@@ -349,7 +348,7 @@ function workSpeaks(context: Context, work: Led, use: string): Speaks {
     };
     const starting = code === "runner_wait" && issueVmWaitKind(slot) === "starting";
     spoken.push({ hold: { ...said, facts, means: starting ? "working" : "waiting" } });
-  } else if (!rows.length && item.state === "merge_queue") {
+  } else if (!rows.length && isAt(item, "delivery")) {
     spoken.push(
       own && (kind === "working" || calls)
         ? { said: { ...own, since, means: own.means === "waiting" ? "waiting" : "working" } }
@@ -516,26 +515,9 @@ function flowSpeaks(
 
 /* Invariant: What one of Paws' four steps came to, once it is done. */
 function resultOf(context: Context, work: Led, use: string): StepFact["said"] {
-  const own = ownSpeaks(context, work, doneState(work.facts, work.item.state, use));
+  const own = ownSpeaks(context, work, doneState(work.facts, work.item, use));
   return own && { ...own, means: "result" };
 }
-
-const WORK_STATE: Readonly<Record<WorkItemState, WorkFact["state"]>> = {
-  planning: "planned",
-  proposed: "planned",
-  queued: "active",
-  running: "active",
-  recovering: "active",
-  awaiting_input: "active",
-  verifying: "active",
-  merge_queue: "active",
-  paused: "paused",
-  manual: "manual",
-  failed: "failed",
-  completed: "completed",
-  merged: "merged",
-  cancelled: "cancelled",
-};
 
 /* Invariant: What a start waits for that needs the tracker issue first. */
 export function newIssueLine({ state, label, reason }: NewIssueFact): string {
@@ -572,19 +554,19 @@ function issueSpeaks(context: Context, work: Work): Pick<StatusFacts["work"] & {
 
 function workFact(context: Context, work: Led): StatusFacts["work"] {
   const { item, phase } = work;
-  const state = WORK_STATE[item.state];
-  const since = state === "planned" ? item.createdAt : (item.stateSince ?? item.createdAt);
+  const where = whereOf(item);
+  const since = where === "start" ? item.createdAt : (item.stateSince ?? item.createdAt);
   /* Invariant: The work of a split issue is over, and the issue goes on until its sub-issues are merged. */
-  if (state === "completed" && work.facts.parts) {
+  if (where === "finished" && work.facts.parts) {
     const hold = { code: "sub_issues", ...fixed("Waiting for its sub-issues"), since };
-    return { state, since, ask: null, hold };
+    return { where, since, ask: null, hold };
   }
-  if (state !== "planned") return { state, since, ask: null, hold: null };
+  if (where !== "start") return { where, since, ask: null, hold: null };
   const spoken = waitsOf(work).map((row) => waitSpeaks(context, work, row.reason, row));
   const held = spoken.find(({ hold, said }) => hold ?? said);
   const issue = issueSpeaks(context, work);
   return {
-    ...{ state, since: at(phase.since) ?? since },
+    ...{ where, since: at(phase.since) ?? since },
     ask: questionOf(context, work) ?? issue.ask ?? spoken.find(({ ask }) => ask)?.ask ?? null,
     hold: issue.hold ?? held?.hold ?? held?.said ?? null,
   };
@@ -596,17 +578,17 @@ function factsOf(context: Context, found: Work | null, run: Run | null): StatusF
   const work = found && { ...found, flow: definition };
   const rows = run?.stored.steps ?? {};
   const own = flows.blockOf(definition);
-  const live = work !== null && WORK_STATE[work.item.state] !== "planned";
-  const speaking = live && !isTerminalWorkItemState(work.item.state) && own !== null;
+  const live = work !== null && !isAt(work.item, "start");
+  const speaking = live && !isOver(work.item) && own !== null;
   const order = own ? [own.implement, own.closeout, own.pull, own.merge] : [];
   const there = order.find((id) => rows[id]?.state === "running");
   /* Why: Between two of the four another step can hold the next one. A question or a failure of the work must show also then,
    * and so must work that goes on after its run was stopped. */
-  const needed = run?.head.closed || work?.item.state === "failed" || work?.facts.questions.length;
+  const needed = run?.head.closed || isAt(work?.item, "retry") || work?.facts.questions.length;
   const speaker = speaking
     ? (there ?? (needed ? order.find((id) => rows[id]?.state !== "done") : undefined))
     : undefined;
-  const ended = (run && run.head.endedAt !== null) || work?.item.state === "cancelled";
+  const ended = (run && run.head.endedAt !== null) || isAt(work?.item, "cancelled");
   const rounds = work?.facts.rounds ?? [];
   const fixing = rounds.some(({ endedAt }) => endedAt === null);
   const tries = (fixing && work?.facts.tries) || null;
@@ -692,7 +674,7 @@ function* factsSteps(
   const words = yield* workflowWordsSteps(q, seen);
 
   const queued = sources.items.filter(
-    ({ id, state }) => state === "queued" && !sources.setupHolds.has(id),
+    (item) => isAt(item, "slot") && !sources.setupHolds.has(item.id),
   );
   const vms = reads.vms
     ? yield* reads.vms(

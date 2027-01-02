@@ -1,6 +1,7 @@
-import { and, asc, count, eq, isNull, max, notInArray, or, sql } from "drizzle-orm";
+import { isAtSql } from "./work-at";
+import { not, and, asc, count, eq, isNull, max, or, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
-import { TERMINAL_WORK_ITEM_STATES } from "../core";
+import { OVER } from "../core";
 import { applyWorkCommandSteps } from "./commands";
 import { emitJobReady } from "./jobs";
 import type { Q, Steps, Db } from "./db";
@@ -151,7 +152,7 @@ export function* memberOpenItemsSteps(
                   sql`${sql.raw(delegatedLinearUserIdSql("work_item", "linear_session"))}=${linearUserId}`,
                 ),
               ),
-          notInArray(i.state, [...TERMINAL_WORK_ITEM_STATES, "manual"]),
+          not(isAtSql(q, i, ...OVER)),
         ),
       )
       .orderBy(asc(i.id)),

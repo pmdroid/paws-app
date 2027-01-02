@@ -1,3 +1,5 @@
+import { workAt } from "./work-at";
+import { isAt } from "../core";
 import { and, eq, gt, inArray, isNotNull, isNull, lte, ne, or, sql } from "drizzle-orm";
 import type { Q, Steps } from "./db";
 import { enqueueJobOnceSteps, jobStatusByKeySteps } from "./jobs";
@@ -317,22 +319,26 @@ export function* reopenPublishedRunnerWorkSteps(
     q.orm.select({ itemId: run.itemId }).from(run).where(eq(run.id, runId)),
   );
   if (!owner) return false;
+  const mine = eq(item.id, owner.itemId);
+  // Why: A query that waits for the lock still reads the step as it was before. So the work is read after that.
+  yield* q.one(q.orm.select({ id: item.id }).from(item).where(mine).for("update"));
   const current = yield* q.one(
     q.orm
       .select({
         state: item.state,
+        at: workAt(q, item),
         currentRunId: item.currentRunId,
         cancelRequested: item.cancelRequested,
       })
       .from(item)
-      .where(eq(item.id, owner.itemId))
-      .for("update"),
+      .where(mine),
   );
   const locked = yield* q.one(
     q.orm.select({ status: run.status }).from(run).where(eq(run.id, runId)).for("update"),
   );
   if (
-    current?.state !== "running" ||
+    !current ||
+    !isAt(current, "agent") ||
     current.currentRunId !== runId ||
     current.cancelRequested !== 0 ||
     locked?.status !== "active"

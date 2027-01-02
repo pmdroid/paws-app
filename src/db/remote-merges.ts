@@ -1,3 +1,4 @@
+import { isAtSql } from "./work-at";
 import { linkCommitSteps } from "./work-commit";
 import { and, eq, inArray, isNotNull, isNull, notInArray, or, sql } from "drizzle-orm";
 import { JOB_KIND, hostAddress } from "../core";
@@ -80,7 +81,7 @@ export function* listHandMergeCandidatesSteps(
       .leftJoin(question, and(eq(question.itemId, workItem.id), open))
       .where(
         and(
-          inArray(workItem.state, ["awaiting_input", "paused"]),
+          isAtSql(q, workItem, "answer", "resume"),
           eq(workItem.cancelRequested, 0),
           eq(workItem.delivery, "merge"),
           or(

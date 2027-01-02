@@ -22,12 +22,18 @@ export type { LinkAskKind, TimeStage };
 import {
   issueVmWaitOf,
   mergeWaitFact,
+  PLACES,
   slotWait,
+  type Where,
+  WORK_LIVES,
+  WORK_REASONS,
+  WORK_STEPS,
   type IssueVmWait,
   type MergeWaitFact,
 } from "../../core";
 import { journalCaught } from "./journal";
 import { readTimeCost, type StatusTimeCost } from "./time-cost-contract";
+import type { StatusPlace } from "./work-place";
 import {
   MEANINGS,
   ROUND_CAUSES,
@@ -43,21 +49,9 @@ import type { dashboardContracts } from "..";
 import type { needsInputContract } from "../../questions";
 
 export * from "./time-cost-contract";
+export * from "./work-place";
 export * from "./work-status";
 /* Why: Dashboard resource responses served by the local Paws engine. Each page reads its own resource (`/api/overview`, `/api/issues`, `/api/questions`, `/api/merge-queue`, `/api/evidence`); `source` is `"live"` because the body comes from the serving process. */
-
-export const ITEM_STATES = [
-  "queued",
-  "planning",
-  "running",
-  "awaiting_input",
-  "verifying",
-  "merge_queue",
-  "merged",
-  "completed",
-  "stopped",
-  "needs_human",
-] as const;
 
 export const RUN_STATES = [
   "running",
@@ -103,7 +97,6 @@ export const ACTIVITY_KINDS = [
 export const ITEM_EVENT_KINDS = ["transition", "restart", "ask", "ci_rerun"] as const;
 export const SOURCES = ["live"] as const;
 
-export type ItemState = (typeof ITEM_STATES)[number];
 export type RunState = (typeof RUN_STATES)[number];
 export type QuestionKind = (typeof QUESTION_KINDS)[number];
 export type Urgency = (typeof URGENCIES)[number];
@@ -151,10 +144,9 @@ export interface StatusPullRequest {
 
 const MERGE_PHASES = ["ci", "queued", "merging"] as const;
 
-export interface StatusItem {
+export interface StatusItem extends StatusPlace {
   id: string;
   title: string;
-  state: ItemState;
   status: WorkStatus;
   mergePhase?: (typeof MERGE_PHASES)[number];
   agent: string;
@@ -272,12 +264,12 @@ export interface StatusDoing {
 export interface StatusStateTimes {
   since: string;
   until: string;
-  current: string | null;
+  current: Where | null;
   states: StatusStateTime[];
 }
 
 export interface StatusStateTime {
-  state: string;
+  state: Where;
   ms: number;
 }
 
@@ -292,8 +284,8 @@ export interface StatusMergedTimes {
 export interface StatusItemEvent {
   at: string;
   kind: ItemEventKind;
-  from: string;
-  to: string;
+  from: Where;
+  to: Where;
   event: string;
   reason: string | null;
   actor: string | null;
@@ -810,7 +802,7 @@ export type IssueListItem = Pick<
   StatusItem,
   | "id"
   | "title"
-  | "state"
+  | keyof StatusPlace
   | "status"
   | "project"
   | "blockers"
@@ -829,11 +821,18 @@ export type IssueListItem = Pick<
 > & {
   agent?: string;
   repository?: string;
-  workState?: "paused" | "failed";
   owner?: string | null;
   finishedAt?: string;
   pullNumber?: number;
 };
+
+const placeIn = ({ state, reason, step, turnWaits, interrupted }: StatusPlace): StatusPlace => ({
+  state,
+  reason,
+  step,
+  ...(turnWaits ? { turnWaits } : {}),
+  ...(interrupted ? { interrupted } : {}),
+});
 
 const LIST_STATE_MIN_MS = 60_000;
 
@@ -841,7 +840,6 @@ export function issueListItem(item: StatusItem): IssueListItem {
   const {
     id,
     title,
-    state,
     status,
     project,
     blockers,
@@ -864,7 +862,7 @@ export function issueListItem(item: StatusItem): IssueListItem {
   return {
     id,
     title,
-    state,
+    ...placeIn(item),
     status,
     project,
     blockers,
@@ -1061,7 +1059,7 @@ export interface StatusSplitDraft {
   waitsFor: number[];
 }
 
-export interface StatusSplitChild {
+export interface StatusSplitChild extends Partial<StatusPlace> {
   position: number;
   identifier: string;
   url: string | null;
@@ -1069,7 +1067,6 @@ export interface StatusSplitChild {
   /* Invariant: When the split recorded the merge; absent until it does. */
   mergedAt?: string;
   path?: string;
-  state?: ItemState;
   status?: WorkStatus;
   /* Invariant: There while the sub-issue waits for its flow, so no agent has it yet. */
   flow?: StatusItemFlow;
@@ -1093,7 +1090,7 @@ export interface StatusUntrustedFeedback {
   createdAt: string;
 }
 
-export interface StatusFollowUp {
+export interface StatusFollowUp extends Partial<StatusPlace> {
   identifier: string;
   title?: string;
   url?: string | null;
@@ -1102,7 +1099,6 @@ export interface StatusFollowUp {
   proposed?: { itemId: string; version: number; flow?: StatusItemFlow };
   /* Invariant: Follow-up work kept in Paws that a person dismissed before it started. */
   dismissed?: boolean;
-  state?: ItemState;
   status?: WorkStatus;
   path?: string;
   pull?: { number: number; url: string; state: PullState } & Pick<StatusPullRequest, "ci" | "size">;
@@ -1454,7 +1450,7 @@ export interface OverviewIssue extends Pick<
   | "version"
   | "id"
   | "title"
-  | "state"
+  | keyof StatusPlace
   | "status"
   | "project"
   | "blockers"
@@ -1470,7 +1466,6 @@ export interface OverviewIssue extends Pick<
   /* Invariant: The newest event that the inbox speaks of by itself. Questions and what needs a person come from `questions` and `status`. */
   inbox?: { kind: InboxEventKind; id: string; at: string; text: string };
   repository?: string;
-  workState?: "paused" | "failed";
   verdict:
     | (Pick<StatusVerdict, "decision"> &
         Partial<Pick<StatusVerdict, "attempt" | "maxAttempts" | "failingCheck">>)
@@ -1550,18 +1545,24 @@ export function parseOverviewResponse(input: unknown): OverviewParseResult {
   );
 }
 
+const wordOf = (body: Record<string, unknown>, key: string, path: string) =>
+  oneOf(string(body, key, path), PLACES, `${path}.${key}`);
+
+function readPlace(body: Record<string, unknown>, path: string): StatusPlace {
+  const one = <T extends string>(key: "reason" | "step", words: readonly T[]) =>
+    body[key] === null ? null : oneOf(string(body, key, path), words, `${path}.${key}`);
+  return {
+    state: oneOf(string(body, "state", path), WORK_LIVES, `${path}.state`),
+    reason: one("reason", WORK_REASONS),
+    step: one("step", WORK_STEPS),
+    ...(body.turnWaits === true ? { turnWaits: true } : {}),
+    ...(body.interrupted === true ? { interrupted: true } : {}),
+  };
+}
+
 function listContext(body: Record<string, unknown>, path: string) {
   return {
     ...(body.repository === undefined ? {} : { repository: text(body, "repository", path) }),
-    ...(body.workState === undefined
-      ? {}
-      : {
-          workState: oneOf(
-            string(body, "workState", path),
-            ["paused", "failed"] as const,
-            `${path}.workState`,
-          ),
-        }),
   };
 }
 
@@ -1574,7 +1575,7 @@ function readListItem(input: unknown, path: string): IssueListItem {
   return {
     id: text(body, "id", path),
     title: text(body, "title", path),
-    state: oneOf(string(body, "state", path), ITEM_STATES, `${path}.state`),
+    ...readPlace(body, path),
     status: readStatus(body.status, `${path}.status`),
     project: readItemProject(body.project, `${path}.project`),
     blockers: stringArray(body, "blockers", path),
@@ -1643,7 +1644,7 @@ function readOverviewIssue(input: unknown, path: string): OverviewIssue {
   return {
     id: text(body, "id", path),
     title: text(body, "title", path),
-    state: oneOf(string(body, "state", path), ITEM_STATES, `${path}.state`),
+    ...readPlace(body, path),
     status: readStatus(body.status, `${path}.status`),
     project: readItemProject(body.project, `${path}.project`),
     blockers: stringArray(body, "blockers", path),
@@ -2229,7 +2230,7 @@ function readStateTimes(input: unknown, path: string): StatusStateTimes {
   return {
     since: dateString(body, "since", path),
     until: dateString(body, "until", path),
-    current: nullableText(body, "current", path),
+    current: body.current === null ? null : wordOf(body, "current", path),
     states: readStateTimeList(body, path),
   };
 }
@@ -2238,7 +2239,7 @@ function readStateTimeList(body: Record<string, unknown>, path: string): StatusS
   return array(body, "states", path).map((entry, at) => {
     const state = object(entry, `${path}.states[${at}]`);
     return {
-      state: text(state, "state", `${path}.states[${at}]`),
+      state: wordOf(state, "state", `${path}.states[${at}]`),
       ms: count(state, "ms", `${path}.states[${at}]`),
     };
   });
@@ -2293,9 +2294,7 @@ function readFollowUp(input: unknown, path: string): StatusFollowUp {
     title: text(body, "title", path),
     url: body.url === null || body.url === undefined ? null : string(body, "url", path),
     started: boolean(body, "started", path),
-    ...(body.state === undefined
-      ? {}
-      : { state: oneOf(string(body, "state", path), ITEM_STATES, `${path}.state`) }),
+    ...(body.state === undefined ? {} : readPlace(body, path)),
     ...(body.status === undefined ? {} : { status: readStatus(body.status, `${path}.status`) }),
     ...(body.path === undefined ? {} : { path: text(body, "path", path) }),
     ...(body.pull === undefined ? {} : { pull: readFollowUpPull(body.pull, `${path}.pull`) }),
@@ -2409,9 +2408,7 @@ function readSplitChild(input: unknown, path: string): StatusSplitChild {
     merged: boolean(body, "merged", path),
     ...(body.mergedAt === undefined ? {} : { mergedAt: dateString(body, "mergedAt", path) }),
     ...(body.path === undefined ? {} : { path: text(body, "path", path) }),
-    ...(body.state === undefined
-      ? {}
-      : { state: oneOf(string(body, "state", path), ITEM_STATES, `${path}.state`) }),
+    ...(body.state === undefined ? {} : readPlace(body, path)),
     ...(body.status === undefined ? {} : { status: readStatus(body.status, `${path}.status`) }),
     ...(body.flow === undefined ? {} : { flow: readFlow(body.flow, `${path}.flow`) }),
     ...(body.questions === undefined
@@ -2616,7 +2613,7 @@ function readItem(input: unknown, index: number): StatusItem {
   return {
     id: text(body, "id", path),
     title: text(body, "title", path),
-    state: oneOf(string(body, "state", path), ITEM_STATES, `${path}.state`),
+    ...readPlace(body, path),
     status: readStatus(body.status, `${path}.status`),
     ...readMergePhase(body, path),
     agent: text(body, "agent", path),
@@ -2851,8 +2848,8 @@ function readItemEvent(input: unknown, path: string): StatusItemEvent {
   return {
     at: dateString(body, "at", path),
     kind: oneOf(string(body, "kind", path), ITEM_EVENT_KINDS, `${path}.kind`),
-    from: text(body, "from", path),
-    to: text(body, "to", path),
+    from: wordOf(body, "from", path),
+    to: wordOf(body, "to", path),
     event: text(body, "event", path),
     reason: nullableText(body, "reason", path),
     actor: nullableText(body, "actor", path),

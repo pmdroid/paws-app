@@ -17,8 +17,8 @@ const NAMES = ["implement", "closeout", "pr", "merge"] as const;
 type Four = readonly [WorkflowStepState, WorkflowStepState, WorkflowStepState, WorkflowStepState];
 type Definition = Readonly<{ steps: Readonly<Record<string, unknown>> }>;
 
-async function before() {
-  const db = await beforeMigration("work_event_steps");
+async function before(migration = "work_event_steps") {
+  const db = await beforeMigration(migration);
   closers.push(db.close);
   const insert = (table: string, row: Record<string, unknown>) =>
     db.exec(
@@ -193,4 +193,38 @@ test("each saved event says from which step to which the work went", async () =>
     ["closeout", "closeout"],
     ["closeout", "closeout"],
   ]);
+});
+
+test("each step of saved work says which of the four it is, and where something was lost", async () => {
+  const db = await before("work_step");
+  const definition = {
+    ...SHIPPED_FLOW,
+    steps: {
+      ...SHIPPED_FLOW.steps,
+      tell: { use: "test/tell", with: {}, takes: {}, optional: true },
+    },
+  };
+  const others = { tell: "open" } as const;
+  await db.work("turn", ["queued", "running", "recovering"], IMPLEMENT, { definition, others });
+  await db.work("checks", ["running", "verifying", "recovering"], CLOSEOUT, { definition, others });
+  await db.work("lane", TO_LANE, LANE, { definition, others });
+  await db.update();
+  const steps = async (id: string) =>
+    Object.fromEntries(
+      (
+        await db.read<{ name: string; work_step: string | null; interrupted: boolean }>(
+          `SELECT name, work_step, interrupted FROM workflow_step WHERE run_id = 'run-${id}'`,
+        )
+      ).map((row) => [row.name, [row.work_step, row.interrupted]]),
+    );
+  const four = (lost?: string) => ({
+    implement: ["implement", lost === "implement"],
+    closeout: ["closeout", lost === "closeout"],
+    pr: ["pull_request", false],
+    merge: ["merge", false],
+    tell: [null, false],
+  });
+  expect(await steps("turn")).toEqual(four("implement"));
+  expect(await steps("checks")).toEqual(four("closeout"));
+  expect(await steps("lane")).toEqual(four());
 });

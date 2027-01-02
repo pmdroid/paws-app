@@ -174,6 +174,7 @@ describePglite((connect) => {
       position: 0,
       absent: 0,
       state: "merge_queue",
+      at: null,
       version: 0,
       createdAt: 1,
       pullOpenedAt: null,

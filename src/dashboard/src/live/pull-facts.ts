@@ -11,7 +11,7 @@ import {
   type Db,
   type WorkItemRecord,
 } from "../../../db";
-import { hostAddress, readHostAddress } from "../../../core";
+import { isAt, hostAddress, readHostAddress } from "../../../core";
 import type { PullState, StatusPullCi, StatusPullRequest, StatusPullSize } from "../contract";
 
 export type PullFacts = Omit<StatusPullRequest, "number" | "url"> & {
@@ -78,8 +78,8 @@ export async function pullFactsFor(
 }
 
 export function pullState(record: WorkItemRecord, merged: boolean): PullState {
-  if (merged || record.state === "merged") return "merged";
-  return record.state === "cancelled" || record.state === "failed" ? "closed" : "open";
+  if (merged || isAt(record, "merged")) return "merged";
+  return isAt(record, "cancelled", "retry") ? "closed" : "open";
 }
 
 export function withPullFacts(

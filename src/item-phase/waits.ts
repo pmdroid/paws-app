@@ -105,7 +105,7 @@ const LEAVES_AS_SAID = new Set([
   ...["access_pending", "authority_changed", "unreported"],
   ...["placement", "start_commit", "prompt", "issue", "session_new", "session_restore"],
   ...["agent_working", "tool_wait", "runner_accept", "runner_preparing"],
-  ...["running", "recovering", "verifying", "merge_queue", "paused", "manual", "failed"],
+  ...["agent", "interrupted", "closeout", "delivery", "paused", "failed"],
   ...["setup_no-runner", "setup_no-agent-account", "setup_sign-in-expired", "setup_workspace-key"],
 ]);
 /* Why: A VM's words have no facts, and an admin read them before the install. */

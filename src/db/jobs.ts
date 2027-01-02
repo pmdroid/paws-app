@@ -1,3 +1,5 @@
+import { alias } from "drizzle-orm/pg-core";
+import { isAtSql } from "./work-at";
 import { storedRow } from "./stored-row";
 import type { JobStatus } from "./schema-pg";
 import { journalCaught } from "../journal";
@@ -161,12 +163,12 @@ function sqlLiteral(value: string): string {
   return `'${value}'`;
 }
 
-export function mergeLaneSql(alias: string): string {
-  return `(${alias}.queue = ${sqlLiteral(MERGE_WORK.queue)} OR ${alias}.queue LIKE ${sqlLiteral(`${MERGE_WORK.queuePrefix}%`)})`;
+export function mergeLaneSql(job: string): string {
+  return `(${job}.queue = ${sqlLiteral(MERGE_WORK.queue)} OR ${job}.queue LIKE ${sqlLiteral(`${MERGE_WORK.queuePrefix}%`)})`;
 }
 
-function executionSql(alias: string): string {
-  return `(${alias}.queue IN (${EXCLUSIVE_QUEUES.map(sqlLiteral).join(", ")}))`;
+function executionSql(job: string): string {
+  return `(${job}.queue IN (${EXCLUSIVE_QUEUES.map(sqlLiteral).join(", ")}))`;
 }
 
 export function claimWhere(
@@ -179,20 +181,21 @@ export function claimWhere(
   const raw = drizzleSql.raw;
   const itemId = `COALESCE(${jsonTextSql("candidate.payload", "itemId")}, '')`;
   const heldItemId = `COALESCE(${jsonTextSql("held.payload", "itemId")},'')`;
-  const needsReservation = `((candidate.queue = ${sqlLiteral(JOB_KIND.start)} AND NOT EXISTS
-    (SELECT 1 FROM work_item mine WHERE mine.id=${itemId} AND mine.state<>'queued')) OR
-  (candidate.queue = ${sqlLiteral(JOB_KIND.resume)} AND EXISTS
-    (SELECT 1 FROM work_item mine WHERE mine.id=${itemId} AND mine.state='queued')))`;
-  const reservation = `EXISTS (SELECT 1 FROM scheduler_admission a JOIN work_item mine ON mine.id=a.item_id
-  WHERE a.item_id=${itemId} AND a.job_id=candidate.id AND mine.state='queued' AND mine.cancel_requested=0
+  const waitsForSlot = isAtSql(q, alias(q.t.workItem, "mine"), "slot");
+  const needsReservation = drizzleSql`((candidate.queue = ${JOB_KIND.start} AND NOT EXISTS
+    (SELECT 1 FROM work_item mine WHERE mine.id=${raw(itemId)} AND NOT ${waitsForSlot})) OR
+  (candidate.queue = ${JOB_KIND.resume} AND EXISTS
+    (SELECT 1 FROM work_item mine WHERE mine.id=${raw(itemId)} AND ${waitsForSlot})))`;
+  const reservation = drizzleSql`EXISTS (SELECT 1 FROM scheduler_admission a JOIN work_item mine ON mine.id=a.item_id
+  WHERE a.item_id=${raw(itemId)} AND a.job_id=candidate.id AND ${waitsForSlot} AND mine.cancel_requested=0
   AND NOT EXISTS(SELECT 1 FROM run live WHERE live.item_id=mine.id AND live.status IN ('active','provisioning')))`;
-  const sameLane = `EXISTS (SELECT 1 FROM merge_queue_entry place JOIN work_item placed ON placed.id = place.item_id
-      WHERE place.item_id = ${heldItemId}
-        AND placed.state = 'merge_queue' AND placed.cancel_requested = 0
-        AND place.lane = COALESCE((SELECT own.lane FROM merge_queue_entry own WHERE own.item_id = ${itemId}), ''))
+  const sameLane = drizzleSql`EXISTS (SELECT 1 FROM merge_queue_entry place JOIN work_item placed ON placed.id = place.item_id
+      WHERE place.item_id = ${raw(heldItemId)}
+        AND ${isAtSql(q, alias(q.t.workItem, "placed"), "delivery")} AND placed.cancel_requested = 0
+        AND place.lane = COALESCE((SELECT own.lane FROM merge_queue_entry own WHERE own.item_id = ${raw(itemId)}), ''))
     AND NOT (EXISTS (SELECT 1 FROM work_item_repository mine
-    JOIN work_item_repository other ON other.item_id = ${heldItemId}
-    WHERE mine.item_id = ${itemId}
+    JOIN work_item_repository other ON other.item_id = ${raw(heldItemId)}
+    WHERE mine.item_id = ${raw(itemId)}
       AND (lower(mine.owner) != lower(other.owner) OR lower(mine.repo) != lower(other.repo))))`;
   const queueFilter =
     queues === undefined
@@ -203,10 +206,10 @@ export function claimWhere(
         )})`;
   return drizzleSql`${due ? drizzleSql`candidate.run_at <= ${now}` : drizzleSql`true`}${queueFilter}
     AND (candidate.status = 'pending' OR (candidate.status = 'running' AND (candidate.locked_until IS NULL OR candidate.locked_until <= ${now})))
-    AND NOT (${raw(needsReservation)} AND NOT (${raw(reservation)}))
+    AND NOT (${needsReservation} AND NOT (${reservation}))
     AND NOT (${raw(mergeLaneSql("candidate"))} AND (SELECT count(*) FROM job held WHERE held.id != candidate.id AND held.status = 'running'
       AND (held.locked_until IS NULL OR held.locked_until > ${now}) AND ${raw(mergeLaneSql("held"))}
-      AND ${raw(sameLane)}) >= ${Math.max(1, Math.floor(mergeParallel))})
+      AND ${sameLane}) >= ${Math.max(1, Math.floor(mergeParallel))})
     AND NOT (candidate.queue = ${JOB_KIND.ciHistory} AND (SELECT count(*) FROM job held
       WHERE held.queue = ${JOB_KIND.ciHistory} AND held.status = 'running'
       AND (held.locked_until IS NULL OR held.locked_until > ${now})) >= ${CI_HISTORY_PARALLEL})
@@ -1110,7 +1113,7 @@ export function* queuedModelWaitsSteps(q: Q) {
       .innerJoin(workItem, eq(workItem.id, jobItemId(q)))
       .where(
         and(
-          eq(workItem.state, "queued"),
+          isAtSql(q, workItem, "slot"),
           eq(workItem.cancelRequested, 0),
           or(isNull(job.itemVersion), eq(job.itemVersion, workItem.version)),
           inArray(job.status, ["pending", "running"]),

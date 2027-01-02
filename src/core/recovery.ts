@@ -1,45 +1,31 @@
 import { RESUME_AGAIN_AFTER_MS } from "./limits";
-import type { WorkItemState } from "./states";
+import { isAt, type Work } from "./states";
 import type { Checkpoint } from "./types";
 
-export const AWAKE_ITEM_STATES = [
-  "running",
-  "verifying",
-  "recovering",
-] as const satisfies readonly WorkItemState[];
-
-const RESUMABLE: ReadonlySet<WorkItemState> = new Set([
-  "running",
-  "verifying",
-  "recovering",
-  "merge_queue",
-]);
-
-export function isAwakeItemState(state: WorkItemState): boolean {
-  return (AWAKE_ITEM_STATES as readonly string[]).includes(state);
-}
+/* Invariant: Something works on it, or was lost while it did. */
+export const isAwake = (work: Work): boolean => isAt(work, "agent", "closeout", "interrupted");
 
 export type AwakeCategory = "agent" | "closeout" | "waiting" | "recheck";
 
 export function awakeCategory(
-  state: WorkItemState,
+  work: Work,
   checkpoint: Checkpoint | null,
   acceptedHead: string | null = null,
 ): AwakeCategory | null {
-  if (state === "awaiting_input" || state === "paused") return "waiting";
-  if (!isAwakeItemState(state)) return null;
-  if (state === "running") return "agent";
+  if (isAt(work, "answer", "resume")) return "waiting";
+  if (!isAwake(work)) return null;
+  if (isAt(work, "agent")) return "agent";
   if (checkpoint?.phase === "merge_queue") return "recheck";
   if (acceptedHead !== null && checkpoint?.wipCommit === acceptedHead) return "recheck";
-  return state === "verifying" ? "closeout" : "agent";
+  return isAt(work, "closeout") ? "closeout" : "agent";
 }
 
 export function countsAwakeTime(
-  state: WorkItemState,
+  work: Work,
   checkpoint: Checkpoint | null,
   acceptedHead: string | null = null,
 ): boolean {
-  const category = awakeCategory(state, checkpoint, acceptedHead);
+  const category = awakeCategory(work, checkpoint, acceptedHead);
   return category === "agent" || category === "closeout";
 }
 
@@ -58,12 +44,8 @@ export function hasVerificationCandidate(checkpoint: Checkpoint | null): boolean
   );
 }
 
-function mergeWasInProgress(state: WorkItemState, checkpoint: Checkpoint | null): boolean {
-  return state === "merge_queue" || checkpoint?.phase === "merge_queue";
-}
-
 export function decideStartup(input: {
-  itemState: WorkItemState;
+  work: Work;
   recoveryAttempts: number;
   checkpoint: Checkpoint | null;
   runnerHoldsWork?: boolean;
@@ -71,14 +53,16 @@ export function decideStartup(input: {
   mergeCallInFlight?: boolean;
   runActive?: boolean;
 }): StartupDecision {
-  if (!RESUMABLE.has(input.itemState)) return { type: "none" };
-  if (input.itemState === "merge_queue" && input.runActive !== true)
+  const { work } = input;
+  const delivering = isAt(work, "delivery");
+  if (!delivering && !isAwake(work)) return { type: "none" };
+  if (delivering && input.runActive !== true)
     return { type: "keep_place", mergeCallInFlight: input.mergeCallInFlight === true };
-  if (mergeWasInProgress(input.itemState, input.checkpoint)) return { type: "reverify" };
-  if (input.runnerHoldsWork && input.itemState === "verifying") return { type: "reverify" };
+  if (delivering || input.checkpoint?.phase === "merge_queue") return { type: "reverify" };
+  if (input.runnerHoldsWork && isAt(work, "closeout")) return { type: "reverify" };
   if (input.runnerHoldsWork)
     return { type: "resume", freshSession: true, checkpoint: input.checkpoint, reattach: true };
-  if (input.itemState === "verifying" && hasVerificationCandidate(input.checkpoint))
+  if (isAt(work, "closeout") && hasVerificationCandidate(input.checkpoint))
     return { type: "reverify", resumed: true };
   if (input.recoveryAttempts >= 1 && (input.sinceResumeMs ?? 0) < RESUME_AGAIN_AFTER_MS)
     return { type: "ask_restart" };

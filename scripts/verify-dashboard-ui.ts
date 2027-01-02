@@ -3,7 +3,7 @@ import { chromium, expect, type Page, type Route } from "@playwright/test";
 import { eq } from "drizzle-orm";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
-import type { IssueListItem, StatusItem, StatusMergeEntry } from "../src/dashboard/src/contract";
+import type { IssueListItem, StatusMergeEntry } from "../src/dashboard/src/contract";
 import {
   type FixtureItem,
   fullStatusFixture,
@@ -14,6 +14,8 @@ import {
   statusFixture,
   workStatus,
 } from "../src/dashboard/test/fixtures";
+import { shown } from "../src/dashboard/test/place";
+import type { Where } from "../src/core";
 import { createProvider as createAnthropicProvider } from "../packages/plugin-anthropic/src/plugin";
 import { startDashboardFixture } from "../test/dashboard-fixture";
 import { gitHubEntry } from "../test/dashboard-screens/code-host";
@@ -513,11 +515,11 @@ async function verifyMergeCi() {
       facts: { why: "checks", passed, total: 7 },
       since: new Date(Date.parse(full.generatedAt) - minutes * 60_000).toISOString(),
     });
-  const issue = (id: string, title: string, state: StatusItem["state"]): FixtureItem => ({
+  const issue = (id: string, title: string, where: Where): FixtureItem => ({
     ...full.items[0]!,
     id: `PAS-${id}`,
     title,
-    state,
+    ...shown(where),
     blockers: [],
     owner: "Pascal",
     project: { id: "paws", name: "Paws fixes" },
@@ -532,16 +534,16 @@ async function verifyMergeCi() {
   ] as const;
   full.items = [
     ...fixtures.map(([id, title, mergePhase, number, passed, minutes]) => ({
-      ...issue(id, title, "merge_queue"),
+      ...issue(id, title, "delivery"),
       ...(mergePhase === "ci" && { status: waitingForCi(passed, minutes) }),
       mergePhase,
       pr: { number, url: `https://github.com/acme/app/pull/${number}` },
     })),
-    issue("3494", "Add the Waiting for CI step to the merge lane", "verifying"),
-    issue("3495", "Show Waiting for CI on the item page", "running"),
-    issue("3496", "Group the merge queue page by phase", "running"),
-    issue("3474", "Read repository settings from paws.yaml", "awaiting_input"),
-    issue("3497", "Mention the CI step in the Linear plan", "queued"),
+    issue("3494", "Add the Waiting for CI step to the merge lane", "closeout"),
+    issue("3495", "Show Waiting for CI on the item page", "agent"),
+    issue("3496", "Group the merge queue page by phase", "agent"),
+    issue("3474", "Read repository settings from paws.yaml", "answer"),
+    issue("3497", "Mention the CI step in the Linear plan", "slot"),
   ];
   full.mergeQueue = fixtures.map(([id, , phase, , passed, minutes]): StatusMergeEntry => {
     const at = new Date(Date.parse(full.generatedAt) - minutes * 60_000).toISOString();
@@ -991,7 +993,7 @@ async function verifyIssuesList() {
       id: "PAS-103",
       ownerId: "admin",
       title: "Signed URL delivery",
-      state: "awaiting_input",
+      ...shown("answer"),
       project: audit,
       agent: "Claude",
       doing: person("How long should export links stay valid?", 14),
@@ -1000,7 +1002,7 @@ async function verifyIssuesList() {
       id: "PAS-100",
       ownerId: "member",
       title: "Retention policy enforcement job",
-      state: "needs_human",
+      ...shown("retry"),
       project: audit,
       agent: "Claude",
       doing: person("Closeout exhausted 3/3 · unit failing", 95),
@@ -1008,7 +1010,7 @@ async function verifyIssuesList() {
     {
       id: "PAS-3016",
       title: "LinUI: ship schema-only GraphQL models for issues and cycles",
-      state: "awaiting_input",
+      ...shown("answer"),
       project: linui,
       agent: "Claude",
       doing: person("Ship schema-only?", 52),
@@ -1016,7 +1018,7 @@ async function verifyIssuesList() {
     {
       id: "PAS-2432",
       title: "Run the probe collector under a workspace agent account",
-      state: "awaiting_input",
+      ...shown("answer"),
       project: hardening,
       agent: "Claude",
       doing: person("Choose option A, B or C", 180),
@@ -1024,7 +1026,7 @@ async function verifyIssuesList() {
     {
       id: "PAS-2119",
       title: "Find out how the five largest Paws tables are pruned",
-      state: "needs_human",
+      ...shown("retry"),
       project: hardening,
       agent: "Claude",
       doing: person("Drop unread runner events?", 1440),
@@ -1032,7 +1034,7 @@ async function verifyIssuesList() {
     {
       id: "PAS-102",
       title: "CSV / JSON formatters",
-      state: "running",
+      ...shown("agent"),
       project: null,
       agent: "Gemini",
       doing: running,
@@ -1041,7 +1043,7 @@ async function verifyIssuesList() {
     {
       id: "PAS-3015",
       title: "LinUI: wire the Linear OAuth client ID into local config",
-      state: "running",
+      ...shown("agent"),
       project: linui,
       agent: "Claude",
       doing: running,
@@ -1050,7 +1052,7 @@ async function verifyIssuesList() {
     {
       id: "PAS-3029",
       title: "LinUI: poll Linear once a minute and merge the delta",
-      state: "verifying",
+      ...shown("closeout"),
       project: linui,
       agent: "Codex",
       doing: { kind: "running", runners: [], since: null },
@@ -1059,7 +1061,7 @@ async function verifyIssuesList() {
     {
       id: "PAS-101",
       title: "Export job worker",
-      state: "merge_queue",
+      ...shown("delivery"),
       project: audit,
       agent: "Codex",
       pullNumber: 479,
@@ -1067,7 +1069,7 @@ async function verifyIssuesList() {
     {
       id: "PAS-2366",
       title: "Enroll issue VMs automatically with a narrow identity",
-      state: "merge_queue",
+      ...shown("delivery"),
       project: hardening,
       agent: "Codex",
       pullNumber: 2481,
@@ -1075,7 +1077,7 @@ async function verifyIssuesList() {
     {
       id: "PAS-104",
       title: "Admin export UI",
-      state: "queued",
+      ...shown("slot"),
       project: audit,
       agent: "Gemini",
       blockers: ["PAS-101", "PAS-102", "PAS-103"],
@@ -1083,7 +1085,7 @@ async function verifyIssuesList() {
     {
       id: "PAS-3018",
       title: "LinUI: sign in with PKCE through the https callback",
-      state: "queued",
+      ...shown("slot"),
       project: linui,
       agent: "Codex",
       blockers: ["PAS-3015"],
@@ -1091,7 +1093,7 @@ async function verifyIssuesList() {
     {
       id: "PAS-3032",
       title: "LinUI: inbox view with keyboard triage",
-      state: "queued",
+      ...shown("slot"),
       project: linui,
       agent: "Claude",
       blockers: ["PAS-3028", "PAS-3029"],
@@ -1106,7 +1108,7 @@ async function verifyIssuesList() {
     ].map(([number, title, agent], index) => ({
       id: `PAS-${number}`,
       title: String(title),
-      state: "merged" as const,
+      ...shown("merged"),
       project: search,
       agent: String(agent),
       pullNumber: Number(number),
@@ -2029,7 +2031,7 @@ async function verifyDashboard() {
                   identifier: `PAS-${100 + scale}`,
                   title: `Item ${scale}`,
                 },
-                ...{ state: "merged", stagesMs: stages(scale) },
+                ...{ ...shown("merged"), stagesMs: stages(scale) },
               })),
           checks: empty
             ? []
@@ -2066,7 +2068,7 @@ async function verifyDashboard() {
               identifier: `PAS-${200 + scale}`,
               title: `Item ${scale}`,
             },
-            state: "running",
+            ...shown("agent"),
             stagesMs: {
               ...{ queued: 3 * 60_000 * scale, running: 25 * 60_000 * scale, verifying: 0 },
               ...{ awaitingInput: 0, mergeQueue: 0 },

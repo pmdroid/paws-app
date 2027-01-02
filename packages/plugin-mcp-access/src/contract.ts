@@ -28,18 +28,15 @@ export const EvidenceSchema = z.object({
 
 const LinkSchema = z.object({ label: z.string(), href: z.string() });
 
-export const WORK_STATES = [
-  "queued",
-  "planning",
-  "running",
-  "awaiting_input",
-  "verifying",
-  "merge_queue",
-  "merged",
-  "completed",
-  "stopped",
-  "needs_human",
-] as const;
+export const WORK_STATES = ["open", "waiting", "done", "cancelled"] as const;
+export const WORK_REASONS = ["start", "answer", "resume", "retry", "merged", "finished"] as const;
+export const WORK_STEPS = ["implement", "closeout", "pull_request", "merge"] as const;
+/* Invariant: Whether the work goes on, why it waits or how it ended, and the step of its workflow that it is at. */
+const said = {
+  state: z.enum(WORK_STATES),
+  reason: z.enum(WORK_REASONS).nullable(),
+  step: z.enum(WORK_STEPS).nullable(),
+};
 
 export const IntakeSchema = z.object({
   source: z.enum(["linear", "paws"]),
@@ -48,7 +45,7 @@ export const IntakeSchema = z.object({
 });
 
 export const EngineSchema = z.object({
-  state: z.enum(WORK_STATES),
+  ...said,
   since: Iso.nullable(),
   version: z.number().int().nullable(),
 });
@@ -474,7 +471,7 @@ export const SetDependenciesInput = z.object({
 });
 export const SetDependenciesOutput = z.object({
   key: z.string(),
-  blockers: z.array(z.object({ key: z.string(), state: z.string() })),
+  blockers: z.array(z.object({ key: z.string(), ...said })),
 });
 
 export const WORK_CONTROL_TOOLS = {

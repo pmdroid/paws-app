@@ -1,13 +1,14 @@
-import { and, eq, inArray, isNull, notExists, notInArray, sql } from "drizzle-orm";
+import { and, eq, inArray, isNotNull, isNull, notExists, notInArray } from "drizzle-orm";
 import {
+  isAt,
   assertStepMove,
-  BLOCK,
   blockOf,
   namesOf,
   STEP_MOVES,
   stepOf,
   stepsAt,
   wantsMerge,
+  workAtPlace,
   WORK_STEPS,
   type StepsOfWork,
   type WorkflowStepState,
@@ -36,22 +37,24 @@ export function* stepPlacesSteps(q: Q, itemIds: readonly string[]): Steps<Map<st
   const places = new Map<string, StepPlace>();
   if (!itemIds.length) return places;
   const { workflowRun: r, workflowStep: s } = q.t;
-  const use = sql<string>`${r.definition}->'steps'->${s.name}->>'use'`;
   const rows = yield* q.all(
     q.orm
-      .select({ itemId: r.itemId, use, state: s.state, executionId: s.executionId })
+      .select({
+        ...{ itemId: r.itemId, step: s.workStep, state: s.state, executionId: s.executionId },
+      })
       .from(r)
       .innerJoin(s, eq(s.runId, r.id))
-      .where(and(inArray(r.itemId, [...itemIds]), isNull(r.endedAt), inArray(use, [...BLOCK]))),
+      .where(and(inArray(r.itemId, [...itemIds]), isNull(r.endedAt), isNotNull(s.workStep))),
   );
   for (const [itemId, steps] of Map.groupBy(rows, (row) => row.itemId!)) {
-    const at = BLOCK.map((name) => steps.find((row) => row.use === name)).findIndex(
+    const found = WORK_STEPS.map((step) => steps.find((row) => row.step === step)).find(
       (row) => row && row.state !== "done" && row.state !== "skipped",
     );
-    const found = steps.find((row) => row.use === BLOCK[at]);
-    if (!found || (at === 0 && (found.state === "open" || found.state === "ready"))) continue;
+    if (!found) continue;
     const { state, executionId } = found;
-    places.set(itemId, { step: WORK_STEPS[at]!, state, executionId });
+    const step = found.step!;
+    if (step === "implement" && (state === "open" || state === "ready")) continue;
+    places.set(itemId, { step, state, executionId });
   }
   return places;
 }
@@ -72,8 +75,7 @@ export function* lockPlaceSteps(
   const run = yield* lockOpenFlowSteps<StepsOfWork>(q, item.id);
   const block = run && blockOf(run.definition);
   const { state } = item;
-  if (!run || !block || state === "proposed" || state === "planning")
-    return { place: { state, step: null }, run };
+  if (!run || !block || isAt(item, "start")) return { place: { state, step: null }, run };
   const names = namesOf(block);
   const steps = Object.fromEntries(WORK_STEPS.map((one) => [one, run.steps[names[one]]!.state]));
   return { place: { state, step: stepOf(steps as Parameters<typeof stepOf>[0]) }, run };
@@ -88,15 +90,22 @@ export function* savePlaceSteps(q: Q, run: Flow, to: WorkPlace, now: number): St
   const names = namesOf(block);
   const state = (step: WorkStep) => run.steps[names[step]]!.state;
   if (state("implement") === "skipped") return;
-  if (to.state === "cancelled") {
+  if (isAt(to, "cancelled")) {
     // Why: The flow itself went a way without a merge, and its other steps go on.
     if (state("pull_request") === "skipped" || state("merge") === "skipped") return;
     yield* endWorkflowRunSteps(q, run, "stopped", CANCELLED, now);
     return;
   }
-  const next = stepsAt(to, wantsMerge(run.definition, block));
-  if (!next) return;
   let moved: Flow = run;
+  for (const step of WORK_STEPS) {
+    const { interrupted: _, ...row } = moved.steps[names[step]]!;
+    const lost = isAt(workAtPlace(to), "interrupted") && step === to.step;
+    const put = lost ? { ...row, interrupted: true as const } : row;
+    moved = { ...moved, steps: { ...moved.steps, [names[step]]: put } };
+  }
+  const next =
+    stepsAt(to, wantsMerge(run.definition, block)) ??
+    ({} as Partial<Record<WorkStep, WorkflowStepState>>);
   const move = (name: string, into: WorkflowStepState) => {
     assertStepMove(moved, name, into);
     const { reason: _, ...row } = moved.steps[name]!;
@@ -105,10 +114,11 @@ export function* savePlaceSteps(q: Q, run: Flow, to: WorkPlace, now: number): St
   for (const step of WORK_STEPS) {
     const name = names[step];
     const was = moved.steps[name]!.state;
-    if (was === next[step]) continue;
+    const into = next[step];
+    if (into === undefined || was === into) continue;
     // Why: A step that the flow passed by, a pull request that is given up, or a merge that still has to learn its commit.
-    if (was !== "unclear" && !STEP_MOVES[was].includes(next[step])) move(name, "open");
-    move(name, next[step]);
+    if (was !== "unclear" && !STEP_MOVES[was].includes(into)) move(name, "open");
+    move(name, into);
   }
   yield* saveWorkflowRunSteps(q, run, moved, now);
 }
@@ -123,16 +133,10 @@ export function* linkStepSteps(
   executionId: string,
 ): Steps<void> {
   const { workflowRun: r, workflowStep: s, execution: e } = q.t;
-  const use = BLOCK[WORK_STEPS.indexOf(step)]!;
   const open = q.orm
     .select({ id: r.id })
     .from(r)
-    .where(
-      and(
-        ...[eq(r.itemId, itemId), isNull(r.endedAt)],
-        sql`${r.definition}->'steps'->${s.name}->>'use' = ${use}`,
-      ),
-    );
+    .where(and(eq(r.itemId, itemId), isNull(r.endedAt)));
   const own = q.orm
     .select({ id: e.id })
     .from(e)
@@ -141,6 +145,6 @@ export function* linkStepSteps(
     q.orm
       .update(s)
       .set({ executionId })
-      .where(and(inArray(s.runId, open), notExists(own))),
+      .where(and(inArray(s.runId, open), eq(s.workStep, step), notExists(own))),
   );
 }

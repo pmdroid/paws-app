@@ -2,6 +2,7 @@ import type { CodeHostDelivery, HostDeliveryDetail } from "../plugins";
 import { liftStartupPausesSteps } from "../intake";
 import { journalCaught } from "../journal";
 import {
+  isAt,
   type CloseoutResult,
   type MergeReason,
   JOB_KIND,
@@ -456,19 +457,18 @@ function* applyCloseoutAcceptanceSteps(
     (yield* getConfirmedRemoteMergeSteps(q, itemId)) !== null ||
     current.version !== expected.version ||
     current.currentRunId !== expected.runId ||
-    (current.state !== "verifying" && current.state !== "merge_queue")
+    !isAt(current, "closeout", "delivery")
   )
     return false;
   // Why: A local item is finished here. Its owner still has to accept the branch, so `delivered_head` stays null.
   if (current.delivery === "local_branch") {
-    if (yield* completeWithoutPullSteps(q, itemId, now, "verifying")) {
+    if (yield* completeWithoutPullSteps(q, itemId, now, "closeout")) {
       yield* markCloseoutAcceptedSteps(q, itemId, head);
       yield* reportReviewSteps(q, report);
     }
     return false;
   }
-  if (current.state === "verifying")
-    yield* applyWorkItemEventSteps(q, current.id, "closeout_accepted");
+  if (isAt(current, "closeout")) yield* applyWorkItemEventSteps(q, current.id, "closeout_accepted");
   yield* reportReviewSteps(q, report);
   return true;
 }
@@ -523,7 +523,7 @@ export async function askAboutSlowCi(
 ): Promise<boolean> {
   return await store.transaction(function* (q) {
     const item = yield* getWorkItemSteps(q, itemId);
-    if (!item || item.cancelRequested || item.state !== "merge_queue") return false;
+    if (!item || item.cancelRequested || !isAt(item, "delivery")) return false;
     const hours = Math.round(MERGE_CI_ASK_AFTER_MS / (60 * 60_000));
     yield* askSteps(
       q,

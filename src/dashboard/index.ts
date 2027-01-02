@@ -2,6 +2,8 @@ export { handleStatusRequest, fakeStatusProvider, dashboardResources } from "./s
 export type { StatusProvider, StatusServerOptions } from "./src/server/handler";
 export { createLiveStatusProvider } from "./src/live/provider";
 export type { LiveStatusOptions } from "./src/live/provider";
+export { isAt as isShownAt } from "./src/work-place";
+export { shownPlace } from "./src/live/provider";
 export { itemReviews } from "./src/live/reviews";
 export {
   SESSION_VISIBILITY_PATH,

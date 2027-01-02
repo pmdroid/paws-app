@@ -6,10 +6,14 @@ import {
   WORK_STEPS,
   isTerminalWorkItemState,
   isWorkPlace,
+  movesOf,
+  statesAt,
   stepOf,
   stepsAt,
   takesEvent,
   transition,
+  whereOf,
+  workAtPlace,
   type WorkItemEvent,
   type WorkItemState,
   type WorkStep,
@@ -43,6 +47,35 @@ describe("transition", () => {
           ...{ ok: false, from: place, event },
           reason: "illegal_transition",
         });
+  });
+
+  test("a saved event says where the work came to, without the old word for it", () => {
+    for (const from of PLACES.filter(isWorkPlace))
+      for (const event of WORK_ITEM_EVENTS) {
+        const result = transition(from, event);
+        if (!result.ok) continue;
+        const { to } = result;
+        const saved = { event, fromStep: from.step, toStep: to.step };
+        /* Why: Any word for open work says the same here. */
+        const open = (state: WorkItemState) => (statesAt(null).includes(state) ? "running" : state);
+        const [move] = movesOf([
+          { ...saved, fromState: open(from.state), toState: open(to.state) },
+        ]);
+        expect([from, event, move!.to]).toEqual([from, event, whereOf(workAtPlace(to))]);
+      }
+  });
+
+  test("the first saved event of older work tells that it waited for its turn", () => {
+    const first = { fromState: "queued", fromStep: null, toStep: "implement" } as const;
+    expect(
+      movesOf([
+        { ...first, event: "dispatched", toState: "running" },
+        { ...first, event: "turn_ended", toState: "verifying", toStep: "closeout" },
+      ]).map(({ from, to }) => [from, to]),
+    ).toEqual([
+      ["slot", "agent"],
+      ["agent", "closeout"],
+    ]);
   });
 
   test("no event leads to a pair that doesn't exist", () => {

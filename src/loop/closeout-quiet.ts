@@ -1,4 +1,4 @@
-import { CLOSEOUT_WAITS } from "../core";
+import { isAt, CLOSEOUT_WAITS } from "../core";
 import {
   cancelItemExecutionsSteps,
   cancelOpenJobsSteps,
@@ -97,12 +97,13 @@ export async function checkQuietCloseout(
   input: CloseoutMonitor,
 ) {
   const item = await store.run((q) => getWorkItemSteps(q, id));
-  if (!item || item.state !== "verifying" || item.cancelRequested || (await input.waiting?.(item)))
+  if (!item || !isAt(item, "closeout") || item.cancelRequested || (await input.waiting?.(item)))
     return;
   const limits = await input.limits?.(item);
   const head = item.checkpoint?.wipCommit ?? "";
   const stillVerifying = (current: WorkItemRecord | null) =>
-    current?.state === "verifying" &&
+    current &&
+    isAt(current, "closeout") &&
     !current.cancelRequested &&
     current.version === item.version &&
     current.checkpoint?.wipCommit === item.checkpoint?.wipCommit;

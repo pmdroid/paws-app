@@ -1,9 +1,10 @@
 import { journalCaught } from "../journal";
 import { and, eq, inArray, isNull, like, or, sql } from "drizzle-orm";
 import {
+  isOver,
+  isAt,
   CommandBus,
   JOB_KIND,
-  isTerminalWorkItemState,
   OUTBOX_ACTIVITY,
   parseWorkCommand,
   takesEvent,
@@ -98,8 +99,7 @@ export function* applyCommandRowsSteps(
     const { workItem, question, job: jobTable } = tx0.t;
     const item = yield* getWorkItemSteps(tx0, command.itemId, true);
     if (item === null) return { applied: false };
-    const calling =
-      !isTerminalWorkItemState(item.state) && (yield* mergeCallInFlightSteps(tx0, item.id));
+    const calling = !isOver(item) && (yield* mergeCallInFlightSteps(tx0, item.id));
     const lost = calling ? yield* giveMergeUpSteps(tx0, item.id, now) : null;
     if (calling && lost === null) {
       /* Invariant: The command row is the durable request. Do not fence the lane before it
@@ -115,7 +115,7 @@ export function* applyCommandRowsSteps(
       notifications.ready ||= enqueued.inserted;
       return { applied: false, deferred: true };
     }
-    if (item.state === "merged") {
+    if (isAt(item, "merged")) {
       const fact = yield* getConfirmedRemoteMergeSteps(tx0, item.id);
       if (fact && (command.type !== "stop" || command.requestedAt <= fact.confirmedAt))
         yield* enqueueOutboxOnceSteps(tx0, {
@@ -133,14 +133,14 @@ export function* applyCommandRowsSteps(
         });
       return { applied: false };
     }
-    if (item.state === "merge_queue" && (yield* getConfirmedRemoteMergeSteps(tx0, item.id)))
+    if (isAt(item, "delivery") && (yield* getConfirmedRemoteMergeSteps(tx0, item.id)))
       return { applied: false };
     if (
       command.type === "stop" &&
       command.source !== "dashboard" &&
       response === undefined &&
       options.keepPullRequest !== false &&
-      (item.state === "paused" || takesEvent(item.state, "pause"))
+      (isAt(item, "resume") || takesEvent(item.state, "pause"))
     )
       return yield* pauseFromTrackerSteps(tx0, item, now, lost);
     if (!takesEvent(item.state, "cancel")) return { applied: false };
@@ -178,7 +178,7 @@ export function* applyCommandRowsSteps(
       item.delivery === "merge" &&
       (options.closePullRequest !== undefined ||
         (!keepPullRequest &&
-          (item.state === "merge_queue" ||
+          (isAt(item, "delivery") ||
             (yield* tx0.one(
               tx0.orm
                 .select({ one: sql`1` })
@@ -271,7 +271,7 @@ export function* pauseFromTrackerSteps(
   now: number,
   lost: string | null = null,
 ): Steps<{ applied: boolean }> {
-  if (item.state !== "paused") {
+  if (!isAt(item, "resume")) {
     try {
       yield* q.transaction(function* (tx2) {
         if (!(yield* haltSteps(tx2, item, now))) throw new Error("Stop owner changed");
@@ -373,15 +373,15 @@ export function* submitCommandSteps(
   ready: () => void,
   options?: CommandOptions,
 ): Steps<{ applied: boolean }> {
-  const before = (yield* getWorkItemSteps(q, command.itemId))?.state;
+  const before = yield* getWorkItemSteps(q, command.itemId);
   const enqueued = yield* enqueueCommandSteps(q, command, command.requestedAt, options);
   if (enqueued.inserted) ready();
   yield* drainCommandsSteps(q, delivered, command.requestedAt, ready);
   const after = yield* getWorkItemSteps(q, command.itemId);
   return {
     applied:
-      (before !== "cancelled" && after?.state === "cancelled") ||
-      (before !== "paused" && after?.state === "paused"),
+      (!isAt(before, "cancelled") && isAt(after, "cancelled")) ||
+      (!isAt(before, "resume") && isAt(after, "resume")),
   };
 }
 export async function submitCommand(

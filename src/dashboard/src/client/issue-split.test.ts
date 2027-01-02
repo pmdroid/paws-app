@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { fullStatusFixture, pageData } from "../../test/fixtures";
+import { shown } from "../../test/place";
 import type { StatusQuestion, StatusSplit, StatusSplitDraft } from "../contract";
 import { openSplitFeedback, selectSplitDraft, splitCard, splitDecisionWord } from "./issue-split";
 import { splitBranch, splitRail } from "./issue-split-progress";
@@ -339,7 +340,7 @@ test("automatic approval, partial filing and filed children", () => {
           url: "https://linear.app/acme/issue/ENG-201",
           merged: false,
           path: "/dashboard/issues/ENG-201",
-          state: "running",
+          ...shown("agent"),
         },
         {
           position: 1,
@@ -386,7 +387,7 @@ for (const mode of ["simple", "detailed", undefined] as const) {
   test(`the issue page renders the split in place of its question (${mode ?? "legacy"} view)`, () => {
     const data = pageData(fullStatusFixture(), { view: "issues", id: "ENG-102" });
     const detail = data.issue!;
-    detail.issue.state = "awaiting_input";
+    Object.assign(detail.issue, shown("answer"));
     detail.questions = [question(2, { runId: null })];
     detail.split = split({ drafts: [draft("Move the reader"), draft("Move the writer", [0])] });
     const html = render({

@@ -4,7 +4,13 @@ import { clearWaitSteps } from "./wait-record";
 import { closeHoldIntervalSteps } from "./item-hold";
 import { itemVisibleSql } from "./visible-items";
 import { itemGoesBy, itemKeySql, pawsSessionIdOf } from "./item-key";
-import { type RunnerAccountLimit, hostAddress, repositoryIdOf, WORK_ITEM_STATES } from "../core";
+import {
+  type WorkStep,
+  type Work,
+  type RunnerAccountLimit,
+  hostAddress,
+  repositoryIdOf,
+} from "../core";
 import { pendingRestartHandoffSteps } from "./restart";
 import { supersedeCloseoutProgressSteps } from "./closeout-progress";
 import {
@@ -28,6 +34,7 @@ import {
 import { alias } from "drizzle-orm/pg-core";
 import { afterCommit, type Db, type Q, type Steps } from "./db";
 import { wakeFlowSteps } from "./issue-flows";
+import { isAtSql, workAt } from "./work-at";
 import { lockPlaceSteps, savePlaceSteps } from "./work-place";
 import { journalCaught } from "../journal";
 import { haltSteps } from "./halt";
@@ -38,6 +45,8 @@ import { emitSessionMirrorTransitionSteps } from "./session-mirror";
 import { dropFailedAsksSteps } from "./work-executions";
 import { enqueueWorkspaceWebhookSteps } from "./workspace-webhooks";
 import {
+  isAt,
+  isOver,
   awakeCategory,
   agentStage,
   capActivityText,
@@ -57,18 +66,21 @@ import {
   type StageLimits,
   type TimeStage,
   hasVerificationCandidate,
-  IN_FLIGHT_ITEM_STATES,
-  isAwakeItemState,
-  isTerminalWorkItemState,
+  isAwake,
+  UNDER_WAY,
+  whereOf,
+  type Where,
   JOB_KIND,
   MAX_TRANSIENT_RETRIES,
   OUTBOX_ACTIVITY,
   transition,
+  workAtPlace,
   type Checkpoint,
   type Delivery,
   type RestartReason,
   type WorkItemEvent,
   type WorkItemEventKind,
+  type WorkAt,
   type WorkItemState,
   type WorkBrief,
   type IssueRef,
@@ -88,7 +100,11 @@ import { getLinearSessionGenerationSteps } from "./linear-sessions";
 import { endAnswerKindSteps, pullRequestOpenPostedSteps } from "./session-done";
 import { withOpenFindingsSteps } from "./stop-response";
 import { getRunSteps, markRunSteps, releaseRunCapacitySteps } from "./runs";
-import { getConfirmedRemoteMergeSteps, mergeStopRequestedSteps } from "./remote-merges";
+import {
+  getConfirmedRemoteMergeSteps,
+  lockWorkItemStateSteps,
+  mergeStopRequestedSteps,
+} from "./remote-merges";
 import { getPullRequestDraftSteps } from "./pull-request-drafts";
 import { closeMergedSplitSteps, splitPartIdForWorkSteps } from "./issue-splits";
 import { recordSessionActivitySteps } from "./session-activity";
@@ -111,6 +127,7 @@ export type WorkItemRecord = {
   linearIdentifier: string | null;
   title: string;
   state: WorkItemState;
+  at: WorkAt | null;
   branchName: string;
   continuesItemId?: string | null;
   continuesBranch?: string | null;
@@ -172,6 +189,7 @@ function selectItems(q: Q, columns: object = q.t.workItem) {
   return q.orm
     .select({
       item: columns as typeof workItem,
+      at: workAt(q),
       continuesItemId: itemContinuation.previousItemId,
       continuesBranch: itemContinuation.branch,
       linkedNumber: linked.number,
@@ -196,8 +214,9 @@ export function* acceptanceSnapshotSteps(q: Q, id: string) {
 }
 
 export function* getWorkItemSteps(q: Q, id: string, lock = false) {
-  const items = selectItems(q).where(eq(q.t.workItem.id, id));
-  const row = yield* q.one(lock ? items.for("update", { of: q.t.workItem }) : items);
+  // Why: A query that waits for the lock still reads the step as it was before. So the item is read after that.
+  if (lock) yield* lockWorkItemStateSteps(q, id);
+  const row = yield* q.one(selectItems(q).where(eq(q.t.workItem.id, id)));
   return row === undefined ? null : mapItem(row);
 }
 
@@ -216,13 +235,13 @@ export async function listWorkItems(store: Db): Promise<WorkItemRecord[]> {
   return store.run((q) => listWorkItemsSteps(q));
 }
 
-export function* listWorkItemsByStatesSteps(
+export function* listWorkItemsAtSteps(
   q: Q,
-  states: readonly WorkItemState[],
+  places: readonly Where[] | "all",
   options: { sessionKeys?: readonly string[]; unreadable?: "skip" } = {},
 ) {
   const { sessionKeys } = options;
-  if (states.length === 0 || sessionKeys?.length === 0) return [];
+  if (places.length === 0 || sessionKeys?.length === 0) return [];
   const { workItem } = q.t;
   const items = selectItems(q);
   const rows = yield* q.all(
@@ -230,28 +249,22 @@ export function* listWorkItemsByStatesSteps(
       .where(
         and(
           // Why: Without the filter, a state that isn't in the list reaches the check in `mapItem` and is reported.
-          WORK_ITEM_STATES.every((state) => states.includes(state))
-            ? undefined
-            : inArray(workItem.state, [...states]),
+          places === "all" ? undefined : isAtSql(q, workItem, ...places),
           sessionKeys === undefined ? undefined : itemVisibleSql(workItem, sessionKeys),
         ),
       )
       .orderBy(asc(workItem.createdAt), asc(workItem.id)),
   );
   return options.unreadable === "skip"
-    ? readableRows(rows, mapItem, "listWorkItemsByStates")
+    ? readableRows(rows, mapItem, "listWorkItemsAt")
     : rows.map(mapItem);
 }
 
-export async function listWorkItemsByStates(
+export async function listWorkItemsAt(
   store: Db,
-  states: readonly WorkItemState[],
+  places: readonly Where[] | "all",
 ): Promise<WorkItemRecord[]> {
-  return store.run((q) => listWorkItemsByStatesSteps(q, states));
-}
-
-export function* listInFlightItemsSteps(q: Q): Steps<WorkItemRecord[]> {
-  return yield* listWorkItemsByStatesSteps(q, IN_FLIGHT_ITEM_STATES);
+  return store.run((q) => listWorkItemsAtSteps(q, places));
 }
 
 export function* listAwakeAccrualItemsSteps(q: Q) {
@@ -261,6 +274,7 @@ export function* listAwakeAccrualItemsSteps(q: Q) {
       .select({
         id: workItem.id,
         state: workItem.state,
+        at: workAt(q),
         checkpoint: workItem.checkpoint,
         acceptedHead: workItem.acceptedHead,
         lastMonoMs: workItem.lastMonoMs,
@@ -272,7 +286,7 @@ export function* listAwakeAccrualItemsSteps(q: Q) {
         maxCloseoutMs: workItem.maxCloseoutMs,
       })
       .from(workItem)
-      .where(inArray(workItem.state, [...IN_FLIGHT_ITEM_STATES]))
+      .where(isAtSql(q, workItem, ...UNDER_WAY))
       .orderBy(asc(workItem.createdAt), asc(workItem.id)),
   );
   return readableRows(
@@ -302,9 +316,6 @@ function* requireWorkItemSteps(q: Q, id: string, lock = false): Steps<WorkItemRe
   return item;
 }
 
-const FIX_ENDINGS: Partial<Record<WorkItemState, FixOutcome>> = { awaiting_input: "asked" };
-FIX_ENDINGS.cancelled = FIX_ENDINGS.failed = "abandoned";
-
 export function* applyWorkItemEventSteps(
   q: Q,
   id: string,
@@ -319,6 +330,8 @@ export function* applyWorkItemEventSteps(
     throw new TransitionRejectedError(result.reason);
   }
   const { from, to } = result;
+  const [was, goes] = [workAtPlace(from), workAtPlace(to)];
+  const moved = whereOf(was) !== whereOf(goes);
   let expectedVersion = current.version;
   if (event === "take_over") {
     const halted = yield* haltSteps(q, current, record.now ?? Date.now());
@@ -326,7 +339,7 @@ export function* applyWorkItemEventSteps(
     expectedVersion = halted.version;
   }
   // Why: A state whose time is not tracked at all (queued, the merge queue) drops the awake clock's baseline, so the next counted state starts from its own first tick. Otherwise hours in the merge queue would count as agent time once a review sends the item back to the agent.
-  const untracked = awakeCategory(to.state, null) === null;
+  const untracked = awakeCategory(goes, null) === null;
   const updated = yield* q.all(
     q.orm
       .update(workItem)
@@ -350,44 +363,33 @@ export function* applyWorkItemEventSteps(
   if (updated.length === 0) {
     throw new WorkItemChangedError(id, event);
   }
-  if (
-    event === "restart" ||
-    event === "closeout_accepted" ||
-    to.state === "failed" ||
-    isTerminalWorkItemState(to.state)
-  ) {
+  if (event === "restart" || event === "closeout_accepted" || isAt(goes, "retry") || isOver(goes)) {
     yield* supersedeCloseoutProgressSteps(q, id, record.now ?? Date.now());
   }
-  if (current.state !== to.state) {
+  if (moved) {
     const now = record.now ?? Date.now();
     const rechecking =
-      (current.state === "merge_queue" && to.state === "verifying") ||
-      (current.state === "verifying" && to.state === "merge_queue");
+      (isAt(was, "delivery") && isAt(goes, "closeout")) ||
+      (isAt(was, "closeout") && isAt(goes, "delivery"));
     if (rechecking) yield* pauseCiSteps(q, id, now);
-    const stopped = to.state === "cancelled" || to.state === "paused";
-    const leaves = stopped || current.state === "merge_queue";
+    const stopped = isAt(goes, "cancelled", "resume");
+    const leaves = stopped || isAt(was, "delivery");
     if (leaves && !(yield* getConfirmedRemoteMergeSteps(q, id)))
       yield* leaveHostQueueSteps(q, id, now);
     const cleared = yield* clearWaitSteps(q, id, null, now, rechecking);
-    if (current.state === "queued" && cleared.length) yield* closeHoldIntervalSteps(q, id, now);
+    if (isAt(was, "slot") && cleared.length) yield* closeHoldIntervalSteps(q, id, now);
     yield* wakeMergesBehindSteps(q, now);
   }
-  if (to.state === "cancelled")
+  if (isAt(goes, "cancelled"))
     yield* q.exec(
       q.orm.delete(itemReconciliationRequest).where(eq(itemReconciliationRequest.itemId, id)),
     );
   if (event === "reverify_requested") yield* dropFailedAsksSteps(q, id);
   if (run) yield* savePlaceSteps(q, run, to, record.now ?? Date.now());
-  yield* holdTurnSteps(q, id, to.state, record.now ?? Date.now());
+  yield* holdTurnSteps(q, id, goes, record.now ?? Date.now());
   const next = yield* requireWorkItemSteps(q, id);
-  if (current.state !== next.state)
-    yield* wakeFlowSteps(q, id, String(next.version), record.now ?? Date.now());
-  if (
-    isTerminalWorkItemState(next.state) &&
-    !isTerminalWorkItemState(current.state) &&
-    next.branchName &&
-    next.delivery === "merge"
-  ) {
+  if (moved) yield* wakeFlowSteps(q, id, String(next.version), record.now ?? Date.now());
+  if (isOver(next) && !isOver(current) && next.branchName && next.delivery === "merge") {
     const endedAt = record.now ?? Date.now();
     yield* q.exec(
       q.orm
@@ -396,7 +398,11 @@ export function* applyWorkItemEventSteps(
         .onConflictDoUpdate({ target: q.t.checkpointRefCleanup.itemId, set: { endedAt } }),
     );
   }
-  const ended = FIX_ENDINGS[next.state];
+  const ended: FixOutcome | null = isAt(goes, "answer")
+    ? "asked"
+    : isAt(goes, "retry", "cancelled")
+      ? "abandoned"
+      : null;
   if (ended) yield* closeFixRecordsSteps(q, id, { outcome: ended, now: record.now ?? Date.now() });
   yield* q.exec(
     q.orm.insert(workItemEvent).values({
@@ -415,7 +421,7 @@ export function* applyWorkItemEventSteps(
     }),
   );
   journal(`transition ${next.key} ${current.state} --${event}--> ${next.state} v${next.version}`);
-  if (next.state !== current.state && next.state === "failed")
+  if (moved && isAt(next, "retry"))
     yield* enqueueWorkspaceWebhookSteps(q, {
       type: "item.failed",
       itemId: id,
@@ -423,17 +429,17 @@ export function* applyWorkItemEventSteps(
       version: next.version,
       now: record.now ?? Date.now(),
     });
-  if (next.state !== current.state && next.state === "cancelled")
+  if (moved && isAt(next, "cancelled"))
     yield* enqueueWorkspaceWebhookSteps(q, {
       type: "item.cancelled",
       itemId: id,
       now: record.now ?? Date.now(),
     });
-  if (next.issue !== null && next.state !== current.state) {
+  if (next.issue !== null && moved) {
     const change = {
       itemId: id,
-      from: current.state,
-      to: next.state,
+      from: whereOf(was),
+      to: whereOf(goes),
       version: next.version,
       now: record.now ?? Date.now(),
     };
@@ -456,7 +462,7 @@ export function* applyWorkItemEventSteps(
         ? repositoryIdOf({ owner: where.owner, repo: where.repo })
         : null;
     const { key: issue, version } = next;
-    const done = { issue, itemId: id, from: current.state, event, to: next.state, version };
+    const done = { issue, itemId: id, from: was, event, to: goes, version };
     afterCommit(q, () => {
       try {
         listener({ ...done, repository, runnerId: where?.runnerId ?? null });
@@ -471,9 +477,9 @@ export function* applyWorkItemEventSteps(
 export type CommittedTransition = {
   issue: string;
   itemId: string;
-  from: WorkItemState;
+  from: Work;
   event: WorkItemEvent;
-  to: WorkItemState;
+  to: Work;
   version: number;
   repository: string | null;
   runnerId: string | null;
@@ -510,7 +516,9 @@ export type WorkItemEventRow = {
   version: number;
   at: number;
   fromState: WorkItemState;
+  fromStep: WorkStep | null;
   toState: WorkItemState;
+  toStep: WorkStep | null;
   event: WorkItemEvent;
   kind: WorkItemEventKind;
   reason: string | null;
@@ -678,7 +686,7 @@ export function* saveCheckpointSteps(q: Q, id: string, checkpoint: Checkpoint | 
 
 export function* excludeCloseoutWaitSteps(q: Q, item: WorkItemRecord, since: number, now: number) {
   const saved = item.checkpoint;
-  if (item.state !== "verifying" || !saved) return;
+  if (!isAt(item, "closeout") || !saved) return;
   const spent = Math.max(0, now - Math.max(since, saved.closeoutResultAt ?? 0));
   if (spent)
     yield* setItemSteps(q, item.id, {
@@ -688,11 +696,7 @@ export function* excludeCloseoutWaitSteps(q: Q, item: WorkItemRecord, since: num
 
 export function* recordCloseoutResultSteps(q: Q, item: WorkItemRecord, head: string, at: number) {
   const saved = item.checkpoint;
-  if (
-    item.state !== "verifying" ||
-    saved?.wipCommit !== head ||
-    (saved.closeoutResultAt ?? 0) >= at
-  )
+  if (!isAt(item, "closeout") || saved?.wipCommit !== head || (saved.closeoutResultAt ?? 0) >= at)
     return;
   yield* setItemSteps(q, item.id, {
     checkpoint: { ...saved, closeoutResultAt: at, closeoutWaitMs: undefined },
@@ -840,7 +844,7 @@ function* accrueAwakeTimeSteps(
     baseline !== null &&
     baseline < PROCESS_RELATIVE_MONO_BELOW !== mono < PROCESS_RELATIVE_MONO_BELOW;
   const delta = baseline === null || crossedClocks ? 0 : Math.max(0, mono - baseline);
-  const counted = awakeCategory(current.state, current.checkpoint, current.acceptedHead);
+  const counted = awakeCategory(current, current.checkpoint, current.acceptedHead);
   /* Why: Only an execution job doing agent or Closeout work spends the budget. Idle running,
    * recovering and verifying items are waiting. Job claims and ends settle the interval before
    * them (accrueAtJobBoundary), so the job status now holds for the whole interval since the last
@@ -909,7 +913,7 @@ export async function reachTimeLimit(
 ): Promise<CapOutcome> {
   const { outcome, jobReady } = await store.transaction(function* (q) {
     const item = yield* requireWorkItemSteps(q, id);
-    if (item.state !== "running" || item.cancelRequested)
+    if (!isAt(item, "agent") || item.cancelRequested)
       return { outcome: { capped: false, stopAgent: true, item }, jobReady: false };
     const accrued = yield* accrueAwakeTimeSteps(q, id, mono, now);
     const stage = accrued ?? (yield* agentTurnStageSteps(q, id));
@@ -972,11 +976,11 @@ export function* accrueAtJobBoundarySteps(
   /* Invariant: The claim ends a parked slot wait. Settle that interval as waiting before the
    * attempt.
    */
-  if (boundary === "claimed" && runnerCapacityWait(job.payload) && isAwakeItemState(item.state)) {
+  if (boundary === "claimed" && runnerCapacityWait(job.payload) && isAwake(item)) {
     const accrued = yield* accrueAwakeSteps(q, itemId, mono, now, undefined, false, "slot");
     return accrued.jobReady;
   }
-  if (!isAwakeItemState(item.state) && boundary !== "claimed") return false;
+  if (!isAwake(item) && boundary !== "claimed") return false;
   const activity = yield* awakeJobActivitySteps(
     q,
     itemId,
@@ -1258,15 +1262,11 @@ function* enforceCapsSteps(q: Q, id: string, stage: TimeStage, now: number): Ste
   const unchanged = { outcome: { capped: false, item: updated }, jobReady: false };
   if (!stageReached(updated, stage)) return unchanged;
   const accepted = updated.acceptedHead !== null;
-  if (
-    !accepted &&
-    (capQuestionSession(updated) === null ||
-      (updated.state !== "running" && updated.state !== "verifying"))
-  ) {
+  if (!accepted && (capQuestionSession(updated) === null || !isAt(updated, "agent", "closeout"))) {
     yield* failForCapSteps(q, updated, stage, now);
     return { outcome: { capped: true, item: yield* requireWorkItemSteps(q, id) }, jobReady: false };
   }
-  if (accepted && updated.state !== "running") return unchanged;
+  if (accepted && !isAt(updated, "agent")) return unchanged;
   const asking = yield* q.one(
     q.orm
       .select({ one: sql`1` })
@@ -1437,7 +1437,7 @@ function* askTimeLimitSteps(
 ): Steps<{ asked: boolean; jobReady: boolean }> {
   if (capQuestionSession(item) === null) return { asked: false, jobReady: false };
   const accepted = item.acceptedHead !== null;
-  const verifying = item.state === "verifying";
+  const verifying = isAt(item, "closeout");
   yield* cancelAgentJobsSteps(q, item.id, now, !accepted);
   const held = (yield* heldHandoffsSteps(q, item.id)).length > 0;
   if (accepted && item.currentRunId) yield* releaseRunCapacitySteps(q, item.currentRunId, now);
@@ -1481,8 +1481,8 @@ export function* failWorkItemSteps(
     current === null ||
     current.version !== item.version ||
     current.currentRunId !== item.currentRunId ||
-    current.state === "failed" ||
-    isTerminalWorkItemState(current.state)
+    isAt(current, "retry") ||
+    isOver(current)
   )
     return false;
   yield* commitFailureSteps(
@@ -1521,7 +1521,7 @@ export function* completeMergedItemSteps(
   input: CompleteMergedInput,
 ): Steps<WorkItemRecord | null> {
   const current = yield* getWorkItemSteps(q, input.itemId, true);
-  if (current === null || current.state !== "merge_queue" || current.cancelRequested) return null;
+  if (current === null || !isAt(current, "delivery") || current.cancelRequested) return null;
   const fact = yield* getConfirmedRemoteMergeSteps(q, current.id);
   if (fact === null) return null;
   const sessionId = current.sessionKey ?? current.id;
@@ -1684,8 +1684,8 @@ type DeferInput = {
 
 export function* deferWorkItemSteps(q: Q, item: WorkItemRecord, input: DeferInput): Steps<boolean> {
   const before = (yield* getWorkItemSteps(q, item.id)) ?? item;
-  const reverify = before.state === "verifying" && hasVerificationCandidate(before.checkpoint);
-  if (!reverify && (item.state === "running" || item.state === "verifying"))
+  const reverify = isAt(before, "closeout") && hasVerificationCandidate(before.checkpoint);
+  if (!reverify && isAt(item, "agent", "closeout"))
     yield* applyWorkItemEventSteps(q, item.id, "deferred");
   const current = (yield* getWorkItemSteps(q, item.id)) ?? item;
   journal(
@@ -1749,10 +1749,9 @@ export function* deferWorkItemSteps(q: Q, item: WorkItemRecord, input: DeferInpu
         : yield* enqueueJobOnceSteps(q, {
             queue: JOB_KIND.resume,
             maxAttempts: input.maxAttempts,
-            jobKey:
-              current.state === "queued"
-                ? `resume:${item.id}:${current.version}:${current.currentRunId}`
-                : `resume:${item.id}:${current.version}`,
+            jobKey: isAt(current, "slot")
+              ? `resume:${item.id}:${current.version}:${current.currentRunId}`
+              : `resume:${item.id}:${current.version}`,
             runAt: input.now + input.delayMs,
             payload: {
               itemId: item.id,
@@ -1936,33 +1935,25 @@ function* moveToFailedSteps(
   stopped: boolean,
   record: { now: number; reason: string },
 ): Steps<number> {
-  if (item.state === "failed") return item.version;
-  const event =
-    stopped && item.state === "awaiting_input" ? "answer_stopped" : failureEvent(item.state);
-  if (event === null) {
+  if (isAt(item, "retry")) return item.version;
+  const event = stopped && isAt(item, "answer") ? "answer_stopped" : FAILURES[whereOf(item)];
+  if (!event) {
     throw new TransitionRejectedError("illegal_transition");
   }
   return (yield* applyWorkItemEventSteps(q, item.id, event, record)).version;
 }
 
-function failureEvent(state: WorkItemState): WorkItemEvent | null {
-  switch (state) {
-    case "running":
-      return "run_failed";
-    case "verifying":
-      return "closeout_infra_failed";
-    case "recovering":
-      return "crash_budget_used";
-    case "queued":
-    case "merge_queue":
-      return "work_failed";
-    default:
-      return null;
-  }
-}
+const FAILURES: Partial<Record<Where, WorkItemEvent>> = {
+  agent: "run_failed",
+  closeout: "closeout_infra_failed",
+  interrupted: "crash_budget_used",
+  slot: "work_failed",
+  delivery: "work_failed",
+};
 
 type ItemRow = {
   item: PgWorkItem;
+  at: WorkAt | null;
   continuesItemId: string | null;
   continuesBranch: string | null;
 } & LinkedColumns;
@@ -2005,6 +1996,7 @@ export function itemKeyOf(row: {
 
 function mapItem({
   item: row,
+  at,
   continuesItemId,
   continuesBranch,
   ...linked
@@ -2024,6 +2016,7 @@ function mapItem({
     ...(row.teamName ? { teamName: row.teamName } : {}),
     title: row.title,
     state: row.state,
+    at,
     branchName: row.branchName,
     continuesItemId: continuesItemId ?? null,
     continuesBranch: continuesBranch ?? null,

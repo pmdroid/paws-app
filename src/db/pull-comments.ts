@@ -1,19 +1,8 @@
+import { isAtSql } from "./work-at";
 import { storedRow } from "./stored-row";
 import { pullComment as pullCommentTable, type PullCommentOutcome } from "./schema-pg";
-import {
-  and,
-  asc,
-  count,
-  desc,
-  eq,
-  inArray,
-  isNull,
-  notInArray,
-  or,
-  sql,
-  type SQL,
-} from "drizzle-orm";
-import { JOB_KIND } from "../core";
+import { not, and, asc, count, desc, eq, inArray, isNull, or, sql, type SQL } from "drizzle-orm";
+import { OVER, JOB_KIND } from "../core";
 import { type Q, type Db } from "./db";
 import { emitJobReady, enqueueJobOnceSteps } from "./jobs";
 import { jsonField } from "./json-text";
@@ -334,7 +323,7 @@ export function* openItemIdForPullSteps(q: Q, owner: string, repo: string, pullN
           sql`lower(${workItemRepository.owner}) = lower(${owner})`,
           sql`lower(${workItemRepository.repo}) = lower(${repo})`,
           eq(itemPullRequest.pullNumber, pullNumber),
-          notInArray(workItem.state, ["cancelled", "merged", "completed", "failed", "manual"]),
+          not(isAtSql(q, workItem, ...OVER, "retry")),
         ),
       )
       .orderBy(desc(workItem.createdAt))

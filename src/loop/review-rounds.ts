@@ -1,3 +1,4 @@
+import { isAt } from "../core";
 import {
   emitJobReady,
   getWorkItemSteps,
@@ -25,7 +26,7 @@ export async function askReviewRounds(
 ): Promise<StoredQuestion | null> {
   const asked = await store.transaction(function* (q) {
     const item = yield* getWorkItemSteps(q, input.item.id);
-    if (item === null || item.state === "cancelled") return null;
+    if (item === null || isAt(item, "cancelled")) return null;
     const { question } = yield* askWithLinkSteps(q, {
       item,
       runId: item.currentRunId,

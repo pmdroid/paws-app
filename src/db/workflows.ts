@@ -13,7 +13,7 @@ import {
   or,
   sql,
 } from "drizzle-orm";
-import { ulid, type WorkflowRunShownState } from "../core";
+import { ulid, workStepOf, type StepsOfWork, type WorkflowRunShownState } from "../core";
 import type { Q, Steps } from "./db";
 import { cancelExecutionSteps } from "./executions";
 import { lockWorkItemStateSteps } from "./remote-merges";
@@ -41,6 +41,8 @@ export type WorkflowStepRow = {
   by?: string;
   /* Invariant: Since when a ready step waits for an admin to set up its plugin. */
   setupSince?: number;
+  /* Invariant: The step runs, and what ran there was lost. Paws goes on with it soon. */
+  interrupted?: true;
 };
 
 export type WorkflowRunHead = Omit<RunRow, "definition" | "input" | "content">;
@@ -61,7 +63,7 @@ export const WORK_KINDS = ["runner", "pull-request", "merge"];
 
 function mapStep(row: StepRowOf, kind: string | null): WorkflowStepRow {
   storedRow(workflowStep, row, `${row.runId} ${row.name}`);
-  const { state, choice, executionId, gives, reason, hint, by, setupSince } = row;
+  const { state, choice, executionId, gives, reason, hint, by, setupSince, interrupted } = row;
   const own = kind !== null && WORK_KINDS.includes(kind) ? "work" : "execution";
   return {
     state,
@@ -72,6 +74,7 @@ function mapStep(row: StepRowOf, kind: string | null): WorkflowStepRow {
     ...(hint === null ? {} : { hint }),
     ...(by === null ? {} : { by }),
     ...(setupSince === null ? {} : { setupSince }),
+    ...(interrupted ? { interrupted } : {}),
   };
 }
 
@@ -182,9 +185,15 @@ export function* addWorkflowRunSteps<D>(
   );
   if (!row) return null;
   const names = Object.entries(steps);
+  const uses = (input.definition as Partial<StepsOfWork> | undefined)?.steps;
   if (names.length)
     yield* q.exec(
-      q.orm.insert(s).values(names.map(([name, step]) => ({ runId: row.id, name, ...step }))),
+      q.orm.insert(s).values(
+        names.map(([name, step]) => ({
+          ...{ runId: row.id, name, ...step },
+          workStep: workStepOf(uses?.[name]?.use),
+        })),
+      ),
     );
   return yield* mapRunSteps<D>(q, row);
 }
@@ -221,6 +230,7 @@ export function* saveWorkflowRunSteps(
           hint: row.hint ?? null,
           by: row.by ?? null,
           setupSince: row.setupSince ?? null,
+          interrupted: row.interrupted ?? false,
         })
         .where(and(eq(s.runId, before.id), eq(s.name, name))),
     );

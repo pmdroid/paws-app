@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { parse } from "yaml";
 import { findFile } from "../configuration";
-import { assertRunMove, assertStepMove, blockOf, storable } from "../core";
+import { isAt, assertRunMove, assertStepMove, blockOf, storable } from "../core";
 import {
   addWorkflowRunSteps,
   endWorkflowRunSteps,
@@ -182,7 +182,7 @@ export function* flowFrontSteps(
     return begunHere ? { kind: "again", run: open.id } : refused("This work waits for its flow.");
   }
   const parent = yield* workItemParentSteps(q, item.id);
-  if (parent?.state === "proposed" && (yield* openFlowSteps(q, parent.id)))
+  if (parent && isAt(parent, "start") && (yield* openFlowSteps(q, parent.id)))
     return refused("This belongs to work that waits for its flow.");
   const chosen = yield* chooseSteps(q, saved);
   if ("refused" in chosen) return refused(chosen.refused);

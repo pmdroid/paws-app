@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { ISSUE_VM_WAIT_CODES } from "../core";
-import { errorBody, route, type RouteContract } from "../http-contract";
+import { errorBody, route, type RouteContract, workSaid } from "../http-contract";
 import {
   CLOSEOUT_CHECK_CODES,
   EVIDENCE_UPLOAD_STATES,
@@ -11,6 +11,7 @@ import {
   UNTRUSTED_FEEDBACK_KINDS,
   ITEM_CI_RUN_KINDS,
   WORK_ITEM_EVENT_KINDS,
+  PLACES,
 } from "../core";
 import * as view from "./src/contract";
 import { ISSUE_STARTS_API_PATH } from "./src/issue-starts";
@@ -21,7 +22,8 @@ const flag = z.boolean();
 const optional = text.optional();
 const nullable = text.nullable();
 const strings = z.array(text);
-const time = z.object({ state: text, ms: number });
+const where = z.enum(PLACES);
+const time = z.object({ state: where, ms: number });
 const project = z.object({ id: text, name: text }).nullable();
 const resource = { source: z.enum(view.SOURCES), generatedAt: text };
 const workspace = z.object({ name: text, team: text, repo: text, workspace: nullable });
@@ -132,10 +134,13 @@ const doing = z.object({
   stalled: flag.optional(),
   phase: z.enum(view.DOING_PHASES).optional(),
 });
-const item = z.object({
+const place = workSaid.extend({
+  turnWaits: z.literal(true).optional(),
+  interrupted: z.literal(true).optional(),
+});
+const item = place.extend({
   id: text,
   title: text,
-  state: z.enum(view.ITEM_STATES),
   status,
   project,
   blockers: strings,
@@ -146,12 +151,11 @@ const item = z.object({
   doing: doing.optional(),
   activeMs: number.optional(),
   stateTimes: z
-    .object({ since: text, until: text, current: nullable, states: z.array(time) })
+    .object({ since: text, until: text, current: where.nullable(), states: z.array(time) })
     .optional(),
   currentPhase,
   version: number.optional(),
   repository: optional,
-  workState: z.enum(["paused", "failed"]).optional(),
 });
 const issue = item.extend({
   agent: optional,
@@ -167,8 +171,8 @@ const issue = item.extend({
 const event = z.object({
   at: text,
   kind: z.enum(view.ITEM_EVENT_KINDS),
-  from: text,
-  to: text,
+  from: where,
+  to: where,
   event: text,
   reason: nullable,
   actor: nullable,
@@ -454,51 +458,49 @@ const flow = z.object({
   why: z.enum(view.FLOW_WHYS),
   waits: z.object({ step: text, reason: nullable }).array().nullable(),
 });
-const detailItem = issue
-  .omit({ repository: true, workState: true, pullNumber: true, finishedAt: true })
-  .extend({
-    mergePhase,
-    agent: text,
-    assignee: text,
-    owner: nullable,
-    attempts: number,
-    branch: nullable,
-    runId: nullable,
-    pr: pull,
-    links,
-    workItemId: optional,
-    noControls: flag.optional(),
-    mergeQueue: z
-      .object({
-        repository: text,
-        position: number,
-        total: number,
-        ahead: nullable,
-        rechecking: flag.optional(),
-      })
-      .optional(),
-    githubQueue: z.object({ position: number.nullable(), state: text, line: text }).optional(),
-    visualReviews: visualReview.array().optional(),
-    riskCarryOver: z
-      .object({ head: text, approvedHead: text, changed: strings, reason: text })
-      .optional(),
-    session: z.object({ id: text, url: nullable, shared: strings }).optional(),
-    endedAt: optional,
-    timeline: z.array(event).optional(),
-    stageTimes: z
-      .record(z.enum(view.TIME_STAGES), z.object({ ms: number, limitMs: number }))
-      .optional(),
-    hostDiskFull: optional,
-    usageWait: z.object({ agent: text, until: nullable, checkedAt: nullable }).optional(),
-    start: z
-      .discriminatedUnion("state", [
-        z.object({ state: z.literal("requested"), requestedAt: text }),
-        z.object({ state: z.literal("started"), owner: text, startedAt: text }),
-      ])
-      .optional(),
-    relations: relations.optional(),
-    flow: flow.optional(),
-  });
+const detailItem = issue.omit({ repository: true, pullNumber: true, finishedAt: true }).extend({
+  mergePhase,
+  agent: text,
+  assignee: text,
+  owner: nullable,
+  attempts: number,
+  branch: nullable,
+  runId: nullable,
+  pr: pull,
+  links,
+  workItemId: optional,
+  noControls: flag.optional(),
+  mergeQueue: z
+    .object({
+      repository: text,
+      position: number,
+      total: number,
+      ahead: nullable,
+      rechecking: flag.optional(),
+    })
+    .optional(),
+  githubQueue: z.object({ position: number.nullable(), state: text, line: text }).optional(),
+  visualReviews: visualReview.array().optional(),
+  riskCarryOver: z
+    .object({ head: text, approvedHead: text, changed: strings, reason: text })
+    .optional(),
+  session: z.object({ id: text, url: nullable, shared: strings }).optional(),
+  endedAt: optional,
+  timeline: z.array(event).optional(),
+  stageTimes: z
+    .record(z.enum(view.TIME_STAGES), z.object({ ms: number, limitMs: number }))
+    .optional(),
+  hostDiskFull: optional,
+  usageWait: z.object({ agent: text, until: nullable, checkedAt: nullable }).optional(),
+  start: z
+    .discriminatedUnion("state", [
+      z.object({ state: z.literal("requested"), requestedAt: text }),
+      z.object({ state: z.literal("started"), owner: text, startedAt: text }),
+    ])
+    .optional(),
+  relations: relations.optional(),
+  flow: flow.optional(),
+});
 const runRoute = z.union([
   z.object({ none: text }),
   z.object({
@@ -740,7 +742,7 @@ const followUp = filedFrom.extend({
   started: flag.optional(),
   proposed: z.object({ itemId: text, version: number }).optional(),
   dismissed: flag.optional(),
-  state: item.shape.state.optional(),
+  ...place.partial().shape,
   status: status.optional(),
   pull: pull
     .unwrap()
@@ -813,7 +815,7 @@ const child = z.object({
   merged: flag,
   mergedAt: optional,
   path: optional,
-  state: item.shape.state.optional(),
+  ...place.partial().shape,
   status: status.optional(),
   flow: flow.optional(),
   questions: question.array().optional(),
@@ -847,7 +849,7 @@ const totals = z.object({
   combined: z.object({ amounts, complete: flag }),
 });
 const interval = z.object({
-  state: text,
+  state: where,
   startedAt: text,
   endedAt: nullable,
   ms: number,
@@ -858,7 +860,7 @@ const interval = z.object({
   vmMs: number,
 });
 const stateCost = z.object({
-  state: text,
+  state: where,
   ms: number,
   entries: number,
   vmMs: number,
@@ -872,7 +874,7 @@ const cost = z.object({
   role: z.enum(view.TIME_COST_ROLES),
   key: text,
   title: text,
-  state: text,
+  state: where,
   totals,
   intervals: interval.array(),
   intervalsOmitted: number,

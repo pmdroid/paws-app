@@ -1,8 +1,10 @@
+import { isAtSql } from "./work-at";
+import { alias } from "drizzle-orm/pg-core";
 import { createHash } from "node:crypto";
 import { and, eq, gt, inArray, isNull, notExists, sql } from "drizzle-orm";
 import { type Q, type Steps } from "./db";
 import { jsonField, jsonFromText, jsonText } from "./json-text";
-import { JOB_KIND } from "../core";
+import { OVER, JOB_KIND } from "../core";
 
 export type StoredRunnerEventRow = {
   runId: string;
@@ -395,12 +397,12 @@ export function* sealRunnerEventSteps(
   );
 }
 
-function endedRunsBefore(cutoff: number) {
+function endedRunsBefore(q: Q, cutoff: number) {
   return sql`
     SELECT r.id FROM run r
     WHERE r.status IN ('ended','lost') AND r.updated_at<${cutoff}
       AND NOT EXISTS(SELECT 1 FROM work_item i WHERE i.current_run_id=r.id
-        AND i.state NOT IN ('merged','completed','cancelled'))
+        AND NOT ${isAtSql(q, alias(q.t.workItem, "i"), ...OVER)})
       AND NOT EXISTS(SELECT 1 FROM runner_work w WHERE w.run_id=r.id AND w.ended_at IS NULL)`;
 }
 
@@ -412,7 +414,7 @@ export function* pruneRunnerEventsSteps(
 ): Steps<number> {
   const { runnerEvent: e } = q.t;
   const prunableRuns = sql`
-    ${endedRunsBefore(cutoff)}
+    ${endedRunsBefore(q, cutoff)}
       AND NOT EXISTS(SELECT 1 FROM runner_event q
         WHERE q.run_id=r.id
           AND (q.type IN ('question','artifact','closeout_policy','ci_rerun','remember','recall','tool') OR (q.type IS NULL AND q.key_id IS NULL))
@@ -451,7 +453,7 @@ export function* pruneRunnerQuestionAnswersSteps(
       .where(
         sql`(${a.runId}, ${a.generation}, ${a.sequence}) IN (
           SELECT p.run_id, p.generation, p.sequence FROM runner_question_answer p
-          WHERE p.run_id IN (${endedRunsBefore(cutoff)})
+          WHERE p.run_id IN (${endedRunsBefore(q, cutoff)})
             AND EXISTS(SELECT 1 FROM runner_transcript t WHERE t.run_id=p.run_id
               AND t.generation=p.generation AND t.uri IS NOT NULL AND t.sealed_size IS NOT NULL) LIMIT ${limit})`,
       )
@@ -528,7 +530,7 @@ export function* pruneRunnerFollowUpsSteps(q: Q, cutoff: number, limit: number):
       .where(
         sql`(${f.runId}, ${f.generation}, ${f.sequence}) IN (
           SELECT p.run_id, p.generation, p.sequence FROM runner_follow_up p
-          WHERE p.run_id IN (${endedRunsBefore(cutoff)}) LIMIT ${limit})`,
+          WHERE p.run_id IN (${endedRunsBefore(q, cutoff)}) LIMIT ${limit})`,
       )
       .returning({ sequence: f.sequence }),
   );

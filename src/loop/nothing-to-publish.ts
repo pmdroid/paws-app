@@ -1,4 +1,4 @@
-import { COMPLETE_WITHOUT_CHANGE, JOB_KIND, type WorkItemState } from "../core";
+import { type Where, isAt, COMPLETE_WITHOUT_CHANGE, JOB_KIND } from "../core";
 import {
   applyWorkItemEventSteps,
   cancelAdvancingJobsSteps,
@@ -62,10 +62,10 @@ export function* completeWithoutPullSteps(
   q: Q,
   itemId: string,
   now: number,
-  from: WorkItemState = "awaiting_input",
+  from: Where = "answer",
 ): Steps<boolean> {
   const item = yield* getWorkItemSteps(q, itemId);
-  if (!item || item.state !== from || item.cancelRequested) return false;
+  if (!item || !isAt(item, from) || item.cancelRequested) return false;
   const pull = yield* getItemPullRequestSteps(q, itemId);
   yield* applyWorkItemEventSteps(q, itemId, "answer_completed", { now });
   if (item.currentRunId) yield* markRunSteps(q, item.currentRunId, "ended", now);
@@ -82,7 +82,7 @@ export function* completeWithoutPullSteps(
       now,
     });
   const sessionId = questionSession(item);
-  if (from === "awaiting_input") {
+  if (from === "answer") {
     const kind = yield* endAnswerKindSteps(q, itemId);
     yield* enqueueOutboxOnceSteps(q, {
       target: "linear",

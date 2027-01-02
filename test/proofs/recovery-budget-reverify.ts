@@ -1,6 +1,6 @@
 import { createCloseoutGate } from "../../src/closeout";
 import { JOB_KIND, RecoveryBudgetExhausted } from "../../src/core";
-import { enqueueJob, listJobs, listWorkItemsByStates } from "../../src/db";
+import { enqueueJob, listJobs, listWorkItemsAt } from "../../src/db";
 import { widgetAgent } from "./fixtures/widget-agent";
 import type { Proof } from "./harness";
 
@@ -38,7 +38,7 @@ export default {
     );
     proof.expect("the first verification passes", waiting);
     if (!waiting) return;
-    const [item] = await listWorkItemsByStates(proof.store, ["merge_queue"]);
+    const [item] = await listWorkItemsAt(proof.store, ["delivery"]);
     exhausting = true;
     const id = await enqueueJob(proof.store, {
       queue: JOB_KIND.reverify,

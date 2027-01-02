@@ -14,7 +14,7 @@ import { useGitReader } from "../../src/closeout-spec";
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readFileSync, realpathSync, watch, writeFileSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
-import { systemClock, WORK_ITEM_STATES, type Clock } from "../../src/core";
+import { systemClock, type Clock } from "../../src/core";
 import {
   getItemCandidate,
   recordItemCandidate,
@@ -23,7 +23,7 @@ import {
   ISSUE_SOURCE_TARGET,
   listWorkItemEventRows,
   listOutbox,
-  listWorkItemsByStates,
+  listWorkItemsAt,
   submitCommand,
   type Db,
   type IssueSourceDelivery,
@@ -860,7 +860,7 @@ export async function runProof(name: string, proof: Proof, dir: string) {
   let { jobs, outbox, orchestrator } = attach();
   const actions: { at: string; action: string }[] = [];
   const assertions: Assertion[] = [];
-  const items = async () => await listWorkItemsByStates(db, WORK_ITEM_STATES);
+  const items = async () => await listWorkItemsAt(db, "all");
   const itemOf = async (issue?: TestIssue) =>
     issue
       ? (await items()).find((item) => item.issue?.externalId === issue.id)

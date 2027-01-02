@@ -71,7 +71,7 @@ export class HostSupervisor {
       let ready = false;
       for (const item of yield* listAwakeAccrualItemsSteps(q)) {
         observed.set(item.id, mono);
-        if (!countsAwakeTime(item.state, item.checkpoint, item.acceptedHead)) continue;
+        if (!countsAwakeTime(item, item.checkpoint, item.acceptedHead)) continue;
         const since = Math.max(
           item.lastMonoMs ?? lastObservedMono.get(item.id) ?? mono,
           lastObservedMono.get(item.id) ?? -Infinity,

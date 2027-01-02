@@ -1,3 +1,4 @@
+import { saidOf } from "../core";
 import { send, readBody } from "../http-contract";
 import { startContract, dismissContract } from "./http-contracts";
 import {
@@ -92,7 +93,7 @@ export function createFollowUpRoute(options: FollowUpRouteOptions) {
       });
     return send(contract, 200, {
       identifier: result.item.key,
-      state: result.item.state,
+      ...saidOf(result.item),
       started: result.start.startedAt !== null,
       ...(result.ok && result.waits && { waits: waitNotice(result.waits).message }),
     });

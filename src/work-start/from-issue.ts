@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { projectTargetSteps } from "./project-routes";
 import {
+  isAt,
   storable,
   workItemSourceLabels,
   workItemSourceRef,
@@ -318,7 +319,7 @@ function* saveOne(
   const target = { instance: request.instance, externalId: request.issue.externalId };
   for (const work of yield* openSourceIssueWorkSteps(q, target)) {
     if (work.workspaceId !== request.owner.workspaceId) continue;
-    if (work.state === "proposed") {
+    if (isAt(work, "start")) {
       if (repository && (yield* workStartSteps(q, work.itemId))?.repository !== repository)
         throw new IssueStartRefused(
           "The proposed work uses a different target. Review it before starting.",

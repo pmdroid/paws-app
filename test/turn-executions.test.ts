@@ -1,7 +1,7 @@
 import { placeAllWork } from "./place-work";
 import { afterEach, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
-import { FakeClock } from "../src/core";
+import { FakeClock, type Work } from "../src/core";
 import {
   beginExecutionSteps,
   cancelItemExecutionsSteps,
@@ -103,6 +103,11 @@ async function setup() {
   return { ...fixture, now, ...at, otherPlane, started, beat, pass, report, fixture };
 }
 
+const workIn = (where: "slot" | "agent" | "resume"): Work => ({
+  state: where === "resume" ? "paused" : "running",
+  at: { step: "implement", turnWaits: where === "slot", interrupted: false },
+});
+
 test("a turn is an open execution of its item until the runner answers, and the item's job closes the machine", async () => {
   const { fixture, turn, work, started, run, item, clock } = await setup();
   const { command, submit } = await started();
@@ -124,15 +129,15 @@ test("a turn is an open execution of its item until the runner answers, and the 
 test("a turn that waits an hour for its slot still gets its whole time, and nothing ends it meanwhile", async () => {
   const { fixture, turn, started, otherPlane, item, clock, now } = await setup();
   await placeAllWork(fixture.db, "running");
-  const hold = (state: "queued" | "running") =>
-    fixture.db.transaction((q) => holdTurnSteps(q, item.id, state, now()));
-  await hold("queued");
+  const hold = (where: "slot" | "agent") =>
+    fixture.db.transaction((q) => holdTurnSteps(q, item.id, workIn(where), now()));
+  await hold("slot");
   const waiting = await fixture.db.run((q) => heldTurnSteps(q, item.id));
   expect(waiting).toMatchObject({ state: "waiting", deadlineAt: null, dispatchId: null });
   clock.at += 60 * 60_000;
   expect(await otherPlane()).toBe(false);
   expect(await fixture.db.run((q) => repairExecutionsSteps(q, now()))).toBe(0);
-  await hold("running");
+  await hold("agent");
   const { command } = await started();
   expect(await turn()).toMatchObject({
     ...{ id: waiting!.id, number: 1, state: "away", dispatchId: command.id },
@@ -154,14 +159,14 @@ test("two control planes that start the same work open one turn, and that one al
           .where(eq(e.key, `turn:${item.id}`)),
       );
     });
-  const hold = (state: "queued" | "running") =>
-    fixture.db.transaction((q) => holdTurnSteps(q, item.id, state, now()));
-  await Promise.all([hold("queued"), hold("queued")]);
+  const hold = (where: "slot" | "agent") =>
+    fixture.db.transaction((q) => holdTurnSteps(q, item.id, workIn(where), now()));
+  await Promise.all([hold("slot"), hold("slot")]);
   const [one, ...others] = await turns();
   expect([one!.state, others]).toEqual(["waiting", []]);
-  await Promise.all([hold("running"), hold("running")]);
+  await Promise.all([hold("agent"), hold("agent")]);
   await started();
-  await hold("running");
+  await hold("agent");
   expect(await turns()).toEqual([{ id: one!.id, state: "away" }]);
   const again = fixture.db.transaction((q) =>
     holdForSendingSteps(
@@ -179,11 +184,11 @@ test("two control planes that start the same work open one turn, and that one al
 test("work that stops before its turn lets go of it without waking anybody", async () => {
   const { fixture, item, now } = await setup();
   await placeAllWork(fixture.db, "running");
-  const hold = (state: "queued" | "paused") =>
-    fixture.db.transaction((q) => holdTurnSteps(q, item.id, state, now()));
-  await hold("queued");
+  const hold = (where: "slot" | "resume") =>
+    fixture.db.transaction((q) => holdTurnSteps(q, item.id, workIn(where), now()));
+  await hold("slot");
   const held = await fixture.db.run((q) => heldTurnSteps(q, item.id));
-  await hold("paused");
+  await hold("resume");
   expect(await fixture.db.run((q) => executionSteps(q, held!.id))).toMatchObject({
     ...{ state: "cancelled", reason: "The work stopped before this turn." },
   });

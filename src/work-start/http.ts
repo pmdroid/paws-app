@@ -3,7 +3,7 @@ import type { z } from "zod";
 import { ContractBodyError, readBody, send } from "../http-contract";
 import { workContracts as routes } from "./http-contracts";
 import { waitingFlowSteps } from "../issue-flows";
-import { PROPOSED_PRIORITIES, ulid, type ProposedPriority, repositoryIdOf } from "../core";
+import { isAt, PROPOSED_PRIORITIES, ulid, type ProposedPriority, repositoryIdOf } from "../core";
 import {
   auditWorkspaceAccessSteps,
   connectedRepositoriesSteps,
@@ -637,13 +637,13 @@ function startedResponse(result: SaveAndStartResult): Response {
   if (!result.ok)
     return send(routes.start, refusalStatus(result.refusal), {
       error: result.refusal.message,
-      ...(result.saved?.item.state === "proposed" && { saved: result.saved.item.key }),
+      ...(result.saved && isAt(result.saved.item, "start") && { saved: result.saved.item.key }),
     });
   const started: StartedWork = {
     itemId: result.item.id,
     key: result.item.key,
     created: result.started,
-    admission: result.item.state === "queued" ? "queued" : "accepted",
+    admission: isAt(result.item, "slot") ? "queued" : "accepted",
     ...(result.waits && { waits: waitNotice(result.waits) }),
   };
   return send(routes.start, result.started ? 201 : 200, started);

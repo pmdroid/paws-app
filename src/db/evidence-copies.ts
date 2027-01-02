@@ -1,5 +1,6 @@
+import { isAtSql } from "./work-at";
 import { and, eq, gt, inArray, isNull, like, ne, notExists, sql } from "drizzle-orm";
-import { TERMINAL_WORK_ITEM_STATES } from "../core";
+import { OVER } from "../core";
 import { alias } from "drizzle-orm/pg-core";
 import type { Db, Q, Steps } from "./db";
 import { getEvidenceSteps, type StoredEvidence } from "./evidence";
@@ -61,7 +62,7 @@ export function* uploadedCopiesSteps(
       .where(
         and(
           isNull(e.copyDeletedAt),
-          inArray(w.state, [...TERMINAL_WORK_ITEM_STATES]),
+          isAtSql(q, w, ...OVER),
           gt(e.id, after),
           ids && inArray(e.id, [...ids]),
           notExists(

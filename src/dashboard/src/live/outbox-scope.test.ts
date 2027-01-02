@@ -128,11 +128,11 @@ function stable(value: unknown): string {
 const digest = (json: string) => createHash("sha256").update(json).digest("hex");
 
 const MAIN_RESPONSE_DIGESTS = {
-  issues: "d2fd92ce3a8282d0fd1917ac19522570ecaec1691de0858046bc1f48970e2011",
-  records: "904c2c5d13a3a73c9a39906337fc23dfa13bb984cd241eb03be21e93524ee713",
+  issues: "5e53219ab699790845b4e93ffc1ae02baace7fe02aaa14cda539c007399e78ee",
+  records: "fb550877d2396a24c87b03180173ef3421e4a9d49e3c6fa38a52b5bab4ca257d",
   mergeQueue: "21bf23dac191dcb85ee50afb473986e158cf840791e7dddc145e0d9dade899e7",
-  scopedIssues: "003041db050e2672b3e9f298f673feaf3201be84910673ab3d09428d8e965f3a",
-  scopedRecords: "31eb5d97f6c5d0ed25a48b7b5cedce9c0c08acfab83e07b111e1481af7979516",
+  scopedIssues: "b640d8fbffa895f1fa62689b4d2ee7a1d07d29efd463d4670369c3c591a74984",
+  scopedRecords: "748089d6f7a32eed260b8145fcb6a5afc4ae68ec0c2e1e04ca73149e0182a9b6",
   scopedMergeQueue: "21bf23dac191dcb85ee50afb473986e158cf840791e7dddc145e0d9dade899e7",
 };
 

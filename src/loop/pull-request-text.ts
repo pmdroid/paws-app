@@ -10,14 +10,13 @@ import {
 } from "../db";
 import {
   closesIssue,
+  isOver,
   publishedPullRequestBody,
   pullRequestTitleFor,
   withLeftForLater,
 } from "../core";
 import { readyValue } from "../git";
 import type { CodeHost } from "../plugins";
-
-const CLOSED_STATES = new Set(["merged", "completed", "cancelled"]);
 
 export async function applyPullRequestDraft(input: {
   store: Db;
@@ -37,10 +36,8 @@ export async function applyPullRequestDraft(input: {
     const row = yield* getItemPullRequestSteps(q, input.itemId);
     return [row, yield* getWorkItemSteps(q, input.itemId)] as const;
   });
-  const state = item?.state;
   if (pull && item?.linkedPull) return "unchanged";
-  if (!pull || !item || !input.repository || !input.host || !state || CLOSED_STATES.has(state))
-    return "no_pull";
+  if (!pull || !item || !input.repository || !input.host || isOver(item)) return "no_pull";
   const { changes } = input.host;
   const { owner, repo } = input.repository;
   const ref = { repository: `${owner}/${repo}`, number: pull.pullNumber };

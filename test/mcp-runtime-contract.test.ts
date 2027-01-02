@@ -13,7 +13,7 @@ describe("runtime MCP contract examples", () => {
   test("queued work waits for a slot and is not executing", () => {
     const work = summaryOf(EXAMPLES.queued, now);
     expect<unknown>(WorkSummarySchema.parse(work)).toEqual(work);
-    expect(work.engine.state).toBe("queued");
+    expect(work.engine).toMatchObject({ state: "open", reason: null, step: "implement" });
     expect(work.execution).toMatchObject({ state: "waiting", proof: null, runner: null });
     expect(work.wait).toEqual({ kind: "slot", blockers: [] });
   });
@@ -53,7 +53,7 @@ describe("runtime MCP contract examples", () => {
 
   test("a usage limit is a quota wait, not execution", () => {
     const work = summaryOf(EXAMPLES.quotaWait, now);
-    expect(work.engine.state).toBe("running");
+    expect(work.engine).toMatchObject({ state: "open", reason: null, step: "implement" });
     expect(work.execution.state).toBe("waiting");
     expect(work.wait).toEqual({ kind: "quota", blockers: [] });
   });
@@ -71,7 +71,7 @@ describe("runtime MCP contract examples", () => {
 
   test("failed and merged work is finished, with no wait", () => {
     const failed = summaryOf(EXAMPLES.failed, now);
-    expect(failed.engine.state).toBe("stopped");
+    expect(failed.engine.state).toBe("cancelled");
     expect(failed.execution.state).toBe("finished");
     expect(failed.wait).toBeNull();
     const merged = summaryOf(EXAMPLES.merged, now);

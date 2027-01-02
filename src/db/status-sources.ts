@@ -1,3 +1,4 @@
+import { isAtSql } from "./work-at";
 import { and, asc, desc, eq, inArray, isNull, ne, notInArray, sql } from "drizzle-orm";
 import { DEFAULT_LEASE_MS, type CloseoutStepState } from "../core";
 import { redactAgentText } from "../runner-protocol";
@@ -169,7 +170,7 @@ export function* statusItemsSteps(
       .leftJoin(w, eq(w.itemId, i.id))
       .leftJoin(p, eq(p.itemId, i.id))
       .leftJoin(run, eq(run.id, i.currentRunId))
-      .leftJoin(n, and(eq(n.itemId, i.id), eq(i.state, "proposed")))
+      .leftJoin(n, and(eq(n.itemId, i.id), isAtSql(q, i, "start")))
       .where(inArray(i.id, ids)),
   );
   const starters = rows.flatMap(({ owner, proposedBy }) => owner ?? proposedBy ?? []);

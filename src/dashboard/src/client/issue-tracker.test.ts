@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { fullStatusFixture, pageData, workStatus, workStep } from "../../test/fixtures";
+import { shown } from "../../test/place";
 import { emptyCloseoutView } from "./closeout";
 import { render, issueHeader } from "./render";
 import { issueProgress } from "./issue-tracker";
@@ -29,7 +30,7 @@ function scene() {
 
 test("the issue brief stays visible while queued, during work and after a restart", () => {
   const { run, detail, draw } = scene();
-  detail.issue.state = "queued";
+  Object.assign(detail.issue, shown("slot"));
   detail.issue.runId = null;
   const queued = draw();
   expect(queued).toContain('<section class="work-request"');
@@ -39,10 +40,10 @@ test("the issue brief stays visible while queued, during work and after a restar
   expect(queued).not.toContain("Agent transcript");
   expect(queued).not.toContain("Hide details");
   expect(queued).not.toContain("issue-actions-menu");
-  detail.issue.state = "planning";
+  Object.assign(detail.issue, shown("start"));
   detail.issue.runId = run.id;
   expect(draw()).toContain('id="issue-description"');
-  detail.issue.state = "running";
+  Object.assign(detail.issue, shown("agent"));
   expect(draw()).toContain('<section class="work-request"');
   detail.issue.runId = run.id = "new-run";
   expect(draw()).toContain("Keep &lt;the brief&gt; visible.");
@@ -135,7 +136,7 @@ test("merged work whose later step failed shows both", () => {
 
 test("setup steps show immediately, then leave the issue once the agent starts", () => {
   const { detail, run, draw } = scene();
-  detail.issue.state = "queued";
+  Object.assign(detail.issue, shown("slot"));
   detail.issue.runId = null;
   detail.issueVm = {
     provider: "test",
@@ -175,7 +176,7 @@ test("setup steps show immediately, then leave the issue once the agent starts",
     },
   ];
   expect(draw()).toContain("Could not start the machine");
-  detail.issue.state = "running";
+  Object.assign(detail.issue, shown("agent"));
   detail.issue.runId = run.id;
   detail.issueVm = { ...detail.issueVm, state: "awake", phase: "ready" };
   detail.issueVmAttempts.push({

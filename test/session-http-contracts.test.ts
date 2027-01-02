@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import type { z } from "zod";
-import type { WorkItemState } from "../src/core";
+import type { Said } from "../src/core";
 import { findingContract as finding } from "../src/finding-issues";
 import { startContract as start, dismissContract as dismiss } from "../src/follow-ups";
 import { send } from "../src/http-contract";
@@ -13,7 +13,7 @@ import {
 import { messageContract as message } from "../src/session-controls";
 
 type Matches<Expected, Actual extends Expected> = Actual;
-type FollowUp = { identifier: string; state: WorkItemState; started: boolean };
+type FollowUp = Said & { identifier: string; started: boolean };
 type Sent = { ok: true; queued?: true };
 export type SessionResponses = [
   Matches<Sent, z.infer<(typeof answer.responses)[200]>>,

@@ -1,9 +1,10 @@
 import {
-  isTerminalWorkItemState,
+  isAt,
+  isOver,
   type IssueClosedEvent,
   type IssueClosedOutcome,
+  type Work,
   type WorkCommand,
-  type WorkItemState,
 } from "../core";
 import {
   applyWorkCommandSteps,
@@ -30,6 +31,8 @@ export function issueClosedResponse(outcome: IssueClosedOutcome, sourceName: str
     ? "Closed: the issue was completed outside this task."
     : `Closed: the issue was canceled in ${sourceName}.`;
 }
+
+type IssueItem = Work & { id: string; identifier: string; sessionKey: string | null };
 
 type ClosedIssueTask = {
   itemId: string;
@@ -60,10 +63,7 @@ export async function closeClosedIssueTasks(
     const outcomes: ClosedIssueTask[] = [];
     for (const row of yield* openIssueTasksSteps(q, closed)) {
       const label = `item ${row.identifier}`;
-      if (
-        row.state === "merge_queue" &&
-        (yield* getConfirmedRemoteMergeSteps(q, row.id)) !== null
-      ) {
+      if (isAt(row, "delivery") && (yield* getConfirmedRemoteMergeSteps(q, row.id)) !== null) {
         if (
           (yield* completeMergedItemSteps(q, {
             itemId: row.id,
@@ -137,10 +137,7 @@ function* cancelWithPullSteps(
       );
 }
 
-function* openIssueTasksSteps(
-  q: Q,
-  closed: IssueClosedEvent,
-): Steps<{ id: string; identifier: string; state: WorkItemState; sessionKey: string | null }[]> {
+function* openIssueTasksSteps(q: Q, closed: IssueClosedEvent): Steps<IssueItem[]> {
   const { issue } = closed;
   const open = (yield* issueItemsCreatedBySteps(
     q,
@@ -148,7 +145,7 @@ function* openIssueTasksSteps(
     closed.closedAtMs,
   )).filter(
     (row) =>
-      !isTerminalWorkItemState(row.state) &&
+      !isOver(row) &&
       (issue.organizationId === null ||
         row.organizationId === null ||
         row.organizationId === issue.organizationId),

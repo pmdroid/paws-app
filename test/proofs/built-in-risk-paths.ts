@@ -1,10 +1,5 @@
 import { join } from "node:path";
-import {
-  getLinkAsk,
-  latestCandidateRisk,
-  listWorkItemsByStates,
-  listWorkspaceAudit,
-} from "../../src/db";
+import { getLinkAsk, latestCandidateRisk, listWorkItemsAt, listWorkspaceAudit } from "../../src/db";
 import { pawsAnswererId } from "../../src/questions";
 import { addTestMember } from "../saved-work-item";
 import { STARTER, type Proof } from "./harness";
@@ -44,7 +39,7 @@ export default {
       async () =>
         (await proof.itemState()) === "awaiting_input" && proof.github.opened.length === 1,
     );
-    const [item] = await listWorkItemsByStates(proof.store, ["awaiting_input"]);
+    const [item] = await listWorkItemsAt(proof.store, ["answer"]);
     const risk = item && (await latestCandidateRisk(proof.store, item.id));
     proof.expect("Only the policy is high-risk", Bun.deepEquals(risk?.paths, [POLICY]), risk);
     const mergeRequested = proof.github.calls.some(

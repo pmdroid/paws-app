@@ -1,4 +1,4 @@
-import type { ItemState } from "../contract";
+import type { Mark } from "./ui/design";
 import { esc } from "./format";
 import {
   issueVmPhaseLabel,
@@ -10,7 +10,7 @@ import { routeHref } from "./route";
 import { settingsTable } from "./settings-markup";
 import { statusGlyph } from "./ui/design-markup";
 
-const VM_STATES: Record<IssueVmRow["state"], [ItemState, string]> = {
+const VM_STATES: Record<IssueVmRow["state"], [Mark, string]> = {
   creating: ["awaiting_input", "Creating"],
   awake: ["running", "Running"],
   asleep: ["queued", "Asleep"],

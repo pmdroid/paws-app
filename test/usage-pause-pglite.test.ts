@@ -47,7 +47,7 @@ async function setup() {
       },
       clock.mono(),
     );
-  const sweep = () => sweepLiveness(db, clock.now(), { pickup: ["running", "recovering"] });
+  const sweep = () => sweepLiveness(db, clock.now(), { pickup: ["agent", "interrupted"] });
   const waits = () => db.run((q) => listWaitsSteps(q, [id]));
   const resumes = async () => (await listJobs(db)).filter((job) => job.queue === JOB_KIND.resume);
   return { db, clock, id, runId: run.id, pause, sweep, waits, resumes };

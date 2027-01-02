@@ -1,4 +1,4 @@
-import { JOB_KIND, RESTART_REASONS } from "../core";
+import { isAt, JOB_KIND, RESTART_REASONS } from "../core";
 import {
   consumeSpendSplitSteps,
   enqueueJobSteps,
@@ -103,7 +103,7 @@ export function* holdAtSpendSteps(q: Q, input: Held): Steps<boolean> {
   const { itemId, version, ...ask } = input;
   const item = yield* getWorkItemSteps(q, itemId);
   if (!item || item.version !== version || item.cancelRequested) return false;
-  if (!["queued", "running", "recovering"].includes(item.state)) return false;
+  if (!isAt(item, "slot", "agent", "interrupted")) return false;
   const where = { item, runId: item.currentRunId, head: "", detail: "" };
   yield* askWithLinkSteps(q, { ...where, ...ask, kind: "spend" });
   if (yield* underLimitsSteps(q, itemId, input.spend))

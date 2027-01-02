@@ -1,5 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import { fullStatusFixture, pageData } from "../../test/fixtures";
+import type { Where } from "../work-place";
+import { movesOf } from "../../../core";
+import { savedMove } from "../../test/place";
 import type { StatusTimeCost } from "../contract";
 import { issueVmRate } from "../live/time-cost-reads";
 import { timeCostFor, type TimeCostRecords, type TimeCostSubject } from "../live/time-costs";
@@ -14,11 +17,10 @@ const HOUR = 60 * MIN;
 const T0 = Date.UTC(2026, 11, 1, 10);
 
 type Change = TimeCostSubject["events"][number];
-const change = (at: number, fromState: string, toState: string, extra: Partial<Change> = {}) =>
+const change = (at: number, from: Where, to: Where, extra: Partial<Change> = {}) =>
   ({
     at,
-    fromState,
-    toState,
+    ...savedMove(from, to),
     event: "dispatched",
     kind: "transition",
     reason: null,
@@ -26,18 +28,19 @@ const change = (at: number, fromState: string, toState: string, extra: Partial<C
   }) as Change;
 
 const JOURNEY: Change[] = [
-  change(T0 + 10 * MIN, "queued", "running"),
-  change(T0 + 40 * MIN, "running", "awaiting_input", { kind: "ask", reason: "question" }),
-  change(T0 + 70 * MIN, "awaiting_input", "running", { event: "answer_received" }),
-  change(T0 + 80 * MIN, "running", "verifying", { event: "turn_ended" }),
-  change(T0 + 90 * MIN, "verifying", "running", {
+  change(T0 + 10 * MIN, "slot", "agent"),
+  change(T0 + 40 * MIN, "agent", "answer", { kind: "ask", reason: "question" }),
+  change(T0 + 70 * MIN, "answer", "agent", { event: "answer_received" }),
+  change(T0 + 80 * MIN, "agent", "closeout", { event: "turn_ended" }),
+  change(T0 + 90 * MIN, "closeout", "slot", {
     event: "restart",
     kind: "restart",
     reason: "findings",
   }),
-  change(T0 + 100 * MIN, "running", "verifying", { event: "turn_ended" }),
-  change(T0 + 110 * MIN, "verifying", "merge_queue", { event: "closeout_accepted" }),
-  change(T0 + 120 * MIN, "merge_queue", "merged", { event: "merge_accepted" }),
+  change(T0 + 90 * MIN, "slot", "agent"),
+  change(T0 + 100 * MIN, "agent", "closeout", { event: "turn_ended" }),
+  change(T0 + 110 * MIN, "closeout", "delivery", { event: "closeout_accepted" }),
+  change(T0 + 120 * MIN, "delivery", "merged", { event: "merge_accepted" }),
 ];
 
 const RECORDS: TimeCostRecords = {
@@ -102,7 +105,7 @@ function subject(events: Change[], extra: Partial<TimeCostSubject> = {}): TimeCo
     role: "issue",
     key: "ENG-102",
     title: "Issue",
-    state: (events.at(-1)?.toState ?? "queued") as TimeCostSubject["state"],
+    state: movesOf(events).at(-1)?.to ?? "slot",
     createdAt: T0,
     events,
     ...extra,
@@ -390,24 +393,18 @@ describe("table", () => {
       ).trim(),
     ).toBe("State Share of the time shown Time VM time Agent cost VM cost Turns");
     const table = Object.fromEntries(rows(html));
-    expect(Object.keys(table)).toEqual([
-      "queued",
-      "running",
-      "awaiting_input",
-      "verifying",
-      "merge_queue",
-    ]);
+    expect(Object.keys(table)).toEqual(["slot", "agent", "answer", "closeout", "delivery"]);
     // Invariant: The VM came up while the item still waited for a runner: setup before the agent.
-    expect(table.queued).toEqual(["Queued", "", "10m 00s", "5m 00s", "None", "$0.05", "0"]);
-    expect(table.running![0]).toBe("Running 3 times");
-    expect(table.running![4]).toBe("$1.65");
-    expect(table.verifying![0]).toBe("Verifying 2 times");
-    expect(table.awaiting_input!.slice(0, 3)).toEqual(["Awaiting input", "", "30m 00s"]);
+    expect(table.slot).toEqual(["Queued", "", "10m 00s", "5m 00s", "None", "$0.05", "0"]);
+    expect(table.agent![0]).toBe("Running 3 times");
+    expect(table.agent![4]).toBe("$1.65");
+    expect(table.closeout![0]).toBe("Verifying 2 times");
+    expect(table.answer!.slice(0, 3)).toEqual(["Awaiting input", "", "30m 00s"]);
     expect(html).toContain('aria-label="Awaiting input: 30m 00s, 25% of the time shown"');
     expect(html).toMatch(
       /<meter class="issue-meter-scale issue-meter-wait" min="0" max="7200000" value="1800000"/,
     );
-    expect(html).toMatch(/data-time-row="running">.*?<meter class="issue-meter-scale" /);
+    expect(html).toMatch(/data-time-row="agent">.*?<meter class="issue-meter-scale" /);
   });
 
   test("shows issue VM setup steps while the VM is still being set up", () => {
@@ -498,9 +495,9 @@ describe("table", () => {
       role: "sibling",
       key: "ENG-103",
       title: "Sibling",
-      state: "running",
+      state: "agent",
       createdAt: T0 + 30 * MIN,
-      events: [change(T0 + 30 * MIN, "queued", "running")],
+      events: [change(T0 + 30 * MIN, "slot", "agent")],
     };
     const built = model(
       JOURNEY,

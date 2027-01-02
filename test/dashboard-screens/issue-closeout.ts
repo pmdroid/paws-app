@@ -1,3 +1,5 @@
+import type { Where } from "../../src/dashboard/src/work-place";
+import { shown } from "../../src/dashboard/test/place";
 import type {
   StatusAgentCheck,
   StatusCheck,
@@ -27,15 +29,15 @@ type Scenario =
   | "paused"
   | "stopped";
 
-function event(at: string, from: string, to: string, name: string): StatusItemEvent {
+function event(at: string, from: Where, to: Where, name: string): StatusItemEvent {
   return { at, kind: "transition", from, to, event: name, reason: null, actor: null };
 }
 
 const IMPLEMENTED: StatusItemEvent[] = [
-  event("2026-10-09T21:33:00.000Z", "queued", "running", "dispatched"),
-  event("2026-10-09T21:52:00.000Z", "running", "verifying", "turn_ended"),
+  event("2026-10-09T21:33:00.000Z", "slot", "agent", "dispatched"),
+  event("2026-10-09T21:52:00.000Z", "agent", "closeout", "turn_ended"),
 ];
-const ACCEPTED = event("2026-10-09T22:04:00.000Z", "verifying", "merge_queue", "closeout_accepted");
+const ACCEPTED = event("2026-10-09T22:04:00.000Z", "closeout", "delivery", "closeout_accepted");
 
 function agentChecks(last: StatusAgentCheck["state"], detail: string | null): StatusAgentCheck[] {
   return [
@@ -83,7 +85,7 @@ function mutate(full: FullStatus, scenario: Scenario): FixtureItem {
   switch (scenario) {
     case "verify":
     case "closeout": {
-      item.state = "verifying";
+      Object.assign(item, shown("closeout"));
       item.timeline = IMPLEMENTED;
       run.state = "verifying";
       full.mergeQueue = others();
@@ -139,12 +141,12 @@ function mutate(full: FullStatus, scenario: Scenario): FixtureItem {
       break;
     }
     case "ready":
-      item.state = "merge_queue";
+      Object.assign(item, shown("delivery"));
       item.timeline = [...IMPLEMENTED, ACCEPTED];
       full.mergeQueue = others();
       break;
     case "queue":
-      item.state = "merge_queue";
+      Object.assign(item, shown("delivery"));
       item.mergePhase = "queued";
       item.timeline = [...IMPLEMENTED, ACCEPTED];
       item.mergeQueue = { repository: "acme/platform", position: 2, total: 2, ahead: "ENG-98" };
@@ -160,29 +162,25 @@ function mutate(full: FullStatus, scenario: Scenario): FixtureItem {
       ];
       break;
     case "conflict":
-      item.state = "running";
+      Object.assign(item, shown("agent"));
       item.timeline = [
         ...IMPLEMENTED,
         ACCEPTED,
         {
-          ...event("2026-10-09T22:10:00.000Z", "merge_queue", "queued", "restart"),
+          ...event("2026-10-09T22:10:00.000Z", "delivery", "slot", "restart"),
           kind: "restart",
           reason: "conflict",
         },
-        event("2026-10-09T22:11:00.000Z", "queued", "running", "dispatched"),
+        event("2026-10-09T22:11:00.000Z", "slot", "agent", "dispatched"),
       ];
       item.held = { reason: "overlap", blockers: ["ENG-98"], files: ["src/export/worker.ts"] };
       run.state = "running";
       full.mergeQueue = others();
       break;
     case "merged":
-      item.state = "merged";
+      Object.assign(item, shown("merged"));
       item.noControls = true;
-      item.timeline = [
-        ...IMPLEMENTED,
-        ACCEPTED,
-        event(MERGED_AT, "merge_queue", "merged", "merged"),
-      ];
+      item.timeline = [...IMPLEMENTED, ACCEPTED, event(MERGED_AT, "delivery", "merged", "merged")];
       item.pr = {
         ...item.pr,
         state: "merged",
@@ -202,13 +200,13 @@ function mutate(full: FullStatus, scenario: Scenario): FixtureItem {
       break;
     case "paused":
     case "stopped":
-      item.state = scenario === "paused" ? "running" : "stopped";
+      Object.assign(item, shown(scenario === "paused" ? "resume" : "cancelled"));
       item.timeline =
         scenario === "paused"
           ? IMPLEMENTED.slice(0, 1)
           : [
               ...IMPLEMENTED.slice(0, 1),
-              event("2026-10-09T21:38:12.000Z", "running", "stopped", "stopped"),
+              event("2026-10-09T21:38:12.000Z", "agent", "cancelled", "stopped"),
             ];
       if (scenario === "paused")
         item.doing = { kind: "paused", runners: [], since: "2026-10-09T21:38:10.000Z" };

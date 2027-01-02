@@ -1,4 +1,4 @@
-import { isTerminalWorkItemState } from "../core";
+import { isOver } from "../core";
 import {
   auditWorkspaceAccessSteps,
   getWorkItemSteps,
@@ -80,8 +80,7 @@ export function* archiveWorkSteps(q: Q, input: ArchiveWorkInput): Steps<ArchiveW
   if (!isNativeWorkItem(item)) return refuse(409, "Only work started in Paws can be archived.");
   if ((item.archivedAt !== null) === input.archived) return { ok: true, item };
   if (item.version !== input.version) return refuseStale();
-  if (!isTerminalWorkItemState(item.state))
-    return refuse(409, "Only finished work can be archived.");
+  if (!isOver(item)) return refuse(409, "Only finished work can be archived.");
   if (yield* itemHasOpenDecisionsSteps(q, item.id))
     return refuse(409, "Answer this work's waiting decision before archiving it.");
   if (yield* itemInUnfinishedGroupSteps(q, item.id))

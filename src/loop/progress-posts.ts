@@ -1,3 +1,4 @@
+import { isAt } from "../core";
 import {
   recordSessionActivitySteps,
   getWorkItemSteps,
@@ -128,7 +129,7 @@ export function* postSteps(
   const key = yield* deferredSteps(q, postKey);
   if (!(yield* state.jobCurrentSteps(q, item.id))) return;
   const current = yield* getWorkItemSteps(q, item.id);
-  if (current === null || current.state === "cancelled") return;
+  if (current === null || isAt(current, "cancelled")) return;
   const sessionId = current.sessionId;
   if (sessionId === null || body.trim() === "") return;
   if (
@@ -159,10 +160,7 @@ export function* canReportProgressSteps(
   if (!(yield* state.jobCurrentSteps(q, itemId))) return false;
   const item = yield* getWorkItemSteps(q, itemId);
   if (item === null || item.cancelRequested) return false;
-  if (
-    !["running", "verifying", "merge_queue"].includes(item.state) &&
-    !(whileQueued && item.state === "queued")
-  )
+  if (!isAt(item, "agent", "closeout", "delivery") && !(whileQueued && isAt(item, "slot")))
     return false;
   const sessionId = item.sessionId;
   return (

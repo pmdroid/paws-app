@@ -2,7 +2,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { networkFor } from "../network";
 import { manageHelpers } from "../helper-models";
-import { repositoryIdOf } from "../core";
+import { repositoryIdOf, saidOf } from "../core";
 import type { IssueIntake } from "../issue-intake";
 import {
   handleIssueSourceRequest,
@@ -1312,7 +1312,11 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
     const report = await secrets.store.run((q) =>
       itemDriversSteps(q, Date.now(), { workspaceId, codeHostMissing: !secrets.codeHost }),
     );
-    return send(stuckWorkContract, 200, report);
+    const items = report.items.map(({ at, state, ...item }) => ({
+      ...item,
+      ...saidOf({ state, at }),
+    }));
+    return send(stuckWorkContract, 200, { ...report, items });
   }
   if (path === ALERTS_PATH && secrets.store) {
     if (request.method !== "GET") return send(alertsContract, 405, { error: "Method not allowed" });

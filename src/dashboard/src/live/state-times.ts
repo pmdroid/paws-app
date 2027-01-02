@@ -1,38 +1,36 @@
-import type { WorkItemEventRow } from "../../../db";
-import { isTerminalWorkItemState, type WorkItemState } from "../../../core";
+import { isOverAt, type Where } from "../../../core";
 import type { StatusMergedTimes, StatusStateTime, StatusStateTimes } from "../contract";
 
-type Change = Pick<WorkItemEventRow, "at" | "fromState" | "toState">;
+type Move = Readonly<{ at: number; from: Where; to: Where }>;
 
 export interface StateTotals {
   start: number;
   end: number;
-  current: WorkItemState | null;
-  states: Map<WorkItemState, number>;
+  current: Where | null;
+  states: Map<Where, number>;
 }
 
 export function stateTotals(
   start: number,
-  changes: readonly Change[],
-  current: WorkItemState,
+  moves: readonly Move[],
+  current: Where,
   now: number,
 ): StateTotals {
-  const states = new Map<WorkItemState, number>();
-  const add = (state: WorkItemState, ms: number) =>
-    states.set(state, (states.get(state) ?? 0) + ms);
-  let state = changes[0]?.fromState ?? current;
+  const states = new Map<Where, number>();
+  const add = (where: Where, ms: number) => states.set(where, (states.get(where) ?? 0) + ms);
+  let where = moves[0]?.from ?? current;
   let cursor = start;
-  for (const change of changes) {
-    if (change.at > cursor) {
-      add(state, change.at - cursor);
-      cursor = change.at;
+  for (const { at, to } of moves) {
+    if (at > cursor) {
+      add(where, at - cursor);
+      cursor = at;
     }
-    state = change.toState;
+    where = to;
   }
-  if (isTerminalWorkItemState(state)) return { start, end: cursor, current: null, states };
+  if (isOverAt(where)) return { start, end: cursor, current: null, states };
   const end = Math.max(cursor, now);
-  add(state, end - cursor);
-  return { start, end, current: state, states };
+  add(where, end - cursor);
+  return { start, end, current: where, states };
 }
 
 export function toStateTimes(totals: StateTotals): StatusStateTimes {
@@ -56,7 +54,7 @@ export function mergedTimes(
   const median =
     ages.length % 2 === 1 ? ages[middle]! : Math.round((ages[middle - 1]! + ages[middle]!) / 2);
   const p90 = ages[Math.ceil(ages.length * 0.9) - 1]!;
-  const sums = new Map<string, number>();
+  const sums = new Map<Where, number>();
   for (const totals of merged)
     for (const [state, ms] of totals.states) sums.set(state, (sums.get(state) ?? 0) + ms);
   const states: StatusStateTime[] = [...sums]

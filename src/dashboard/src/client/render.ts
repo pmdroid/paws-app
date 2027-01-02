@@ -1,3 +1,5 @@
+import { isAt } from "../work-place";
+import { OVER, type Where } from "../../../core";
 import { ChevronDown } from "lucide-react";
 import { issueIcon } from "./issue-icons";
 import { runMilestones } from "./run-summary";
@@ -26,10 +28,9 @@ import {
 } from "./render-model";
 export type { RenderModel } from "./render-model";
 import { SETTINGS_PAGES, renderSettingsPage, shownSettingsPage } from "./settings-pages";
-import { ITEM_STATES } from "../contract";
+import type { Mark } from "./ui/design";
 import type {
   IssueDetailResponse,
-  ItemState,
   IssueListItem,
   IssueListResponse,
   Means,
@@ -430,16 +431,14 @@ function issuePage(
     rememberSessionMessageTarget(snapshot.session.messageItemId, { sessionId: itemSession });
   const { status } = item;
   const splitParked =
-    snapshot.split !== undefined &&
-    splitFamily(snapshot.split) &&
-    (item.state === "completed" || item.state === "merged");
+    snapshot.split !== undefined && splitFamily(snapshot.split) && isAt(item, "finished", "merged");
   const earlier = snapshot.earlierSessions;
   // Why: A queued retry still owns its previous evidence, but its previous run is not the current conversation.
   const recorded = itemRun(snapshot, item, earlier);
-  const run = item.state === "queued" ? undefined : recorded;
+  const run = isAt(item, "slot") ? undefined : recorded;
   const verdict = attemptVerdict(snapshot, item, run);
   const vmSetup = issueVmSetupView({
-    state: item.state,
+    ...item,
     issueVm: snapshot.issueVm,
     attempts: snapshot.issueVmAttempts ?? [],
     run,
@@ -491,8 +490,7 @@ function issuePage(
     : "";
   const looseSplit = splitQuestion ? "" : splitHtml;
   const openQuestion = asked[0];
-  const waitingReview =
-    item.state === "awaiting_input" && item.visualReviews?.at(-1)?.state === "waiting";
+  const waitingReview = isAt(item, "answer") && item.visualReviews?.at(-1)?.state === "waiting";
   const action = openQuestion?.linkAsk
     ? `#${LINK_ASK_ANCHORS[openQuestion.linkAsk.kind]}`
     : openQuestion && openQuestion === splitQuestion
@@ -505,8 +503,7 @@ function issuePage(
   const closeoutBlocked =
     verdict &&
     (verdict.decision === "blocked" || verdict.decision === "exhausted") &&
-    item.state !== "merged" &&
-    item.state !== "completed";
+    !isAt(item, "merged", "finished");
   const decision = asked.find(isCloseoutQuestion);
   const decisionHref = decision?.linkAsk
     ? `#${LINK_ASK_ANCHORS[decision.linkAsk.kind]}`
@@ -532,7 +529,7 @@ function issuePage(
     // Invariant: While the issue VM is set up, the VM view replaces agent work: no agent work shows before the VM's runner is online and the agent starts.
     const vmPage = vmSetup?.settingUp
       ? issueVmPageView({
-          state: item.state,
+          ...item,
           issueVm: snapshot.issueVm,
           attempts: snapshot.issueVmAttempts ?? [],
           run,
@@ -567,7 +564,7 @@ function issuePage(
       },
       open: (key, fallback) => sectionOpen(closeout, key, fallback),
     });
-    const settled = item.state === "merged" || item.state === "completed";
+    const settled = isAt(item, "merged", "finished");
     const splitInline = splitQuestion && splitHtml ? splitHtml : "";
     const asks = `${issueQuestions(
       item.id,
@@ -580,7 +577,7 @@ function issuePage(
       },
     )}${splitInline}${looseSplit}`;
     const steer =
-      !run && item.state === "queued" && !item.noControls && snapshot.session?.messageItemId
+      !run && isAt(item, "slot") && !item.noControls && snapshot.session?.messageItemId
         ? {
             itemId: snapshot.session.messageItemId,
             prompt: "Add instructions",
@@ -590,8 +587,8 @@ function issuePage(
         : steerFor({
             inline: true,
             paused: item.doing?.kind === "paused" || run?.state === "paused",
-            failed: item.state === "needs_human" || verdict?.decision === "rejected",
-            item: item.state,
+            failed: isAt(item, "retry") || verdict?.decision === "rejected",
+            item,
             run: run?.state,
             messageItemId: snapshot.session?.messageItemId,
             conflict: fixes === "conflict",
@@ -769,7 +766,7 @@ function issuePage(
           : `${subIssueSections(snapshot)}${mcpStartRequestSlot(item)}${outcome}${hostDiskFullNotice(item)}
         ${untrustedFeedbackSection(snapshot.untrustedFeedback, snapshot.generatedAt)}
         <div id="issue-visual-review">${visualReviewSection(snapshot, item, engineUrl, run?.itemId)}</div>
-        ${!titleLink || item.state === "merged" || item.state === "completed" || (snapshot.followUps?.length ?? 0) ? resultsSection(snapshot, item, { pull: !outcome && !queued }) : ""}
+        ${!titleLink || isAt(item, "merged", "finished") || (snapshot.followUps?.length ?? 0) ? resultsSection(snapshot, item, { pull: !outcome && !queued }) : ""}
         ${localChangeSlot(snapshot, item)}${steer ? "" : session}${renderIssueRelations(item.id, item.relations)}`,
       rail: issueRail(snapshot, {
         run,
@@ -847,7 +844,7 @@ function issuePage(
 
 // Why: Only finished work without a pull request can have a change of a folder of this computer.
 function localChangeSlot(snapshot: IssueDetailResponse, item: StatusItem): string {
-  if (!snapshot.session?.pawsOnly || !snapshot.costItemId || item.state !== "completed" || item.pr)
+  if (!snapshot.session?.pawsOnly || !snapshot.costItemId || !isAt(item, "finished") || item.pr)
     return "";
   return `<div id="issue-local-change" data-item="${esc(snapshot.costItemId)}" hidden></div>`;
 }
@@ -1175,7 +1172,7 @@ export function timelineGroups(entries: readonly StatusItemEvent[]): StatusItemE
 
 const plainWords = (value: string) => esc(value.replaceAll("_", " "));
 
-function timelineMove(event: string, to: string, extra = ""): string {
+function timelineMove(event: string, to: Where, extra = ""): string {
   return `<p class="timeline-move font-mono text-xs">${plainWords(event)} <span class="text-muted-foreground"><span aria-hidden="true">→</span><span class="sr-only">to</span> ${esc(stateTitle(to))}</span>${extra}</p>`;
 }
 
@@ -1183,11 +1180,11 @@ function timelineTime(at: string): string {
   return `<time datetime="${esc(at)}" title="${esc(at)}">${esc(clock24(at))}</time>`;
 }
 
-function timelineDot(to: string): string {
+function timelineDot(to: Where): string {
   return `<span class="timeline-dot" data-state="${esc(to)}" aria-hidden="true"></span>`;
 }
 
-function timelineEntry(kind: string, to: string, move: string, meta: string[]): string {
+function timelineEntry(kind: string, to: Where, move: string, meta: string[]): string {
   return `<li data-kind="${esc(kind)}">${timelineDot(to)}<div class="timeline-body">${move}<p class="timeline-meta mono muted text-muted-foreground">${meta.filter(Boolean).join(" · ")}</p></div></li>`;
 }
 
@@ -1234,11 +1231,17 @@ function itemTimelineEntry(entry: StatusItemEvent): string {
   ]);
 }
 
-function timelineState(state: string): ItemState {
-  return ITEM_STATES.find((value) => value === state) ?? "stopped";
-}
-
-const HISTORY_ENDS = new Set(["merged", "completed", "failed", "cancelled", "manual"]);
+const HISTORY_MARKS: Partial<Record<Where, Mark>> = {
+  start: "planning",
+  slot: "queued",
+  agent: "running",
+  closeout: "verifying",
+  answer: "awaiting_input",
+  delivery: "merge_queue",
+  merged: "merged",
+  finished: "completed",
+};
+const HISTORY_ENDS: readonly Where[] = [...OVER, "retry"];
 
 function historyEvents(item: StatusItem, run: StatusRun | undefined): [string, string][] {
   const timeline = (item.timeline ?? []).filter((entry) => entry.kind !== "ci_rerun");
@@ -1251,7 +1254,7 @@ function historyEvents(item: StatusItem, run: StatusRun | undefined): [string, s
     const reason = RESTART_REASON_LABELS[entry.reason ?? ""] ?? plainWords(entry.reason ?? "");
     if (
       entry.event === "closeout_accepted" ||
-      (entry.from === "verifying" && (entry.event === "restart" || entry.kind === "ask"))
+      (entry.from === "closeout" && (entry.event === "restart" || entry.kind === "ask"))
     ) {
       round += 1;
       const outcome =
@@ -1261,13 +1264,13 @@ function historyEvents(item: StatusItem, run: StatusRun | undefined): [string, s
             ? `sent back for ${reason || "a restart"}`
             : "asked a person";
       events.push([entry.at, `Closeout round ${round}: ${outcome}`]);
-    } else if (entry.event === "restart" && entry.from !== "awaiting_input") {
+    } else if (entry.event === "restart" && entry.from !== "answer") {
       events.push([entry.at, `Sent back to the agent for ${reason || "a restart"}`]);
     }
     if (entry.kind === "ask") {
       const answer = timeline
         .slice(at + 1)
-        .find((next) => next.from === "awaiting_input" && next.kind !== "ask");
+        .find((next) => next.from === "answer" && next.kind !== "ask");
       events.push([
         entry.at,
         `Asked: ${plainWords(entry.reason ?? "a question")} · ${answer ? `answered ${clock24(answer.at)}` : "waiting"}`,
@@ -1280,7 +1283,7 @@ function historyEvents(item: StatusItem, run: StatusRun | undefined): [string, s
         `Opened pull request #${item.pr.number}`,
       ]);
     }
-    if (HISTORY_ENDS.has(entry.to)) events.push([entry.at, stateTitle(entry.to)]);
+    if (HISTORY_ENDS.includes(entry.to)) events.push([entry.at, stateTitle(entry.to)]);
   });
   // Why: Derive rounds and answers chronologically. A pull request can have its own timestamp.
   return events.sort(([a], [b]) => Date.parse(a) - Date.parse(b)).reverse();
@@ -1332,7 +1335,7 @@ function historySection(
     ? `<div class="issue-lines history-list" role="list">${events
         .map(([at, label]) =>
           detailLine(
-            `${timelineTime(at)}${detailGlyph(timelineState(item.timeline?.find((event) => event.at === at)?.to ?? "running"))}<span>${label}</span><span class="issue-line-end">${esc(ago(at, snapshot.generatedAt))}</span>`,
+            `${timelineTime(at)}${detailGlyph(HISTORY_MARKS[item.timeline?.find((event) => event.at === at)?.to ?? "agent"] ?? "stopped")}<span>${label}</span><span class="issue-line-end">${esc(ago(at, snapshot.generatedAt))}</span>`,
             ' role="listitem"',
           ),
         )
@@ -1411,13 +1414,13 @@ function inRun(run: StatusRun, id: string): boolean {
 }
 
 function mcpStartRequestSlot(item: StatusItem): string {
-  return item.state === "planning" && item.workItemId
+  return isAt(item, "start") && item.workItemId
     ? `<div id="mcp-start-request" data-work-item="${esc(item.workItemId)}" hidden></div>`
     : "";
 }
 
 function executionControls(item: StatusItem): string {
-  return `<div id="execution-controls" data-starting="${item.state === "queued"}" data-item="${esc(item.id)}"${item.workItemId === undefined ? "" : ` data-work-item="${esc(item.workItemId)}"`}${item.version === undefined ? "" : ` data-version="${item.version}"`}${item.noControls ? ' data-no-controls=""' : ""} hidden></div>`;
+  return `<div id="execution-controls" data-starting="${isAt(item, "slot")}" data-item="${esc(item.id)}"${item.workItemId === undefined ? "" : ` data-work-item="${esc(item.workItemId)}"`}${item.version === undefined ? "" : ` data-version="${item.version}"`}${item.noControls ? ' data-no-controls=""' : ""} hidden></div>`;
 }
 
 function usagePauseSection(item: StatusItem, run: StatusRun, pause: StatusUsagePause): string {

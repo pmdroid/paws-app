@@ -1,4 +1,4 @@
-import { repositoryIdOf, WAIT_QUESTION, WAIT_REASONS } from "../core";
+import { isAt, repositoryIdOf, WAIT_QUESTION, WAIT_REASONS } from "../core";
 import {
   type Q,
   type WorkItemRecord,
@@ -23,7 +23,7 @@ export function* askMergeDeadlineSteps(q: Q, item: WorkItemRecord, wait: WaitRec
     wait.atDeadline !== "ask" ||
     wait.deadlineAt === null ||
     wait.deadlineAt > now ||
-    item.state !== "merge_queue"
+    !isAt(item, "delivery")
   )
     return;
   const rule = WAIT_REASONS[wait.reason];

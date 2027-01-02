@@ -1,10 +1,12 @@
+import { isAtSql } from "./work-at";
 import { storedRow } from "./stored-row";
 import type { OutboxStatus, OutboxDelivery, OutboxAbout } from "./schema-pg";
-import { issueSourceRateLimitIn } from "../core";
+import { OVER, issueSourceRateLimitIn } from "../core";
 import { isSessionActivityKind, recordSessionActivitySteps } from "./session-activity";
 import type { MessageAbout } from "./session-activity";
 import { itemTrackerSessionSteps } from "./tracker-session";
 import {
+  not,
   and,
   asc,
   desc,
@@ -28,7 +30,6 @@ import {
   DEFAULT_LEASE_MS,
   errorSummary,
   retryBackoffMs,
-  TERMINAL_WORK_ITEM_STATES,
 } from "../core";
 import { afterCommit, type Db, type Q, type Steps } from "./db";
 import { jsonField } from "./json-text";
@@ -1383,7 +1384,7 @@ export function* pruneStaleOutboxSteps(q: Q, cutoff: number, limit: number): Ste
               and(
                 eq(outbox.target, "linear"),
                 eq(linearSession.sessionId, outbox.orderingKey),
-                notInArray(workItem.state, [...TERMINAL_WORK_ITEM_STATES]),
+                not(isAtSql(q, workItem, ...OVER)),
               ),
             ),
         ),

@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseSync, Visitor } from "oxc-parser";
-import { WAIT_REASONS, WORK_ITEM_STATES } from "../src/core";
+import { PLACES, WAIT_REASONS, WORK_ITEM_STATES } from "../src/core";
 import { SHIPPED_FLOW } from "../src/issue-flows";
 import listed from "./words-by-state.json";
 
@@ -20,11 +20,18 @@ const STEPS = Object.values(SHIPPED_FLOW.steps).flatMap(({ use }) => [
   use,
   use.slice("paws/".length),
 ]);
-const NAMES = new Set<string>([...WORK_ITEM_STATES, ...Object.keys(WAIT_REASONS), ...STEPS]);
+const NAMES = new Set<string>([
+  ...WORK_ITEM_STATES,
+  ...PLACES,
+  ...Object.keys(WAIT_REASONS),
+  ...STEPS,
+]);
 /* Why: A runner, a VM, a check, a plugin and a setting use these names too, so alone they say nothing about work. */
 const SHARED = new Set<string>([
   ...["running", "failed", "paused", "completed", "cancelled", "manual", "queued", "planning"],
   ...["recovering", "review", "project", "workspace", "plugin", "policy", "flow", "slot", "cap"],
+  ...["start", "agent", "interrupted", "delivery", "answer", "resume", "retry", "merged"],
+  ...["finished", "nowhere"],
   ...[
     "closeout",
     "merge",
@@ -38,7 +45,7 @@ const SHARED = new Set<string>([
   ],
 ]);
 const ABOUT_WORK =
-  /(?:^|[^a-z])(?:item|issue|work|record|wait|hold|held|phase|step)\w*(?:\.\w+)*$|^(?:state|reason|phase)$/i;
+  /(?:^|[^a-z])(?:item|issue|work|record|wait|hold|held|phase|step|where|place)\w*(?:\.\w+)*$|^(?:state|reason|phase|where|place|at)$/i;
 
 /* Invariant: A sentence, or a label with a capital. Class names and markup are neither. */
 function isText(value: string): boolean {
@@ -127,12 +134,13 @@ function textsByState(path: string, source: string): string[] {
         return byState(chosen.expression);
       case "CallExpression":
         return (
-          chosen.callee.property?.name === "includes" &&
-          chosen.callee.object.type === "ArrayExpression" &&
-          about(
-            chosen.callee.object.elements.map((name: Node) => name?.value),
-            chosen.arguments[0],
-          )
+          chosen.callee.name === "isAt" ||
+          (chosen.callee.property?.name === "includes" &&
+            chosen.callee.object.type === "ArrayExpression" &&
+            about(
+              chosen.callee.object.elements.map((name: Node) => name?.value),
+              chosen.arguments[0],
+            ))
         );
       default:
         return false;

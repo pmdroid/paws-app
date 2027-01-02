@@ -1,4 +1,4 @@
-import { JOB_KIND } from "../core";
+import { isAt, JOB_KIND } from "../core";
 import {
   applyWorkItemEventSteps,
   enqueueJobOnceSteps,
@@ -30,7 +30,7 @@ export async function closeOldVisualReviews(store: Db, now: number): Promise<voi
       );
       // Why: Work in any other state checks again by itself, and paused work does when someone resumes it.
       if (
-        item.state !== "awaiting_input" ||
+        !isAt(item, "answer") ||
         item.cancelRequested ||
         (yield* findOpenQuestionSteps(q, question.sessionId)) !== null
       )

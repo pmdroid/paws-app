@@ -1,3 +1,4 @@
+import { isAt } from "../core";
 import type { CodeHostDelivery } from "../plugins";
 import {
   getWorkItemRepositorySteps,
@@ -44,7 +45,7 @@ export function* resumeToolchainWaitsSteps(
   const resumed: string[] = [];
   for (const open of yield* listOpenQuestionsSteps(q)) {
     if (open.createdAt >= before || parseToolchainQuestion(open.body) === null) continue;
-    if ((yield* getWorkItemSteps(q, open.itemId))?.state !== "awaiting_input") continue;
+    if (!isAt(yield* getWorkItemSteps(q, open.itemId), "answer")) continue;
     const repository = yield* getWorkItemRepositorySteps(q, open.itemId);
     if (repository?.owner !== merge.owner || repository.repo !== merge.repo) continue;
     const answered = yield* answerSteps(

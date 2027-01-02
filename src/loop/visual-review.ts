@@ -4,7 +4,7 @@ import { askWithLinkSteps, linkAskAvailable } from "./link-ask";
 import { questionSession } from "./item-reads";
 import { randomUUID } from "node:crypto";
 import type { VisualReviewBinding } from "../evidence";
-import { inertMarkdown, JOB_KIND, type RecordedApproval } from "../core";
+import { isAt, inertMarkdown, JOB_KIND, type RecordedApproval } from "../core";
 import {
   setQuestionHandoffVersionSteps,
   type LinkAsk,
@@ -70,12 +70,12 @@ export function* cancelVisualReviewQuestionSteps(
 }
 
 function reviewable(item: WorkItemRecord | null): item is WorkItemRecord {
-  return item?.state === "verifying" && !item.cancelRequested;
+  return item !== null && isAt(item, "closeout") && !item.cancelRequested;
 }
 
 /* Why: An accepted change checks again when its base moves, and its approval ends with the old base. The new request must open from the merge queue too. */
 export function approvable(item: WorkItemRecord | null): item is WorkItemRecord {
-  return item?.state === "merge_queue" ? !item.cancelRequested : reviewable(item);
+  return item && isAt(item, "delivery") ? !item.cancelRequested : reviewable(item);
 }
 
 type AskForReview = {
@@ -250,7 +250,8 @@ export function* decideVisualReviewSteps(
     });
     const item = yield* getWorkItemSteps(q, review.itemId);
     if (
-      item?.state !== "awaiting_input" ||
+      !item ||
+      !isAt(item, "answer") ||
       (yield* findOpenQuestionSteps(q, question.sessionId)) !== null
     )
       return true;

@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { z } from "zod";
-import { isTerminalWorkItemState } from "../core";
+import { isOver } from "../core";
 import {
   getWorkItemSteps,
   listWorkItemEventRowsSteps,
@@ -66,11 +66,7 @@ export async function acceptSignal(
     const previous = JSON.parse((yield* readSettingSteps(q, seenKey)) ?? "null") as Seen | null;
     if (previous) {
       const item = yield* getWorkItemSteps(q, previous.itemId);
-      if (
-        now - previous.at < HOUR ||
-        (item && !isTerminalWorkItemState(item.state) && !item.archivedAt)
-      )
-        return "repeat";
+      if (now - previous.at < HOUR || (item && !isOver(item) && !item.archivedAt)) return "repeat";
       const last = (yield* listWorkItemEventRowsSteps(q, previous.itemId, 1))[0];
       const closed = item?.archivedAt ?? last?.at ?? previous.at;
       if (now - closed < DAY) return "cooldown";

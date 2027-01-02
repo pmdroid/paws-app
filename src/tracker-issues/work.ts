@@ -1,3 +1,4 @@
+import { isAt } from "../core";
 import {
   emitJobReady,
   endWorkIssueSteps,
@@ -97,7 +98,7 @@ export function workIssueJobHandler(options: {
       const item = yield* getWorkItemSteps(q, itemId, true);
       const start = yield* workStartSteps(q, itemId);
       if (!item || !start) return null;
-      if (item.state !== "proposed" || item.issue) return null;
+      if (!isAt(item, "start") || item.issue) return null;
       const row = yield* holdWorkIssueSteps(q, itemId, at, at + LOCK_MS);
       if (!row) return null;
       const actor = { workspaceId: row.workspaceId, userId: row.startedBy };

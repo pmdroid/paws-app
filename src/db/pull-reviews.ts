@@ -1,11 +1,12 @@
+import { isAtSql } from "./work-at";
 import { storedRow } from "./stored-row";
 import {
   pullReview as pullReviewTable,
   type PullReviewState,
   type PullReviewOutcome,
 } from "./schema-pg";
-import { and, asc, desc, eq, isNull, notInArray, sql } from "drizzle-orm";
-import { JOB_KIND } from "../core";
+import { not, and, asc, desc, eq, isNull, sql } from "drizzle-orm";
+import { OVER, JOB_KIND } from "../core";
 import { type Q, type Db } from "./db";
 import { emitJobReady, enqueueJobOnceSteps } from "./jobs";
 import {
@@ -211,7 +212,7 @@ export function* openItemIdsForRepositorySteps(q: Q, owner: string, repo: string
         and(
           sql`lower(${workItemRepository.owner}) = lower(${owner})`,
           sql`lower(${workItemRepository.repo}) = lower(${repo})`,
-          notInArray(workItem.state, ["cancelled", "merged", "completed", "failed", "manual"]),
+          not(isAtSql(q, workItem, ...OVER, "retry")),
         ),
       )
       .orderBy(desc(workItem.createdAt)),

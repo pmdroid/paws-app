@@ -1,3 +1,4 @@
+import { isAt } from "../work-place";
 import { mobileDetails } from "./issue-details";
 import type { IssueDetailResponse, StatusAgentCheck, WorkStatus } from "../contract";
 import { ChevronDown, FileText, X } from "lucide-react";
@@ -16,7 +17,7 @@ const SECTIONS = {
 export type IssueTab = keyof typeof SECTIONS;
 
 export function activeMergeRepair({ issue, statusParts }: IssueDetailResponse) {
-  if (issue.state !== "running") return null;
+  if (!isAt(issue, "agent", "interrupted")) return null;
   const cause = statusParts.rounds.findLast((round) => round.outcome === null)?.cause;
   return cause === "ci" || cause === "conflict" ? cause : null;
 }
@@ -27,29 +28,24 @@ export function phaseTab(data?: IssueDetailResponse | null): IssueTab {
   const run = data.runs.find(
     (r) => r.id === item.runId || (item.runId && r.attempts?.includes(item.runId)),
   );
-  if (item.state === "completed" || item.state === "merged")
-    return data.evidence.length ? "artifacts" : "issue";
-  if (item.state === "stopped") return "history";
+  if (isAt(item, "finished", "merged")) return data.evidence.length ? "artifacts" : "issue";
+  if (isAt(item, "resume", "cancelled")) return "history";
   if (
-    item.state === "awaiting_input" ||
+    isAt(item, "answer") ||
     data.questions.some((q) => q.itemId === item.id && (q.answerable || q.linkAsk)) ||
     item.doing?.kind === "paused" ||
     run?.usagePause ||
     run?.state === "paused"
   )
     return "issue";
-  if (item.state === "queued" || item.doing?.kind === "vm" || item.doing?.phase === "preparing")
+  if (isAt(item, "slot") || item.doing?.kind === "vm" || item.doing?.phase === "preparing")
     return "issue";
-  if (
-    item.state === "verifying" ||
-    item.state === "merge_queue" ||
-    data.agentChecks?.some((c) => c.state === "running")
-  )
+  if (isAt(item, "closeout", "delivery") || data.agentChecks?.some((c) => c.state === "running"))
     return "checks";
   if (activeMergeRepair(data)) return "issue";
-  if (item.state === "running" || item.state === "planning") return run ? "transcript" : "issue";
+  if (isAt(item, "agent", "interrupted", "start")) return run ? "transcript" : "issue";
   if (
-    item.state === "needs_human" &&
+    isAt(item, "retry") &&
     (data.agentChecks?.some((c) => c.state === "failed") ||
       data.verdicts.some(
         (v) =>

@@ -1,3 +1,5 @@
+import { isAt, type Work } from "./states";
+
 type QuestionOwner = {
   itemId: string;
   sessionId: string;
@@ -16,13 +18,14 @@ export class StaleQuestionOwner extends Error {
 
 export function assertQuestionOwner(
   owner: QuestionOwner,
-  item: {
-    sessionId: string;
-    currentRunId: string | null;
-    version: number;
-    cancelRequested: boolean;
-    state: string;
-  } | null,
+  item:
+    | (Work & {
+        sessionId: string;
+        currentRunId: string | null;
+        version: number;
+        cancelRequested: boolean;
+      })
+    | null,
   pending = false,
 ): asserts item {
   if (!item) throw new StaleQuestionOwner(owner, "item");
@@ -32,5 +35,5 @@ export function assertQuestionOwner(
   if (owner.sessionId !== item.sessionId) throw new StaleQuestionOwner(owner, "session");
   if (owner.version !== undefined && owner.version !== item.version)
     throw new StaleQuestionOwner(owner, "version", item.version);
-  if (pending && item.state !== "verifying") throw new StaleQuestionOwner(owner, "pending");
+  if (pending && !isAt(item, "closeout")) throw new StaleQuestionOwner(owner, "pending");
 }

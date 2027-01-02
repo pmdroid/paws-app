@@ -1,7 +1,6 @@
-import { WORK_ITEM_STATES } from "../../../core";
 import { dashboardPath } from "../../../dashboard-links";
 import {
-  listWorkItemsByStatesSteps,
+  listWorkItemsAtSteps,
   type Db,
   type Q,
   type Steps,
@@ -120,7 +119,7 @@ export function* runStatusSteps(
     Plugins,
 ): Steps<(WorkStatus & WorkStatusParts) | null> {
   const { viewer, sessionIds, seen, ...plugins } = person;
-  const visible = yield* listWorkItemsByStatesSteps(q, WORK_ITEM_STATES, {
+  const visible = yield* listWorkItemsAtSteps(q, "all", {
     ...{ sessionKeys: sessionIds, unreadable: "skip" },
   });
   const reads: StatusReads = {

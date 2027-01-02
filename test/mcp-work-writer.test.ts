@@ -158,7 +158,7 @@ test("the work shows to the MCP reader with no Linear app", async () => {
       workItemId: expect.any(String),
       id: added.id,
       title: work.title,
-      state: "planning",
+      ...{ state: "waiting", reason: "start", step: null },
       project: null,
       blockers: [],
       status: expect.objectContaining({ means: "not_started" }),

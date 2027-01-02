@@ -5,6 +5,7 @@ import {
   contextTotal,
   workspaceContext,
 } from "./workspace-context";
+import { isAt, type StatusPlace } from "../work-place";
 import { esc } from "./format";
 import { routeHref } from "./route";
 import { codeHostMissingRow } from "./plugin-requests";
@@ -21,11 +22,10 @@ import { settingsRow, settingsSection } from "./ui/design-markup";
 type Point = { at: number; count: number; max: number; gauge: number | null; p95: number | null };
 type Series = { name: string; labels: Record<string, string>; points: Point[] };
 type StageKey = "queued" | "running" | "verifying" | "awaitingInput" | "mergeQueue";
-type StageItem = {
+type StageItem = Partial<StatusPlace> & {
   itemId: string;
   identifier: string | null;
   title: string | null;
-  state?: string;
   stagesMs: Record<StageKey, number>;
 };
 type Check = {
@@ -735,7 +735,7 @@ export function renderPerformance(view: View): string {
   const host = hostRows(data, stepMs, missing);
   const calls = callRows(data, stepMs, missing);
   const codeHost = codeHostLabel();
-  const merged = data.items.filter((item) => item.state === "merged");
+  const merged = data.items.filter((item) => isAt(item, "merged"));
   const mergeMs = median(merged.map((item) => sum(Object.values(item.stagesMs))));
   const repositories = view.repository ? [] : (data.repositories ?? []);
   if (mergeMs === null) missing.push("merged issues");

@@ -275,9 +275,9 @@ test("a failed preflight takes no slot and does not prevent waiting notification
       atDeadline: "ask",
     });
     expect(wait?.line).not.toContain("broken preflight");
-    await sweepLiveness(db, deadline - 1, { pickup: ["queued"] });
+    await sweepLiveness(db, deadline - 1, { pickup: ["slot"] });
     expect((await read())?.questionId).toBeNull();
-    await sweepLiveness(db, deadline, { pickup: ["queued"] });
+    await sweepLiveness(db, deadline, { pickup: ["slot"] });
     expect((await read())?.questionId).toBeString();
     expect((await getWorkItem(db, "bad"))?.state).toBe("queued");
     expect(

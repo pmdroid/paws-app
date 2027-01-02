@@ -1,3 +1,4 @@
+import { isAtSql } from "./work-at";
 import { and, asc, eq, isNotNull, isNull, or } from "drizzle-orm";
 import { JOB_KIND } from "../core";
 import type { Q, Steps } from "./db";
@@ -160,7 +161,7 @@ export function* madeIssueWorkSteps(
         and(
           eq(workIssue.workspaceId, workspaceId),
           eq(workIssue.instance, issue.instance),
-          eq(workItem.state, "proposed"),
+          isAtSql(q, workItem, "start"),
           isNull(workItem.issueExternalId),
           or(
             eq(workIssue.issueExternalId, issue.externalId),

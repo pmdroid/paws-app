@@ -3,16 +3,10 @@ import assert from "node:assert/strict";
 import { eq } from "drizzle-orm";
 import { mkdirSync, realpathSync, writeFileSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
-import { systemClock, WORK_ITEM_STATES } from "../../src/core";
+import { systemClock } from "../../src/core";
 import { useGitReader } from "../../src/closeout-spec";
 import type { AgentProfiles } from "../../src/config";
-import {
-  JobLoop,
-  OutboxDispatcher,
-  listJobs,
-  listWorkItemsByStates,
-  submitCommand,
-} from "../../src/db";
+import { JobLoop, OutboxDispatcher, listJobs, listWorkItemsAt, submitCommand } from "../../src/db";
 import { createFakeGitHub, type GitHubClient } from "../../packages/plugin-github/src/github";
 import { startPaws } from "../../src/index";
 import type { AgentLaunch } from "../../src/loop";
@@ -227,7 +221,7 @@ async function scenario(
   let interrupted = false;
   const interrupt = async () => {
     interrupted = true;
-    for (const item of await listWorkItemsByStates(db, WORK_ITEM_STATES)) {
+    for (const item of await listWorkItemsAt(db, "all")) {
       if (["merged", "cancelled", "failed"].includes(item.state)) continue;
       await submitCommand(db, orchestrator.bus, {
         type: "stop",
@@ -275,7 +269,7 @@ async function scenario(
       if (stopped) return;
       if (!answered && (await askedQuestions(db)).length > 0) {
         answered = true;
-        parked = (await listWorkItemsByStates(db, WORK_ITEM_STATES)).map((item) => item.state);
+        parked = (await listWorkItemsAt(db, "all")).map((item) => item.state);
         const parkedQuestions = await (await fetch(`${origin}/api/questions`)).json();
         save(`${name}-parked.json`, parkedQuestions);
         const parsed = parseQuestionListResponse(parkedQuestions);
@@ -296,14 +290,11 @@ async function scenario(
   })();
   try {
     const deadline = Date.now() + 60_000;
-    while (
-      (await listWorkItemsByStates(db, WORK_ITEM_STATES)).length === 0 &&
-      Date.now() < deadline
-    )
+    while ((await listWorkItemsAt(db, "all")).length === 0 && Date.now() < deadline)
       await Bun.sleep(20);
     while (Date.now() < deadline) {
       if (interrupted) break;
-      const items = await listWorkItemsByStates(db, WORK_ITEM_STATES);
+      const items = await listWorkItemsAt(db, "all");
       if (
         items.some((item) => ["failed"].includes(item.state)) ||
         (name !== "happy" && items.some((item) => item.state === "awaiting_input") && answered) ||
@@ -317,7 +308,7 @@ async function scenario(
     await answerer;
     const issues = await (await fetch(`${origin}/api/issues`)).json();
     assert(parseIssueListResponse(issues).ok);
-    const states = (await listWorkItemsByStates(db, WORK_ITEM_STATES)).map((item) => item.state);
+    const states = (await listWorkItemsAt(db, "all")).map((item) => item.state);
     const finalHead = await git("--git-dir", bare, "rev-parse", "main");
     const finalContent = await git("--git-dir", bare, "show", "main:result.txt").catch(() => null);
     const result = {

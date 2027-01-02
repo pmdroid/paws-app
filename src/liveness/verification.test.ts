@@ -36,7 +36,7 @@ async function setup() {
   await saveCheckpoint(db, id, { phase: "verifying", baseSha: "base", wipCommit: "head" });
   const item = (await getWorkItem(db, id))!;
   const question = () => db.run((q) => openQuestionRowSteps(q, id));
-  const sweep = () => sweepLiveness(db, clock.now(), { pickup: ["verifying"] });
+  const sweep = () => sweepLiveness(db, clock.now(), { pickup: ["closeout"] });
   const wait = (reason: Parameters<typeof closeoutWaitSteps>[2]) =>
     db.transaction((q) => closeoutWaitSteps(q, id, reason, clock.now()));
   return { db, clock, id, item, question, sweep, wait };
@@ -220,7 +220,7 @@ test("a GitHub wait can ask even when reading repository limits would fail", asy
   const saved = await wait({ reason: "github_unavailable" });
   clock.advance(60 * minute);
   await sweepLiveness(db, clock.now(), {
-    pickup: ["verifying"],
+    pickup: ["closeout"],
     closeout: {
       cancel: async () => {},
       journal: () => {},

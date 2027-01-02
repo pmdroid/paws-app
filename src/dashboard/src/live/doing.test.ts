@@ -227,7 +227,7 @@ describe("what an item does now", () => {
     await work(db, await running(db, "resuming"), "agentbox", false, now);
     await saveItemHolds(db, [{ itemId: "resuming", reason: "slot", blockers: [] }]);
     const shown = await item(db, "resuming", now);
-    expect(shown.state).toBe("running");
+    expect(shown).toMatchObject({ state: "open", step: "implement" });
     expect(shown.doing).toMatchObject({ kind: "slot", runners: [] });
     const agentbox = (await listRunnerOverview(db, "workspace", now)).find(
       (r) => r.id === "agentbox",
@@ -279,7 +279,7 @@ const vmFacts = {
 };
 const vmHold = { itemId: "item", reason: "slot" as const, blockers: ["Waiting for a free runner"] };
 const vmInput = {
-  state: "queued",
+  where: "slot" as const,
   facts: vmFacts,
   hold: vmHold,
   question: null,

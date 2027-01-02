@@ -1,14 +1,14 @@
 import { pickUpWork } from "./pickup";
 import { describe, expect, test } from "bun:test";
-import { holdsExecution, holdsSlot, JOB_KIND, lifeOf, type WorkItemState } from "../src/core";
+import { holdsSlot, isOpen, JOB_KIND } from "../src/core";
 import { eq } from "drizzle-orm";
 import {
   listJobs,
+  listWorkItemsAtSteps,
   pgSchema,
   setJournalSink,
   stepLifeSteps,
   stepLives,
-  waitsForTurn,
   type Job,
 } from "../src/db";
 import {
@@ -198,19 +198,17 @@ async function stepsAgree(w: World, settled: boolean): Promise<void> {
   // Why: The process that still works renews its leases, and settling only moves the clock.
   await w.renewJobLeases();
   const lives = await w.db.run((q) => stepLifeSteps(q, FIXTURES, w.now));
-  const rows = await w.db.orm
-    .select({ id: pgSchema.workItem.id, state: pgSchema.workItem.state })
-    .from(pgSchema.workItem);
-  const said = rows.map(({ id, state }) => {
-    const life = lives.get(id)!;
+  const rows = await w.db.run((q) => listWorkItemsAtSteps(q, "all"));
+  const said = rows.map((item) => {
+    const life = lives.get(item.id)!;
     const running = life.state === "running" ? life.step : null;
     const none = { liveRun: false, liveJob: false };
-    const facts = { life: lifeOf(state as WorkItemState), running, ...none };
     return {
-      id,
-      lives: !settled || facts.life !== "open" || running === null || stepLives(life),
-      slot: holdsSlot({ ...facts, waitsForTurn: waitsForTurn(life) }),
-      expected: holdsExecution({ state: state as WorkItemState, ...none }),
+      id: item.id,
+      lives: !settled || !isOpen(item) || running === null || stepLives(life),
+      slot: holdsSlot({ ...item, ...none }),
+      // Why: The words before the steps said where the work is.
+      expected: ["running", "recovering", "verifying"].includes(item.state),
     };
   });
   expect(said).toEqual(said.map((row) => ({ ...row, lives: true, slot: row.expected })));

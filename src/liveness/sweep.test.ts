@@ -65,10 +65,10 @@ test("a missing driver is reported until pickup is enabled for that state", asyn
   const { db } = await setup();
   const first = await sweepLiveness(db, NOW);
   expect(first.counts.none).toBe(1);
-  await sweepLiveness(db, NOW + WAIT_INTERVAL, { pickup: ["verifying"] });
+  await sweepLiveness(db, NOW + WAIT_INTERVAL, { pickup: ["closeout"] });
   expect(await listJobs(db)).toEqual([]);
-  await sweepLiveness(db, NOW + 2 * WAIT_INTERVAL, { pickup: ["queued"] });
-  await sweepLiveness(db, NOW + 2 * WAIT_INTERVAL, { pickup: ["queued"] });
+  await sweepLiveness(db, NOW + 2 * WAIT_INTERVAL, { pickup: ["slot"] });
+  await sweepLiveness(db, NOW + 2 * WAIT_INTERVAL, { pickup: ["slot"] });
   expect(await listJobs(db)).toMatchObject([
     { queue: JOB_KIND.schedulerTick, runAt: NOW + 2 * WAIT_INTERVAL },
   ]);
@@ -112,9 +112,9 @@ test("look_at does not wake healthy work early and display clocks do not mask mi
   await db.transaction((q) =>
     recordWaitSteps(q, { itemId: "a", reason: "capacity", lookAt: NOW + 100 }, NOW),
   );
-  expect((await sweepLiveness(db, NOW + 99, { pickup: ["queued"] })).counts.wait).toBe(1);
+  expect((await sweepLiveness(db, NOW + 99, { pickup: ["slot"] })).counts.wait).toBe(1);
   expect(await listJobs(db)).toEqual([]);
-  await sweepLiveness(db, NOW + 100, { pickup: ["queued"] });
+  await sweepLiveness(db, NOW + 100, { pickup: ["slot"] });
   expect(await listJobs(db)).toMatchObject([{ queue: JOB_KIND.schedulerTick }]);
 });
 

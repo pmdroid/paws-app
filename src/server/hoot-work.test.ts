@@ -195,13 +195,15 @@ test("with no tracker connected, a linked member starts Paws work through Hoot a
   const start = () => handle(service(HOOT_WORK_PATH, work(), grant!));
   const [started, duplicate] = await Promise.all([start(), start()]);
   expect(started.status).toBe(200);
-  const body = (await started.json()) as Record<string, string>;
+  const body = (await started.json()) as Record<string, string | null>;
   expect(duplicate.status).toBe(200);
   expect(await duplicate.json()).toEqual(body);
   expect(body).toEqual({
     item_id: expect.stringMatching(/^[0-9A-Z]{26}$/),
     key: expect.any(String),
-    status: "queued",
+    status: "open",
+    reason: null,
+    step: "implement",
     url: `${origin}/dashboard/issues/${body.item_id}`,
   });
 

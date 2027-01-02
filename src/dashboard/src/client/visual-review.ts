@@ -1,11 +1,12 @@
+import { isAt } from "../work-place";
 import type {
-  ItemState,
   StatusItem,
   StatusQuestion,
   StatusEvidence,
   StatusVisualReview,
   StatusVisualReviewCarry,
 } from "../contract";
+import type { Mark } from "./ui/design";
 import { ago, esc, linkButtons, safeHref } from "./format";
 import { evidenceFileUrl, evidencePageHref, evidenceVersions, thumbnailMedia } from "./evidence";
 import { linkAskDraft, linkAskMessage, linkAskPending, rememberLinkAskTarget } from "./link-ask";
@@ -18,7 +19,7 @@ type ReviewFiles = {
 };
 type ReviewSource = ReviewFiles & { questions: readonly StatusQuestion[] };
 
-const STATE_GLYPH: Record<StatusVisualReview["state"], [ItemState, string]> = {
+const STATE_GLYPH: Record<StatusVisualReview["state"], [Mark, string]> = {
   waiting: ["awaiting_input", "Waiting"],
   accepted: ["merged", "Accepted"],
   changes_requested: ["needs_human", "Changes requested"],
@@ -49,7 +50,7 @@ function carriedFrom(review: StatusVisualReview) {
 
 export function waitingVisualReview(item: StatusItem | undefined): StatusVisualReview | undefined {
   const review = item?.visualReviews?.at(-1);
-  return review?.state === "waiting" && item?.state === "awaiting_input" ? review : undefined;
+  return review?.state === "waiting" && isAt(item, "answer") ? review : undefined;
 }
 
 export function visualReviewAsk(

@@ -1,5 +1,7 @@
+import { isAtSql, workAt } from "./work-at";
 import { itemKeySql } from "./item-key";
 import {
+  not,
   and,
   asc,
   desc,
@@ -16,6 +18,8 @@ import { type Q, type Db, type Steps } from "./db";
 import { jsonField } from "./json-text";
 import { schedulerWaitFilter, syncWaitsSteps } from "./wait-record";
 import {
+  OVER,
+  isAt,
   DEFAULT_QUEUE_START_TIMEOUT_HOURS,
   SLOT_WAITS,
   HOLD_REASONS,
@@ -25,8 +29,6 @@ import {
   slotWait,
   ulid,
   type SlotWait,
-  type WorkItemState,
-  TERMINAL_WORK_ITEM_STATES,
 } from "../core";
 
 export type ItemHoldReason = (typeof HOLD_REASONS)[number];
@@ -42,7 +44,6 @@ export type ItemHold = {
   slot?: SlotWait;
 };
 
-const FINISHED: ReadonlySet<WorkItemState> = new Set(TERMINAL_WORK_ITEM_STATES);
 export type ItemHoldChange = { itemId: string; held: ItemHold | null };
 
 export function* listItemHoldsSteps(q: Q) {
@@ -75,7 +76,7 @@ function oldestOverlaps(q: Q) {
     .selectDistinctOn([i.itemId], { id: i.id, itemId: i.itemId, since: i.startedAt })
     .from(i)
     .innerJoin(w, eq(w.id, i.itemId))
-    .where(and(eq(i.reason, "overlap"), notInArray(w.state, [...FINISHED])))
+    .where(and(eq(i.reason, "overlap"), not(isAtSql(q, w, ...OVER))))
     .orderBy(i.itemId, i.startedAt, i.id);
 }
 
@@ -103,7 +104,7 @@ export function* stuckOverlapHoldersSteps(q: Q, before: number) {
           eq(i.reason, "overlap"),
           isNull(i.endedAt),
           lt(i.startedAt, before),
-          notInArray(w.state, [...FINISHED]),
+          not(isAtSql(q, w, ...OVER)),
         ),
       )
       .groupBy(w.id),
@@ -134,7 +135,7 @@ export function* usageLimitWaitsSteps(q: Q) {
           eq(job.queue, JOB_KIND.resume),
           eq(job.status, "pending"),
           isNotNull(jsonField(job.payload, "usageLimitAgent")),
-          eq(workItem.state, "queued"),
+          isAtSql(q, workItem, "slot"),
           eq(workItem.cancelRequested, 0),
         ),
       )
@@ -265,7 +266,7 @@ export function* currentItemQueueWaitSteps(q: Q, itemId: string) {
           eq(i.itemId, itemId),
           isNull(i.endedAt),
           inArray(i.reason, ["slot", "cap"]),
-          eq(w.state, "queued"),
+          isAtSql(q, w, "slot"),
         ),
       ),
   );
@@ -286,6 +287,7 @@ export function* itemStartWaitSteps(
     q.orm
       .select({
         state: w.state,
+        at: workAt(q, w),
         reason: i.reason,
         blockers: i.blockers,
         since: i.startedAt,
@@ -300,7 +302,7 @@ export function* itemStartWaitSteps(
       .orderBy(desc(i.startedAt))
       .limit(1),
   );
-  if (!row || row.state !== "queued") return null;
+  if (!row || !isAt(row, "slot")) return null;
   if (row.reason === null) return row.admitted === null ? { line: null, since: null } : null;
   const line = (row.blockers as string[] | null)?.[0];
   return {

@@ -274,8 +274,8 @@ describe("one page per issue", () => {
     const item = (await snapshotOf(db)).items.find((entry) => entry.id === "PAS-367");
     expect(item?.timeline?.map((entry) => [entry.from, entry.event, entry.to, entry.kind])).toEqual(
       [
-        ["queued", "dispatched", "running", "transition"],
-        ["running", "restart", "queued", "restart"],
+        ["slot", "dispatched", "agent", "transition"],
+        ["agent", "restart", "slot", "restart"],
       ],
     );
     expect(item?.timeline?.[1]).toMatchObject({

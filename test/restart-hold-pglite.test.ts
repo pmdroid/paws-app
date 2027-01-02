@@ -8,11 +8,12 @@ import {
   type WorkItemRecord,
 } from "../src/db";
 import { describePglite, insertWorkItem, seed } from "./pglite-fixtures";
+import { workIn } from "./work-in";
 
 const item = (overrides: Partial<WorkItemRecord> = {}) =>
   ({
     id: "item",
-    state: "recovering",
+    ...workIn("recovering"),
     sessionId: "session",
     cancelRequested: false,
     ...overrides,
@@ -31,7 +32,7 @@ describePglite((open) => {
         sessionId: "session",
         requestedAt: 5,
       });
-      expect(await db.run((q) => restartHoldSteps(q, item({ state: "running" })))).toBeNull();
+      expect(await db.run((q) => restartHoldSteps(q, item(workIn("running"))))).toBeNull();
       expect(await db.run((q) => restartHoldSteps(q, item({ cancelRequested: true })))).toBeNull();
       await db.run((q) => holdRestartSteps(q, item({ sessionId: "next" }), 7));
       expect(await db.run((q) => restartHoldSteps(q, item()))).toBeNull();

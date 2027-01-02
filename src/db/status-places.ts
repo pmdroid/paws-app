@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
-import { and, asc, eq, exists, gt, inArray, isNull, max, notInArray, or, sql } from "drizzle-orm";
-import type { SessionPlanStep } from "../core";
+import { and, asc, eq, exists, gt, inArray, isNull, max, not, or, sql } from "drizzle-orm";
+import { OVER, type SessionPlanStep } from "../core";
+import { isAtSql } from "./work-at";
 import type { Q, Steps } from "./db";
 import { itemStateSinceSql } from "./item-state-since";
 import type { statusSent } from "./schema-pg";
@@ -10,7 +11,6 @@ const DAY_MS = 24 * 60 * 60_000;
 const NUMBER_MS = 2 * 60_000;
 /* Invariant: The last status goes out once more this long after the first time, when an older one can still arrive late. */
 const AGAIN_MS = 60_000;
-const ENDED = ["completed", "merged", "cancelled", "failed"] as const;
 
 /* Invariant: A piece of work with the number that it had before its status was read. */
 export type StatusMark = Readonly<{ itemId: string; changed: number }>;
@@ -33,7 +33,7 @@ function currentWork(q: Q, now: number) {
   const { workItem: i, workflowRun: r } = q.t;
   const since = now - DAY_MS;
   return or(
-    notInArray(i.state, [...ENDED]),
+    not(isAtSql(q, i, ...OVER, "retry")),
     sql`coalesce(${itemStateSinceSql(q)}, ${i.createdAt}) > ${since}`,
     exists(
       q.orm

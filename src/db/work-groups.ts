@@ -1,18 +1,24 @@
+import type { Work } from "../core";
+import { workAt } from "./work-at";
 import { asc, eq } from "drizzle-orm";
 import { type Db, type Q } from "./db";
 import { itemKeySql } from "./item-key";
 
-export type WorkGroupChild = { id: string; position: number; state: string };
+export type WorkGroupChild = { id: string; position: number } & Work;
 
 export function* listWorkGroupChildrenSteps(q: Q, parentItemId: string) {
   const { workItem } = q.t;
   return (yield* q.all(
     q.orm
-      .select({ id: workItem.id, position: workItem.position, state: workItem.state })
+      .select({
+        id: workItem.id,
+        position: workItem.position,
+        ...{ state: workItem.state, at: workAt(q) },
+      })
       .from(workItem)
       .where(eq(workItem.parentItemId, parentItemId))
       .orderBy(asc(workItem.position), asc(workItem.createdAt), asc(workItem.id)),
-  )) as WorkGroupChild[];
+  )) satisfies WorkGroupChild[];
 }
 
 export function listWorkGroupChildren(store: Db, parentItemId: string): Promise<WorkGroupChild[]> {

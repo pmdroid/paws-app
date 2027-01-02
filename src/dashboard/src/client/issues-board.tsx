@@ -1,3 +1,4 @@
+import { isAt } from "../work-place";
 import { BacklogRow, useBacklog, backlogEntries, matchesBacklog } from "./backlog";
 import { Kanban, useIssueScope } from "./kanban";
 import type { OverviewIssue, OverviewResponse, SetupResponse } from "../contract";
@@ -65,7 +66,7 @@ function OverviewWork({
     setPending(item.id);
     notify("");
     try {
-      const retry = item.workState === "failed";
+      const retry = isAt(item, "retry");
       const queued = await tools.control(
         retry ? "restart_failed" : "resume",
         item.workItemId,

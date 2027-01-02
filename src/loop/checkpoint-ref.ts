@@ -1,4 +1,4 @@
-import { checkpointRef, isTerminalWorkItemState, type RepositoryBinding } from "../core";
+import { isOver, checkpointRef, type RepositoryBinding } from "../core";
 import {
   branchHeldByOtherItemSteps,
   branchRunnerWorkSteps,
@@ -18,7 +18,7 @@ export async function deleteEndedCheckpointRef(input: {
 }): Promise<"deleted" | "absent" | "kept" | "deferred"> {
   const target = await input.store.run(function* (q) {
     const item = yield* getWorkItemSteps(q, input.itemId);
-    if (!item?.branchName || !isTerminalWorkItemState(item.state)) return "kept" as const;
+    if (!item?.branchName || !isOver(item)) return "kept" as const;
     if (item.delivery === "local_branch") return "kept" as const;
     if (yield* branchHeldByOtherItemSteps(q, item.branchName, item.id)) return "kept" as const;
     for (const row of yield* branchRunnerWorkSteps(q, item.branchName))

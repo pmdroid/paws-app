@@ -1,12 +1,13 @@
+import { isAtSql } from "./work-at";
 import { storedRow } from "./stored-row";
 import type { IssueSourceInstallState } from "./schema-pg";
-import { and, asc, count, notInArray, eq, gt, isNull, lte, notExists, or, sql } from "drizzle-orm";
+import { not, and, asc, count, eq, gt, isNull, lte, notExists, or, sql } from "drizzle-orm";
 import {
   lockLinearOrganizationSteps,
   linearTrackerWorkspaceSteps,
   workspaceForOrganizationSteps,
 } from "./workspace";
-import { TERMINAL_WORK_ITEM_STATES, ulid } from "../core";
+import { OVER, ulid } from "../core";
 import { jsonField } from "./json-text";
 import { ISSUE_SOURCE_TARGET } from "./issue-source-updates";
 import type { Q, Steps } from "./db";
@@ -122,12 +123,7 @@ export function* sourceSiteUsageSteps(q: Q, instance: string) {
     q.orm
       .select({ n: count() })
       .from(workItem)
-      .where(
-        and(
-          eq(workItem.issueInstance, instance),
-          notInArray(workItem.state, [...TERMINAL_WORK_ITEM_STATES]),
-        ),
-      ),
+      .where(and(eq(workItem.issueInstance, instance), not(isAtSql(q, workItem, ...OVER)))),
   );
   const updates = yield* q.one(
     q.orm

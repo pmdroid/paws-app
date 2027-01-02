@@ -1,4 +1,4 @@
-import type { WorkItemState } from "../core";
+import { isAt } from "../core";
 import {
   applyWorkItemEventSteps,
   cancelAcceptedWorkJobsSteps,
@@ -18,14 +18,7 @@ import {
   type Steps,
 } from "../db";
 
-const ACCEPTS_FROM: ReadonlySet<WorkItemState> = new Set([
-  "queued",
-  "running",
-  "paused",
-  "recovering",
-  "awaiting_input",
-  "verifying",
-]);
+const ACCEPTS_FROM = ["slot", "agent", "resume", "interrupted", "answer", "closeout"] as const;
 
 const NEW_INPUT = new Set([
   "answer",
@@ -56,12 +49,12 @@ type MergeInput = {
 export function* mergeAcceptedWorkSteps(q: Q, itemId: string, input: MergeInput): Steps<boolean> {
   const item = yield* getWorkItemSteps(q, itemId);
   if (!item || item.cancelRequested || item.acceptedHead === null) return false;
-  if (item.delivery === "local_branch" || !ACCEPTS_FROM.has(item.state)) return false;
+  if (item.delivery === "local_branch" || !isAt(item, ...ACCEPTS_FROM)) return false;
   const head = item.acceptedHead;
   if (input.ciRerun) {
     const rerun = input.ciRerun;
     if (
-      item.state !== "running" ||
+      !isAt(item, "agent") ||
       item.currentRunId !== rerun.runId ||
       item.version !== rerun.turnVersion ||
       head !== rerun.head ||

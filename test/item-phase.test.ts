@@ -101,8 +101,8 @@ test("each lifecycle state has its coarse phase and working states need a live j
     expect(found.text).not.toMatch(/\d+ ?(s|min)\b/);
   }
   expect(kinds).toEqual({
-    planning: ["planning", "inactive"],
-    proposed: ["proposed", "inactive"],
+    planning: ["not_started", "inactive"],
+    proposed: ["not_started", "inactive"],
     queued: ["queued", "waiting"],
     running: ["no_activity", "unknown"],
     paused: ["paused", "inactive"],
@@ -111,7 +111,7 @@ test("each lifecycle state has its coarse phase and working states need a live j
     verifying: ["no_activity", "unknown"],
     failed: ["failed", "attention"],
     merge_queue: ["no_activity", "unknown"],
-    manual: ["manual", "inactive"],
+    manual: ["failed", "attention"],
     completed: ["completed", "inactive"],
     merged: ["merged", "inactive"],
     cancelled: ["cancelled", "inactive"],
@@ -550,12 +550,12 @@ const fact = (id: string, over: Partial<StepFact> = {}): StepFact => ({
   ...over,
 });
 const factsWith = (steps: readonly StepFact[], over: Partial<StatusFacts> = {}): StatusFacts => ({
-  work: { state: "active", since: 1, ask: null, hold: null },
+  work: { where: "agent", since: 1, ask: null, hold: null },
   run: { id: "run", ended: null, endedAt: null },
   ...{ seesRun: true, steps, rounds: [], ...over },
 });
-const workIs = (state: WorkFact["state"], over: Partial<WorkFact> = {}): WorkFact => ({
-  ...{ state, since: 1, ask: null, hold: null, ...over },
+const workIs = (where: WorkFact["where"], over: Partial<WorkFact> = {}): WorkFact => ({
+  ...{ where, since: 1, ask: null, hold: null, ...over },
 });
 const word = (code: string) => ({ code, line: `Line of ${code}` });
 const ASKS = { state: "asking", ask: { ...word("decision"), answerable: true } } as const;
@@ -630,30 +630,29 @@ test("a silent step hides neither an approval nor healthy work, and nobody else 
   expect(statusOf(factsWith([planned]))).toMatchObject({ means: "waiting", silent: 0 });
 });
 
-test.each<[WorkFact["state"], Means, string, Status["outcome"]]>([
-  ["planned", "not_started", "not_started", null],
-  ["paused", "paused", "paused", null],
-  ["manual", "paused", "manual", null],
+test.each<[WorkFact["where"], Means, string, Status["outcome"]]>([
+  ["start", "not_started", "not_started", null],
+  ["resume", "paused", "paused", null],
   ["merged", "done", "merged", "merged"],
-  ["completed", "done", "completed", "completed"],
+  ["finished", "done", "completed", "completed"],
   ["cancelled", "cancelled", "cancelled", "cancelled"],
-])("work that is %s speaks as a whole", (state, means, code, outcome) => {
+])("work that is %s speaks as a whole", (where, means, code, outcome) => {
   const ended = { id: "run", ended: "done", endedAt: 2 } as const;
-  const run = state === "merged" || state === "completed" ? ended : null;
-  const steps = [fact("build", state === "planned" ? { state: "open" } : ASKS)];
-  const now = statusOf(factsWith(steps, { work: workIs(state), run }));
+  const run = where === "merged" || where === "finished" ? ended : null;
+  const steps = [fact("build", where === "start" ? { state: "open" } : ASKS)];
+  const now = statusOf(factsWith(steps, { work: workIs(where), run }));
   expect(now).toMatchObject({ means, code, outcome, step: null });
 });
 
 test("work that waits before its first step says for what, and a person comes first", () => {
   const steps = [fact("build", { state: "open" })];
   const planned = (over: Partial<WorkFact>) =>
-    statusOf(factsWith(steps, { work: workIs("planned", over), run: null }));
+    statusOf(factsWith(steps, { work: workIs("start", over), run: null }));
   expect(planned({ hold: word("blocked") })).toMatchObject({ means: "waiting", code: "blocked" });
   const both = planned({ ask: word("start_request"), hold: word("blocked") });
   expect(both).toMatchObject({ means: "person", code: "start_request" });
   /* Why: A step of the flow that asks before the agent starts has begun. */
-  const gate = factsWith([fact("go", ASKS), ...steps], { work: workIs("planned") });
+  const gate = factsWith([fact("go", ASKS), ...steps], { work: workIs("start") });
   expect(statusOf(gate)).toMatchObject({ means: "person", step: { id: "go" } });
 });
 
@@ -670,7 +669,7 @@ test("after the merge the later step speaks and the outcome stays", () => {
 
 test("failed work waits for Retry, also when no step of it is open", () => {
   const failed = (steps: readonly StepFact[]) =>
-    statusOf(factsWith(steps, { work: workIs("failed") }));
+    statusOf(factsWith(steps, { work: workIs("retry") }));
   expect(failed([fact("build", STUCK)])).toMatchObject({ means: "failed", outcome: "failed" });
   expect(failed([])).toMatchObject({ means: "failed", code: "failed", step: null });
   expect(statusOf(factsWith([]))).toMatchObject({ means: "waiting", code: "between_steps" });
@@ -771,7 +770,7 @@ test("somebody who may not see the run gets its meaning and a plain line", () =>
     ...{ silent: 0, detail: null, rounds: [] },
   });
   /* Why: What the work says as a whole comes from the issue, which this person may see. */
-  const paused = factsWith(steps, { work: workIs("paused"), seesRun: false });
+  const paused = factsWith(steps, { work: workIs("resume"), seesRun: false });
   expect(statusOf(paused)).toMatchObject({ means: "paused", code: "paused", since: iso(1) });
 });
 
@@ -1022,7 +1021,7 @@ test("work shows the steps of Paws' own flow in every state, and is a fault with
     verifying: ["unknown", null, "closeout", "dunn"],
     failed: ["failed", "failed", "implement", "fnnn"],
     merge_queue: ["waiting", null, "pr", "ddwn"],
-    manual: ["paused", null, null, "wnnn"],
+    manual: ["failed", "failed", "implement", "fnnn"],
     completed: ["done", "completed", null, "ddcc"],
     merged: ["done", "merged", null, "dddd"],
     cancelled: ["cancelled", "cancelled", null, "cccc"],
@@ -1030,7 +1029,7 @@ test("work shows the steps of Paws' own flow in every state, and is a fault with
   await seed(db, (q) => q.orm.delete(q.t.workflowRun));
   const lost = await read();
   const stands: Partial<Record<WorkItemState, string>> = {
-    ...{ paused: "paused", manual: "manual", failed: "failed" },
+    ...{ paused: "paused", manual: "failed", failed: "failed" },
   };
   for (const state of live)
     expect({ state, now: lost.get(state) }).toMatchObject({

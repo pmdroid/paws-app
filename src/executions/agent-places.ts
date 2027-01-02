@@ -1,4 +1,5 @@
 import {
+  isAt,
   type AgentSignInNeed,
   RunnerCapacityWait,
   RunnerModelUnavailable,
@@ -359,8 +360,8 @@ export function createAgentPlaces(options: {
         new RunnerCapacityWait([], undefined, [line], false, [], undefined, true, signIn);
       // Why: The member is signed in already, so the work only has to be placed again.
       if (!need) return wait(`${name}: now on the requester's own account`);
-      const state = (yield* getWorkItemSteps(q, itemId))?.state;
-      if (state !== "verifying" && state !== "merge_queue") return new RunnerSetupRequired(need);
+      if (!isAt(yield* getWorkItemSteps(q, itemId), "closeout", "delivery"))
+        return new RunnerSetupRequired(need);
       return workspacePays
         ? wait(workspaceKeyWaitLine(name))
         : wait(`${name}: waiting for the requester's sign-in`, need);

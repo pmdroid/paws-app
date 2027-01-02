@@ -1,11 +1,11 @@
 import { SettingsHelp } from "./settings-help";
 import { Search } from "lucide-react";
 import { type ComponentProps, type ReactNode } from "react";
-import type { ItemState, Means } from "../../contract";
+import type { Means } from "../../contract";
 import { MEANING } from "../meaning";
 
 /* Invariant: The shape alone. What has no status of its own brings its own words. */
-const SHAPES: Readonly<Record<ItemState, StatusShape>> = {
+const SHAPES = {
   queued: "queued",
   planning: "running",
   running: "running",
@@ -16,7 +16,8 @@ const SHAPES: Readonly<Record<ItemState, StatusShape>> = {
   completed: "merged",
   stopped: "stopped",
   needs_human: "human",
-};
+} as const satisfies Readonly<Record<string, StatusShape>>;
+export type Mark = keyof typeof SHAPES;
 
 const ring = <circle cx="7" cy="7" r="5.2" strokeWidth="1.5" />;
 const half = <path d="M7 3.6a3.4 3.4 0 010 6.8z" fill="currentColor" stroke="none" />;
@@ -88,7 +89,7 @@ const shapes = {
 };
 export type StatusShape = keyof typeof shapes;
 /* Invariant: A piece of work and a step show their meaning. The other words belong to what has no status of its own. */
-export type GlyphState = ItemState | Means;
+export type GlyphState = Mark | Means;
 const isMeaning = (state: GlyphState): state is Means => Object.hasOwn(MEANING, state);
 const lookOf = (state: GlyphState): Readonly<{ shape: StatusShape; label?: string }> =>
   isMeaning(state) ? MEANING[state] : { shape: SHAPES[state] };

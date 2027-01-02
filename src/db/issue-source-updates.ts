@@ -1,3 +1,4 @@
+import { type Where } from "../core";
 import { and, eq, inArray, isNull } from "drizzle-orm";
 import type { Db, Q, Steps } from "./db";
 import { issuesClosedSinceSteps } from "./issue-provider-events";
@@ -88,8 +89,8 @@ function* enqueueSteps(
 
 type IssueStateChange = {
   title: string;
-  from: string;
-  to: string;
+  from: Where;
+  to: Where;
   version: number;
 };
 
@@ -99,11 +100,11 @@ export function issueStateUpdates({ title, from, to, version }: IssueStateChange
     update: { kind: "status" as const, status: value },
   });
   if (from === to) return [];
-  if (from === "proposed" && to === "queued")
+  if (from === "start" && to === "slot")
     return [{ key: "session", update: { kind: "session" as const, title } }, status("started")];
-  if (to === "completed" || to === "merged") return [status("done")];
+  if (to === "finished" || to === "merged") return [status("done")];
   // Invariant: Work cancelled before it started never showed anything on the issue.
-  if (to === "cancelled" && from !== "proposed") return [status("cancelled")];
+  if (to === "cancelled" && from !== "start") return [status("cancelled")];
   return [];
 }
 
@@ -111,7 +112,7 @@ export function* enqueueIssueStateUpdateSteps(
   q: Q,
   change: IssueStateChange & { itemId: string; now: number },
 ): Steps<void> {
-  if (change.to === "completed") {
+  if (change.to === "finished") {
     const { issueSplit: s } = q.t;
     const split = yield* q.one(
       q.orm

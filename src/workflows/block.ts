@@ -1,11 +1,4 @@
-import {
-  assertStepMove,
-  BLOCK,
-  blockOf,
-  isTerminalWorkItemState,
-  repositoryIdOf,
-  type Block,
-} from "../core";
+import { isAt, isOver, assertStepMove, BLOCK, blockOf, repositoryIdOf, type Block } from "../core";
 import {
   applyWorkCommandSteps,
   applyWorkItemEventSteps,
@@ -216,10 +209,10 @@ const passedBy = (run: Run, block: Block): Run => {
 function* endedSteps(q: Q, run: Run, block: Block, item: WorkItemRecord): Steps<Run> {
   const { implement, closeout, pull, merge } = block;
   const last = run.steps[merge]!;
-  if (item.state === "cancelled" || run.steps[implement]!.state === "skipped") return run;
+  if (isAt(item, "cancelled") || run.steps[implement]!.state === "skipped") return run;
   if (last.execution || last.gives !== undefined) return run;
   const next = passedBy(run, block);
-  if (item.state === "completed") return next;
+  if (isAt(item, "finished")) return next;
   const passed = yield* commitSteps(q, item, 2);
   const gives = yield* landedSteps(q, item);
   const link = gives?.link ?? (yield* getItemPullRequestSteps(q, item.id))?.pullUrl ?? "";
@@ -239,7 +232,7 @@ export function* followItemSteps(q: Q, run: Run): Steps<Run> {
   const block = blockOfRun(run);
   const item = block && (yield* getWorkItemSteps(q, run.itemId!));
   if (!block || !item) return run;
-  if (isTerminalWorkItemState(item.state)) return yield* endedSteps(q, run, block, item);
+  if (isOver(item)) return yield* endedSteps(q, run, block, item);
   return begunWork(run, block) ? yield* atPlaceSteps(q, run, block, item) : run;
 }
 
@@ -247,7 +240,7 @@ export function* followItemSteps(q: Q, run: Run): Steps<Run> {
 export function* startMergeSteps(q: Q, run: Run, now: number): Steps<Run> {
   const { merge } = blockOf(run.definition)!;
   const item = yield* getWorkItemSteps(q, run.itemId!);
-  if (item?.state === "merged") return yield* askMergedSteps(q, run, merge, now);
+  if (isAt(item, "merged")) return yield* askMergedSteps(q, run, merge, now);
   return withRows(run, { [merge]: { state: "running" } });
 }
 
@@ -376,8 +369,8 @@ export function* dropWorkSteps(q: Q, run: Run, now: number): Steps<void> {
   const block = blockOfRun(run);
   if (!block) return;
   const itemId = run.itemId!;
-  const state = (yield* getWorkItemSteps(q, itemId))?.state;
-  if (!state || isTerminalWorkItemState(state)) return;
+  const item = yield* getWorkItemSteps(q, itemId);
+  if (!item || isOver(item)) return;
   if (neverMerges(run)) {
     const stop = { type: "stop", itemId, source: "dashboard", requestedAt: now } as const;
     yield* applyWorkCommandSteps(
@@ -388,7 +381,7 @@ export function* dropWorkSteps(q: Q, run: Run, now: number): Steps<void> {
     );
     return;
   }
-  if (state !== "proposed") return;
+  if (!isAt(item, "start")) return;
   if (run.closed !== "stopped" && run.steps[block.implement]!.state !== "skipped") return;
   const children = yield* waitingChildrenSteps(q, itemId);
   for (const id of [...children.map((child) => child.id), itemId])

@@ -1,5 +1,6 @@
-import { and, asc, eq, isNull, ne } from "drizzle-orm";
-import { isLocalRepository, repositoryIdOf, type LocalRepositoryId } from "../core";
+import { isAtSql } from "./work-at";
+import { not, and, asc, eq, isNull } from "drizzle-orm";
+import { isAt, isLocalRepository, repositoryIdOf, type LocalRepositoryId } from "../core";
 import type { Q, Steps } from "./db";
 import { getWorkItemSteps, type WorkItemRecord } from "./items";
 import { getWorkItemRepositorySteps } from "./repositories";
@@ -31,7 +32,7 @@ export function* finishedLocalChangeSteps(
   lock = false,
 ): Steps<FinishedLocalChange | null> {
   const item = yield* getWorkItemSteps(q, itemId, lock);
-  if (item?.state !== "completed" || item.delivery !== "local_branch") return null;
+  if (!item || !isAt(item, "finished") || item.delivery !== "local_branch") return null;
   const binding = yield* getWorkItemRepositorySteps(q, itemId);
   const repositoryId = binding && repositoryIdOf(binding);
   const { acceptedHead: headSha } = item;
@@ -91,7 +92,7 @@ export function* moreWorkSteps(q: Q, itemId: string): Steps<{ key: string; title
       .select({ id: workItem.id })
       .from(t)
       .innerJoin(workItem, eq(workItem.id, t.itemId))
-      .where(and(eq(t.previousItemId, itemId), ne(workItem.state, "cancelled"))),
+      .where(and(eq(t.previousItemId, itemId), not(isAtSql(q, workItem, "cancelled")))),
   );
   const item = found && (yield* getWorkItemSteps(q, found.id));
   return item ? { key: item.key, title: item.title } : null;
@@ -128,7 +129,7 @@ export function* finishLocalAcceptanceSteps(
         .set({ deliveredHead: row.headSha })
         .where(
           and(
-            ...[eq(workItem.id, from), eq(workItem.state, "completed")],
+            ...[eq(workItem.id, from), isAtSql(q, workItem, "finished")],
             ...[eq(workItem.delivery, "local_branch"), isNull(workItem.deliveredHead)],
           ),
         ),

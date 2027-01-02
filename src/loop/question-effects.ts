@@ -5,6 +5,8 @@ import { mergeAcceptedWorkSteps } from "./accepted-work";
 import { SLOW_CI_REASON } from "./merge-jobs";
 import { askSteps, restartSteps } from "./operations";
 import {
+  movesOf,
+  isAt,
   JOB_KIND,
   OUT_OF_MEMORY_REASON,
   RUNNER_OVERLOADED_REASON,
@@ -98,7 +100,7 @@ type VerifyInput = { now: number; key?: string };
 export function* verifyAgainSteps(q: Q, question: StoredQuestion, input: VerifyInput) {
   if ((yield* findOpenQuestionSteps(q, question.sessionId))?.itemId === question.itemId) return;
   const item = yield* getWorkItemSteps(q, question.itemId);
-  if (item?.state !== "awaiting_input") return;
+  if (!item || !isAt(item, "answer")) return;
   if (input.key === "runner-wait") {
     if (item.cancelRequested || item.currentRunId !== question.runId) return;
     yield* applyVmRetrySteps(q, question, item, input.now);
@@ -252,7 +254,7 @@ export function questionEffects(
       reviewerFault || (question.reason === "blocked_check" && question.options.includes("Stop"));
     if (canStop && question.answer?.trim().toLowerCase() === "stop") {
       const item = yield* getWorkItemSteps(q, question.itemId);
-      if (item?.state === "awaiting_input")
+      if (item && isAt(item, "answer"))
         yield* failWorkItemSteps(
           q,
           item,
@@ -298,7 +300,7 @@ export function questionEffects(
         now: input.now,
       });
       const item = yield* getWorkItemSteps(q, question.itemId);
-      if (item?.state !== "awaiting_input") return;
+      if (!item || !isAt(item, "answer")) return;
       yield* failWorkItemSteps(
         q,
         item,
@@ -313,7 +315,7 @@ export function questionEffects(
     const answer = (question.answer ?? "").trim().toLowerCase();
     if (foreign && answer === RESET_FOREIGN_COMMITS.toLowerCase()) {
       const item = yield* getWorkItemSteps(q, question.itemId);
-      if (item?.state !== "awaiting_input") return;
+      if (!item || !isAt(item, "answer")) return;
       const head = yield* getPublishedHeadSteps(q, item.id);
       yield* failWorkItemSteps(
         q,
@@ -375,7 +377,7 @@ export function questionEffects(
       return;
     }
     const item = yield* getWorkItemSteps(q, question.itemId);
-    if (item?.state !== "awaiting_input") return;
+    if (!item || !isAt(item, "answer")) return;
     yield* failWorkItemSteps(
       q,
       item,
@@ -404,13 +406,14 @@ export function questionEffects(
       return;
     }
     const item = yield* getWorkItemSteps(q, question.itemId);
-    if (item?.state === "awaiting_input")
+    if (item && isAt(item, "answer"))
       yield* applyWorkItemEventSteps(q, item.id, "pause", { now: input.now });
   }
   function* askedFrom(q: Q, question: StoredQuestion) {
     const events = yield* listWorkItemEventRowsSteps(q, question.itemId);
-    return events.find((event) => event.kind === "ask" && event.payloadDigest === question.id)
-      ?.fromState;
+    return movesOf(events).find(
+      (event) => event.kind === "ask" && event.payloadDigest === question.id,
+    )?.from;
   }
   function* outOfMemory(
     q: Q,
@@ -425,7 +428,7 @@ export function questionEffects(
     if (
       (question.reason === UNCHANGING_ERROR_REASON ||
         question.reason.startsWith(`${SAVED_WORK_REASON}:`)) &&
-      (yield* askedFrom(q, question)) === "queued"
+      (yield* askedFrom(q, question)) === "slot"
     ) {
       if (item && !item.cancelRequested)
         yield* applyWorkCommandSteps(
@@ -443,7 +446,7 @@ export function questionEffects(
         );
       return;
     }
-    if (item?.state !== "awaiting_input") return;
+    if (!item || !isAt(item, "answer")) return;
     yield* failWorkItemSteps(
       q,
       item,
@@ -510,7 +513,7 @@ export function questionEffects(
       }
       if (question.reason.startsWith(MISSING_MODEL_REASON)) {
         const from = yield* askedFrom(q, question);
-        if (from === "queued" || from === "running" || from === "recovering")
+        if (from === "slot" || from === "agent" || from === "interrupted")
           yield* resume(q, question);
         else yield* verifyAgainSteps(q, question, { now: input.now, key: "missing-model" });
         return;
@@ -522,7 +525,7 @@ export function questionEffects(
         if (chosen && chosen !== "Stop")
           return yield* verifyAgainSteps(q, question, { now: input.now, key: "reviewer-model" });
         const item = yield* getWorkItemSteps(q, question.itemId);
-        if (item?.state !== "awaiting_input") return;
+        if (!item || !isAt(item, "answer")) return;
         if (!chosen)
           yield* askSteps(
             q,

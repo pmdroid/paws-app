@@ -1,4 +1,4 @@
-import { CommitAttributionRejected } from "../core";
+import { isAt, CommitAttributionRejected } from "../core";
 import {
   getItemCandidateSteps,
   getWorkItemSteps,
@@ -43,7 +43,7 @@ export async function announceFixRound(state: SessionActivityState, job: Job): P
 export async function finishFixRound(state: SessionActivityState, job: Job): Promise<void> {
   const itemId = readString(job.payload, "itemId");
   const item = itemId ? await state.store.run((q) => getWorkItemSteps(q, itemId)) : null;
-  if (!item || ["queued", "running", "recovering"].includes(item.state)) return;
+  if (!item || isAt(item, "slot", "agent", "interrupted")) return;
   await state.store
     .transaction((q) => fixRoundFinishedSteps(q, job, state.now()))
     .catch((error: unknown) =>

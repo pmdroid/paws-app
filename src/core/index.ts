@@ -79,18 +79,35 @@ export type {
 } from "./session-update";
 export {
   BLOCKING_QUESTION_EVENT,
-  IN_FLIGHT_ITEM_STATES,
   TERMINAL_WORK_ITEM_STATES,
   WORK_ITEM_EVENTS,
   WORK_ITEM_STATES,
-  holdsExecution,
   holdsSlot,
   lifeOf,
-  type WorkLife,
+  isOpen,
+  saidOf,
   isBlockerSatisfied,
   isTerminalWorkItemState,
+  isAt,
+  isOver,
+  whereOf,
+  OPEN_PLACES,
+  UNDER_WAY,
+  OVER,
+  statesAt,
+  isOverAt,
+  PLACES,
+  placeOf,
 } from "./states";
-export type { WorkItemEvent, WorkItemState } from "./states";
+export {
+  WORK_LIVES,
+  WORK_REASONS,
+  WORK_STEPS,
+  type Said,
+  type WorkLife,
+  type WorkStep,
+} from "./work-said";
+export type { Where, Work, WorkAt, WorkItemEvent, WorkItemState } from "./states";
 export {
   COMPLETE_WITHOUT_CHANGE,
   NOTHING_TO_PUBLISH_REASON,
@@ -112,34 +129,38 @@ export * from "./closeout-states";
 export * from "./shown-states";
 export { PLUGIN_KINDS, type PluginKind } from "./plugin-kinds";
 export {
+  TURN_BEGINS,
   WORK_ITEM_EDGES,
   isWorkPlace,
+  movesOf,
+  type Moved,
   stepOf,
   stepsAt,
   takesEvent,
   transition,
+  workAtPlace,
   type WorkPlace,
 } from "./transition";
 export {
   BLOCK,
   RUN_MOVES,
   STEP_MOVES,
-  WORK_STEPS,
   assertRunMove,
   assertStepMove,
   blockOf,
   list,
   namesOf,
   wantsMerge,
+  workStepOf,
   type Block,
   type StepsOfWork,
-  type WorkStep,
 } from "./work-steps";
 export {
   RUN_KINDS,
   RUN_STATUSES,
   type BypassRequest,
   type Checkpoint,
+  type CheckpointPhase,
   type RunKind,
   type RunStatus,
 } from "./types";
@@ -180,7 +201,7 @@ export { JOB_KIND, MERGE_WORK, OUTBOX_ACTIVITY, isMergeWork } from "./kinds";
 export {
   decideStartup,
   hasVerificationCandidate,
-  isAwakeItemState,
+  isAwake,
   awakeCategory,
   countsAwakeTime,
   type AwakeCategory,

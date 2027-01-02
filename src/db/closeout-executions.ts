@@ -1,5 +1,5 @@
 import { and, eq, gt, inArray, sql } from "drizzle-orm";
-import { JOB_KIND } from "../core";
+import { isAt, JOB_KIND } from "../core";
 import { parkVerificationSteps } from "./closeout-waits";
 import type { Q, Steps } from "./db";
 import { isOpenExecution, lockExecutionSteps } from "./executions";
@@ -79,7 +79,7 @@ export function* handOverCloseoutSteps(
 ): Steps<boolean> {
   const runAt = yield* nextLookSteps(q, { itemId: item.id, ...waiting }, now);
   const current = yield* getWorkItemSteps(q, item.id);
-  if (!current || current.cancelRequested || current.state !== "verifying") return false;
+  if (!current || current.cancelRequested || !isAt(current, "closeout")) return false;
   if (!(yield* isJobCurrentSteps(q, job))) return false;
   yield* enqueueJobSteps(q, {
     queue: JOB_KIND.reverify,
@@ -104,7 +104,7 @@ export function* takeOverCloseoutSteps(
   now: number,
 ): Steps<boolean> {
   const item = yield* getWorkItemSteps(q, itemId, true);
-  if (item?.state !== "verifying" || item.currentRunId === null) return false;
+  if (!item || !isAt(item, "closeout") || item.currentRunId === null) return false;
   if (yield* hasOpenItemJobSteps(q, JOB_KIND.reverify, item.id, job.id)) return false;
   const runId = item.currentRunId;
   if (!(yield* isJobCurrentSteps(q, job))) return false;

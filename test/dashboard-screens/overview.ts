@@ -1,3 +1,5 @@
+import type { Where } from "../../src/dashboard/src/work-place";
+import { shown } from "../../src/dashboard/test/place";
 import type { NeedsInputResponse, SetupResponse } from "../../src/dashboard/src/contract";
 import {
   fullStatusFixture,
@@ -27,7 +29,7 @@ const setup: SetupResponse = {
 function row(
   id: string,
   title: string,
-  state: Item["state"],
+  where: Where,
   since: number,
   more: Partial<Item> = {},
 ): Item {
@@ -35,19 +37,19 @@ function row(
     ...fullStatusFixture().items.find((item) => item.id === "ENG-102")!,
     id,
     title,
-    state,
+    ...shown(where),
     runId: null,
     branch: null,
     source: { label: "Linear", url: `https://linear.app/acme/issue/${id}` },
     links: [],
     currentPhase: {
-      code: state,
-      text: state,
+      code: where,
+      text: where,
       kind: "waiting",
       since: ago(since),
       lastSignalAt: null,
     },
-    status: { ...statusFixture({ state, blockers: [], ...more }), since: ago(since) },
+    status: { ...statusFixture({ ...shown(where), blockers: [], ...more }), since: ago(since) },
     ...more,
   };
 }
@@ -103,44 +105,44 @@ const recentlyMerged = [
 
 const busy = fullStatusFixture();
 busy.items = [
-  row("ENG-103", "Signed URL delivery", "awaiting_input", 14 * MINUTE),
-  row("ENG-100", "Retention policy enforcement job", "needs_human", 95 * MINUTE),
-  row("ENG-116", "Ship schema-only models for exports and holds", "awaiting_input", 52 * MINUTE, {
+  row("ENG-103", "Signed URL delivery", "answer", 14 * MINUTE),
+  row("ENG-100", "Retention policy enforcement job", "retry", 95 * MINUTE),
+  row("ENG-116", "Ship schema-only models for exports and holds", "answer", 52 * MINUTE, {
     ...asks("Ship schema-only models first?", 52 * MINUTE),
   }),
-  row("ENG-112", "Run the usage collector under a workspace account", "awaiting_input", 3 * HOUR, {
+  row("ENG-112", "Run the usage collector under a workspace account", "answer", 3 * HOUR, {
     ...asks("Choose option A, B or C", 3 * HOUR),
   }),
-  row("ENG-109", "Find out how the five largest tables are pruned", "needs_human", 26 * HOUR, {
+  row("ENG-109", "Find out how the five largest tables are pruned", "retry", 26 * HOUR, {
     ...asks("Drop unread export events?", 26 * HOUR),
   }),
-  row("ENG-102", "CSV / JSON formatters", "running", 52 * MINUTE, on("build-01", 52 * MINUTE)),
+  row("ENG-102", "CSV / JSON formatters", "agent", 52 * MINUTE, on("build-01", 52 * MINUTE)),
   row(
     "ENG-115",
     "Read the storage region from local config",
-    "running",
+    "agent",
     34 * MINUTE,
     on("build-02", 34 * MINUTE),
   ),
-  row("ENG-119", "Poll for finished exports once a minute", "verifying", 6 * MINUTE),
-  row("ENG-101", "Export job worker", "merge_queue", 3 * HOUR, {
+  row("ENG-119", "Poll for finished exports once a minute", "closeout", 6 * MINUTE),
+  row("ENG-101", "Export job worker", "delivery", 3 * HOUR, {
     pr: pull(479),
     mergePhase: "ci",
   }),
-  row("ENG-106", "Enroll build runners with a narrow identity", "merge_queue", 18 * MINUTE, {
+  row("ENG-106", "Enroll build runners with a narrow identity", "delivery", 18 * MINUTE, {
     pr: pull(481),
   }),
-  row("ENG-104", "Admin export UI", "queued", 3 * HOUR, blockedBy("ENG-101", "ENG-102", "ENG-103")),
-  row("ENG-118", "Sign in through the https callback", "queued", 34 * MINUTE, blockedBy("ENG-115")),
+  row("ENG-104", "Admin export UI", "slot", 3 * HOUR, blockedBy("ENG-101", "ENG-102", "ENG-103")),
+  row("ENG-118", "Sign in through the https callback", "slot", 34 * MINUTE, blockedBy("ENG-115")),
   row(
     "ENG-120",
     "Export inbox with keyboard triage",
-    "queued",
+    "slot",
     52 * MINUTE,
     blockedBy("ENG-116", "ENG-119"),
   ),
-  row("ENG-121", "Rotate signing keys every month", "queued", 2 * MINUTE, startsVm(2 * MINUTE)),
-  row("ENG-122", "Trim old export previews", "queued", 4 * MINUTE, waitsForSlot(4 * MINUTE)),
+  row("ENG-121", "Rotate signing keys every month", "slot", 2 * MINUTE, startsVm(2 * MINUTE)),
+  row("ENG-122", "Trim old export previews", "slot", 4 * MINUTE, waitsForSlot(4 * MINUTE)),
   ...recentlyMerged,
 ];
 busy.mergeQueue[0]!.ciWait = {
@@ -182,11 +184,11 @@ quiet.mergedTimes = {
   medianMs: 57 * MINUTE,
   p90Ms: 194 * MINUTE,
   states: [
-    { state: "queued", ms: 12 * MINUTE },
-    { state: "running", ms: 34 * MINUTE },
-    { state: "verifying", ms: 25 * MINUTE },
-    { state: "awaiting_input", ms: 9 * MINUTE },
-    { state: "merge_queue", ms: 7 * MINUTE },
+    { state: "slot", ms: 12 * MINUTE },
+    { state: "agent", ms: 34 * MINUTE },
+    { state: "closeout", ms: 25 * MINUTE },
+    { state: "answer", ms: 9 * MINUTE },
+    { state: "delivery", ms: 7 * MINUTE },
   ],
 };
 
@@ -202,23 +204,23 @@ const standalone = overviewOf({
     row(
       reviewIssue,
       "Install a plugin agent’s pinned ACP program on the runner and remove it when withdrawn",
-      "awaiting_input",
+      "answer",
       117 * MINUTE,
     ),
-    row("PAW-281", "Preserve logs after a runner reconnects", "stopped", 18 * MINUTE),
-    row("PAW-279", "Fix the trailing newline in notebook exports", "needs_human", 24 * MINUTE),
-    row("PAW-287", "Add a progress indicator to setup", "running", 6 * MINUTE),
-    row("PAW-286", "Plan incremental rule checks", "running", 9 * MINUTE),
-    row("PAW-278", "Include file paths in review findings", "merge_queue", 3 * MINUTE, {
+    row("PAW-281", "Preserve logs after a runner reconnects", "cancelled", 18 * MINUTE),
+    row("PAW-279", "Fix the trailing newline in notebook exports", "retry", 24 * MINUTE),
+    row("PAW-287", "Add a progress indicator to setup", "agent", 6 * MINUTE),
+    row("PAW-286", "Plan incremental rule checks", "agent", 9 * MINUTE),
+    row("PAW-278", "Include file paths in review findings", "delivery", 3 * MINUTE, {
       pr: pull(86, "rulecheck"),
     }),
-    row("PAW-288", "Document the setup flow", "queued", 2 * MINUTE, blockedBy("PAW-287")),
-    row("PAW-289", "Group check results by folder", "queued", 2 * MINUTE, startsVm(2 * MINUTE)),
-    row("PAW-292", "Shorten runner names in logs", "queued", 4 * MINUTE, waitsForSlot(4 * MINUTE)),
+    row("PAW-288", "Document the setup flow", "slot", 2 * MINUTE, blockedBy("PAW-287")),
+    row("PAW-289", "Group check results by folder", "slot", 2 * MINUTE, startsVm(2 * MINUTE)),
+    row("PAW-292", "Shorten runner names in logs", "slot", 4 * MINUTE, waitsForSlot(4 * MINUTE)),
     merged("PAW-277", "Keep scroll position on refresh", 314, 32 * MINUTE),
-    row("PAW-276", "Explain the retry policy", "completed", 54 * MINUTE),
+    row("PAW-276", "Explain the retry policy", "finished", 54 * MINUTE),
     merged("PAW-275", "Improve check failure messages", 81, HOUR),
-    row("PAW-274", "Retry uploads in the background", "stopped", 2 * HOUR),
+    row("PAW-274", "Retry uploads in the background", "cancelled", 2 * HOUR),
   ],
 });
 standalone.questions = [
@@ -249,13 +251,13 @@ for (const issue of standalone.issues) {
   issue.repository = ["PAW-286", "PAW-278", "PAW-275"].includes(issue.id) ? other : repository;
   if (issue.id === "PAW-281") {
     Object.assign(issue, {
-      ...{ workState: "paused", workItemId: "paused", version: 1 },
+      ...shown("resume"),
+      ...{ workItemId: "paused", version: 1 },
       status: workStatus({ means: "paused", code: "paused", line: "Paused" }),
     });
   }
   if (issue.id === "PAW-279")
     Object.assign(issue, {
-      workState: "failed",
       status: workStatus({ means: "failed", code: "failed", line: "Failed" }),
       workItemId: "failed",
       version: 2,

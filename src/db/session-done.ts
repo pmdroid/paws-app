@@ -1,3 +1,4 @@
+import { isAtSql } from "./work-at";
 import {
   and,
   desc,
@@ -13,7 +14,7 @@ import {
   or,
   sql,
 } from "drizzle-orm";
-import { repositoryIdOf } from "../core";
+import { OVER, repositoryIdOf } from "../core";
 import { type Q, type Steps } from "./db";
 import { getWorkItemRepositorySteps } from "./repositories";
 import type { MessageAbout } from "./session-activity";
@@ -198,7 +199,7 @@ export function* openedSessionsSteps(q: Q) {
           eq(sessionActivity.about, "opened"),
           isNull(workItem.sessionKey),
           isNotNull(workItem.issueProvider),
-          notInArray(workItem.state, ["merged", "cancelled", "completed"]),
+          not(isAtSql(q, workItem, ...OVER)),
         ),
       ),
   );

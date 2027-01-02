@@ -1,3 +1,4 @@
+import { isAt } from "../core";
 import {
   getWorkItemSteps,
   recordConfirmedRemoteMergeSteps,
@@ -24,7 +25,7 @@ export function mergedKind(options: {
   const landed = (itemId: string) =>
     store.run(function* (q) {
       const item = yield* getWorkItemSteps(q, itemId);
-      if (item?.state !== "merged") throw new Refused("The work isn't merged.");
+      if (!item || !isAt(item, "merged")) throw new Refused("The work isn't merged.");
       return yield* landedSteps(q, item);
     });
   return {

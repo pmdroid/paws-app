@@ -1,4 +1,4 @@
-import { isBlockerSatisfied, type BlockerHold } from "../core";
+import { isAt, isBlockerSatisfied, type BlockerHold } from "../core";
 import {
   dependencyNodeKey,
   getConfirmedRemoteMergeSteps,
@@ -57,7 +57,7 @@ export function* itemOrderBlockersSteps(
     if (
       blocker &&
       !blocker.cancelRequested &&
-      (isBlockerSatisfied(blocker) || (blocker.splitClosed && blocker.state === "completed"))
+      (isBlockerSatisfied(blocker) || (blocker.splitClosed && isAt(blocker, "finished")))
     )
       continue;
     unmet.push({ node, key, blocker: blocker ?? undefined });
@@ -76,13 +76,9 @@ function stopped(blockers: ItemOrderBlocker[]) {
   return blockers.flatMap(({ node, blocker }) => {
     if (!blocker || isBlockerSatisfied(blocker)) return [];
     const { id, key, state } = blocker;
-    if (
-      state !== "failed" &&
-      state !== "cancelled" &&
-      !(state === "completed" && blocker.delivery === "merge" && !blocker.splitClosed)
-    )
-      return [];
-    return [{ node, id, key, state }];
+    const unmerged =
+      isAt(blocker, "finished") && blocker.delivery === "merge" && !blocker.splitClosed;
+    return unmerged || isAt(blocker, "retry", "cancelled") ? [{ node, id, key, state }] : [];
   });
 }
 

@@ -16,6 +16,8 @@ import {
   render,
   type RenderModel,
 } from "./render";
+import { isAt, type Where } from "../work-place";
+import { shown } from "../../test/place";
 import { parseRoute, type Route } from "./route";
 import { checkKey } from "./closeout";
 import { clock24, esc } from "./format";
@@ -57,7 +59,7 @@ describe("status views", () => {
     const run = snapshot.runs[0];
     const item = snapshot.items.find((entry) => entry.id === run?.itemId);
     if (!run || !item) throw new Error("missing fixture");
-    item.state = "running";
+    Object.assign(item, shown("agent"));
     item.runId = "current-run";
     item.blockers = [];
     snapshot.items = [item];
@@ -73,7 +75,7 @@ describe("status views", () => {
     expect(running).not.toContain('href="/runs/');
     expect(overviewRow(running, item.id)).toContain('aria-label="Working"');
     expect(tallies(running)).toEqual([0, 1, 0, 0, 0, 0, 0]);
-    item.state = "queued";
+    Object.assign(item, shown("slot"));
     item.runId = null;
     const queued = render(model({ snapshot })).content;
     expect(tallies(queued)).toEqual([0, 0, 0, 0, 1, 0, 0]);
@@ -91,7 +93,7 @@ describe("status views", () => {
       const run = snapshot.runs.find((entry) => entry.itemId === item?.id);
       if (!verdict || !item || !run) throw new Error("missing fixture");
       verdict.decision = decision;
-      item.state = "awaiting_input";
+      Object.assign(item, shown("answer"));
       run.state = "verifying";
       const html = render(model({ snapshot, route: { view: "issues", id: run.itemId } })).content;
       expect(html).toContain("<h2>Closeout</h2>");
@@ -103,13 +105,13 @@ describe("status views", () => {
     const snapshot = fullStatusFixture();
     const item = snapshot.items.find(({ id }) => id === "ENG-102")!;
     const reason = "Paws can't see whether pull request #7 merged. Look at it on the code host.";
-    Object.assign(item, { state: "stopped", runId: null });
+    Object.assign(item, { ...shown("cancelled"), runId: null });
     snapshot.runs = snapshot.runs.filter(({ itemId }) => itemId !== item.id);
     snapshot.verdicts = snapshot.verdicts.filter(({ itemId }) => itemId !== item.id);
     snapshot.questions = snapshot.questions.filter(({ itemId }) => itemId !== item.id);
     item.timeline = [
       {
-        ...{ at: "2026-10-09T20:58:00.000Z", kind: "transition", from: "merge_queue" },
+        ...{ at: "2026-10-09T20:58:00.000Z", kind: "transition", from: "delivery" },
         ...{ to: "cancelled", event: "cancel", reason, actor: "Ada" },
       },
     ];
@@ -180,18 +182,18 @@ describe("status views", () => {
     const at = (minutes: number) =>
       new Date(Date.parse(snapshot.generatedAt) - minutes * 60_000).toISOString();
     const byId = (id: string) => snapshot.items.find((entry) => entry.id === id)!;
-    const extra = (id: string, state: FullStatus["items"][number]["state"]) => ({
+    const extra = (id: string, where: Where) => ({
       ...byId("ENG-102"),
       id,
       title: `Extra ${id}`,
-      state,
+      ...shown(where),
       runId: null,
     });
-    byId("ENG-101").state = "verifying";
-    byId("ENG-100").state = "queued";
+    Object.assign(byId("ENG-101"), shown("closeout"));
+    Object.assign(byId("ENG-100"), shown("slot"));
     byId("ENG-104").held = { reason: "blocked", blockers: ["ENG-103"] };
-    snapshot.items.splice(0, 0, extra("ENG-110", "queued"));
-    snapshot.items.push(extra("ENG-111", "running"));
+    snapshot.items.splice(0, 0, extra("ENG-110", "slot"));
+    snapshot.items.push(extra("ENG-111", "agent"));
     snapshot.mergeQueue = snapshot.mergeQueue.slice(0, 1);
     byId("ENG-102").status = workStatus({
       ...{ line: "Running on agentbox", since: at(8) },
@@ -226,8 +228,8 @@ describe("status views", () => {
       {
         at: "2026-10-09T20:58:00.000Z",
         kind: "restart",
-        from: "verifying",
-        to: "queued",
+        from: "closeout",
+        to: "slot",
         event: "restart",
         reason: "findings",
         actor: "Ada",
@@ -241,7 +243,7 @@ describe("status views", () => {
       }),
     ).content;
     const entry = page.slice(page.indexOf('<li data-kind="restart">'));
-    expect(entry).toContain('<span class="timeline-dot" data-state="queued" aria-hidden="true">');
+    expect(entry).toContain('<span class="timeline-dot" data-state="slot" aria-hidden="true">');
     expect(entry).toContain(
       '<p class="timeline-move font-mono text-xs">restart <span class="text-muted-foreground"><span aria-hidden="true">→</span><span class="sr-only">to</span> Queued</span></p>',
     );
@@ -283,7 +285,7 @@ describe("status views", () => {
     const snapshot = fullStatusFixture();
     snapshot.questions = [];
     snapshot.verdicts = [];
-    snapshot.items[0]!.state = "awaiting_input";
+    Object.assign(snapshot.items[0]!, shown("answer"));
     const html = render(model({ snapshot })).content;
     expect(html).toContain("Review issue");
     expect(html).toContain("Waiting for your answer");
@@ -302,18 +304,22 @@ describe("status views", () => {
     snapshot.questions = [];
     snapshot.verdicts = [];
     snapshot.items = [active!, paused!, cancelled!, failed!, manual!, planning!];
-    Object.assign(active!, { state: "running", runId: null });
-    Object.assign(paused!, { state: "stopped", runId: run.id, workState: "paused" });
-    Object.assign(cancelled!, { state: "stopped", runId: null });
-    Object.assign(failed!, { state: "needs_human", runId: null, workState: "failed" });
-    Object.assign(manual!, { state: "needs_human", runId: null });
-    Object.assign(planning!, { state: "planning", runId: null });
+    Object.assign(active!, { ...shown("agent"), runId: null });
+    Object.assign(paused!, { ...shown("resume"), runId: run.id });
+    Object.assign(cancelled!, { ...shown("cancelled"), runId: null });
+    Object.assign(failed!, {
+      ...shown("retry"),
+      runId: null,
+      status: workStatus({ means: "failed", code: "failed", line: "Failed" }),
+    });
+    Object.assign(manual!, { ...shown("retry"), runId: null });
+    Object.assign(planning!, { ...shown("start"), runId: null });
     run.state = "paused";
     const html = render(model({ snapshot })).content;
-    expect(tallies(html)).toEqual([2, 2, 0, 1, 0, 0, 1]);
+    expect(tallies(html)).toEqual([2, 1, 0, 1, 1, 0, 1]);
     expect(overviewIds(html)).toEqual([
-      ...[failed!.id, manual!.id, active!.id, planning!.id],
-      ...[paused!.id, cancelled!.id],
+      ...[failed!.id, manual!.id, active!.id],
+      ...[paused!.id, planning!.id, cancelled!.id],
     ]);
     expect(overviewRow(html, paused!.id)).toContain(`Resume: ${paused!.id}`);
     expect(overviewRow(html, failed!.id)).toContain(`Retry: ${failed!.id}`);
@@ -329,12 +335,12 @@ describe("status views", () => {
     snapshot.items = [item];
     snapshot.mergeQueue = [];
     item.blockers = [];
-    item.state = "verifying";
+    Object.assign(item, shown("closeout"));
     verdict.decision = "exhausted";
     const verifying = render(model({ snapshot })).content;
     expect(verifying).not.toContain('id="needs-heading"');
     expect(tallies(verifying)).toEqual([0, 1, 0, 0, 0, 0, 0]);
-    item.state = "needs_human";
+    Object.assign(item, shown("retry"));
     const stopped = render(model({ snapshot })).content;
     expect(tallies(stopped)).toEqual([1, 0, 0, 0, 0, 0, 0]);
     expect(stopped).toContain("Stopped and needs a person");
@@ -343,7 +349,7 @@ describe("status views", () => {
   test("overview keeps finished work out of the active lists and shows it as recently merged", () => {
     const snapshot = fullStatusFixture();
     snapshot.questions = [];
-    snapshot.items = snapshot.items.filter((item) => item.state === "merged");
+    snapshot.items = snapshot.items.filter((item) => isAt(item, "merged"));
     const html = render(model({ snapshot })).content;
     expect(tallies(html)).toEqual([0, 0, 0, 0, 0, 1, 0]);
     expect(overviewIds(html)).toEqual(["ENG-99"]);
@@ -454,7 +460,7 @@ describe("status views", () => {
     expect(issueRow(html, "ENG-99")).toContain('data-issue-state="done"');
     const open = snapshot.items.find((item) => item.id === "ENG-99");
     if (!open) throw new Error("missing item");
-    open.state = "running";
+    Object.assign(open, shown("agent"));
     const active = render(model({ snapshot, route: { view: "issues", id: null } })).content;
     expect(issueRow(active, "ENG-99")).toContain('data-issue-state="active"');
     expect(issueRow(active, "ENG-99")).not.toContain('data-issue-state="done"');
@@ -533,7 +539,7 @@ describe("status views", () => {
       title: "Archived by someone else",
       archivable: undefined,
     };
-    const stopped = { ...finished, id: "ENG-97", state: "stopped" as const, archivable: undefined };
+    const stopped = { ...finished, id: "ENG-97", ...shown("cancelled"), archivable: undefined };
     snapshot.items.push(archived, archivedElsewhere, stopped);
     const view = model({ snapshot, route: { view: "issues", id: null } });
     const html = render({ ...view, showCancelled: true }).content;
@@ -584,25 +590,25 @@ describe("status views", () => {
       project: /data-issue-project="([^"]+)"/.exec(row[0])?.[1],
       text: /data-issue-search="([^"]*)"/.exec(row[0])?.[1],
     }));
-    const shown = (query: string, state: "all" | "active" | "needs" | "done" = "all") =>
+    const found = (query: string, state: "all" | "active" | "needs" | "done" = "all") =>
       rows
         .filter((row) => issueRowMatches(row, { state, owner: "all", project: "", query }))
         .map((row) => row.id);
     const first = snapshot.items[0]!;
-    expect(shown(first.id.toLowerCase())).toContain(first.id);
+    expect(found(first.id.toLowerCase())).toContain(first.id);
     const word = first.title.split(" ").find((part) => part.length > 3)!;
-    expect(shown(` ${word.toUpperCase()} `)).toContain(first.id);
+    expect(found(` ${word.toUpperCase()} `)).toContain(first.id);
     const project = snapshot.items.find((item) => item.project)!;
-    expect(shown(project.project!.name)).toContain(project.id);
+    expect(found(project.project!.name)).toContain(project.id);
     const needs = rows.filter((row) => row.state === "needs").map((row) => row.id);
     expect(needs.length).toBeGreaterThan(0);
-    expect(shown("needs you")).toEqual(expect.arrayContaining(needs));
-    expect(shown("")).toEqual(rows.map((row) => row.id));
-    expect(shown("no-such-issue-zzz")).toEqual([]);
-    expect(shown(first.id, "done").length).toBeLessThanOrEqual(
+    expect(found("needs you")).toEqual(expect.arrayContaining(needs));
+    expect(found("")).toEqual(rows.map((row) => row.id));
+    expect(found("no-such-issue-zzz")).toEqual([]);
+    expect(found(first.id, "done").length).toBeLessThanOrEqual(
       rows.filter((row) => row.state === "done").length,
     );
-    for (const id of shown(first.title.slice(0, 6), "active"))
+    for (const id of found(first.title.slice(0, 6), "active"))
       expect(rows.find((row) => row.id === id)!.state).toBe("active");
   });
 
@@ -675,8 +681,8 @@ describe("status views", () => {
     const item = snapshot.items[0]!;
     item.queue = { position: 2, busySlots: 4, totalSlots: 4 };
     item.held = { reason: "blocked", blockers: ["PAS-367"] };
-    for (const state of ["queued", "merge_queue"] as const) {
-      item.state = state;
+    for (const where of ["slot", "delivery"] as const) {
+      Object.assign(item, shown(where));
       item.status = workStatus({ means: "waiting", line: "Waiting for PAS-367" });
       const page = render(model({ snapshot, route: { view: "issues", id: item.id } })).content;
       expect(page).toContain("Waiting for PAS-367");
@@ -689,7 +695,7 @@ describe("status views", () => {
     const run = snapshot.runs.find((entry) => entry.id === "r-102");
     const item = snapshot.items.find((entry) => entry.id === run?.itemId);
     if (!run || !item) throw new Error("missing fixture");
-    item.state = "merge_queue";
+    Object.assign(item, shown("delivery"));
     item.githubQueue = {
       position: 2,
       state: "AWAITING_CHECKS",

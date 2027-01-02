@@ -1,3 +1,5 @@
+import type { Said } from "../core";
+
 /* Invariant: What a plugin that answers signed-in requests from outside may do, as the member who connected. Paws checks the sign-in, the member's access, every input and the limit of changes before it does anything; nothing here can approve a start, a merge or an answer to a question. */
 
 /* Why: Paws never tells whether hidden work exists, so `not_found` covers work that isn't there and work the member can't see. */
@@ -61,18 +63,8 @@ export interface MemberWork {
   title: string;
   repository: string | null;
   intake: { source: string; key: string; receivedAt: string | null };
-  engine: {
-    state:
-      | "queued"
-      | "planning"
-      | "running"
-      | "awaiting_input"
-      | "verifying"
-      | "merge_queue"
-      | "merged"
-      | "completed"
-      | "stopped"
-      | "needs_human";
+  /* Invariant: `state` says whether the work goes on, `reason` why it waits or how it ended, and `step` which step of its workflow it is at. */
+  engine: Said & {
     since: string | null;
     version: number | null;
   };
@@ -323,7 +315,7 @@ export interface PluginMember {
     setDependencies(
       id: string,
       dependsOn: string[],
-    ): OrRefused<{ key: string; blockers: { key: string; state: string }[] }>;
+    ): OrRefused<{ key: string; blockers: (Said & { key: string })[] }>;
     pause(id: string, request: MemberControlRequest): OrRefused<MemberReceipt>;
     resume(id: string, request: MemberControlRequest): OrRefused<MemberReceipt>;
     stop(id: string, request: MemberControlRequest): OrRefused<MemberReceipt>;

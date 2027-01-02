@@ -1,3 +1,4 @@
+import { type Where } from "../core";
 /* Invariant: What one piece of work looks like, worked out from facts that were read before. It has no clock and no database, and
  * it only tells people. Nothing in Paws may decide from it. */
 export const MEANINGS = [
@@ -68,7 +69,7 @@ export type StepFact = Readonly<{
 }>;
 
 export type WorkFact = Readonly<{
-  state: "planned" | "active" | "paused" | "manual" | "failed" | Exclude<Outcome, "failed">;
+  where: Where;
   since: number | null;
   /* Invariant: What planned work waits for before any step of it begins, or completed work after all of them. */
   ask: Said | null;
@@ -238,11 +239,11 @@ function headlineOf(steps: readonly Found[]): Found | null {
 
 const OVER = {
   merged: { means: "done", code: "merged", ...fixed("Merged") },
-  completed: { means: "done", code: "completed", ...fixed("Completed") },
+  finished: { means: "done", code: "completed", ...fixed("Completed") },
   cancelled: { means: "cancelled", code: "cancelled", ...fixed("Cancelled") },
 } as const;
 const ENDED = {
-  done: OVER.completed,
+  done: OVER.finished,
   stopped: { means: "cancelled", code: "stopped", ...fixed("Stopped") },
   replaced: { means: "cancelled", code: "replaced", ...fixed("Replaced by a newer run") },
 } as const;
@@ -251,25 +252,25 @@ const ENDED = {
 function wholeOf({ work, run, steps }: StatusFacts): Judged | null {
   const over = run === null || run.ended !== null;
   if (work) {
-    const { state, since } = work;
-    if (state === "completed" && work.hold) return judged("waiting", work.hold);
-    if (state === "cancelled" || ((state === "merged" || state === "completed") && over))
-      return { ...OVER[state], since };
-    if (state === "paused") return plain("paused", "paused", since);
-    if (state === "manual")
-      return { ...plain("paused", "manual", since), ...fixed("Handed over for manual work") };
+    const { where, since } = work;
+    if (where === "finished" && work.hold) return judged("waiting", work.hold);
+    if (where === "cancelled" || ((where === "merged" || where === "finished") && over))
+      return { ...OVER[where], since };
+    if (where === "resume") return plain("paused", "paused", since);
   } else if (run && run.ended !== null) return { ...ENDED[run.ended], since: run.endedAt };
   const begun = steps.some(({ state, closed }) => !closed && state !== "open" && state !== "ready");
-  if (begun || (work && work.state !== "planned")) return null;
+  if (begun || (work && work.where !== "start")) return null;
   if (work?.ask) return judged("person", work.ask);
   if (work?.hold) return judged("waiting", work.hold);
   if (!work && steps.some(({ state }) => state === "ready")) return null;
   return plain("not_started", "not_started", work?.since ?? null);
 }
 
-const OUTCOMES: readonly string[] = ["merged", "completed", "cancelled", "failed"];
+const OUTCOMES: Partial<Record<Where, Outcome>> = {
+  ...{ merged: "merged", finished: "completed", cancelled: "cancelled", retry: "failed" },
+};
 function outcomeOf({ work, run }: StatusFacts, head: Found | null): Outcome | null {
-  if (work) return !work.hold && OUTCOMES.includes(work.state) ? (work.state as Outcome) : null;
+  if (work) return (!work.hold && OUTCOMES[work.where]) || null;
   if (run?.ended) return run.ended === "done" ? "completed" : "cancelled";
   return head?.now.means === "failed" ? "failed" : null;
 }
@@ -282,7 +283,7 @@ export function resolve(facts: StatusFacts) {
   const now =
     whole ??
     head?.now ??
-    (facts.work?.state === "failed"
+    (facts.work?.where === "retry"
       ? { ...plain("failed", "failed", since), ...fixed("Work stopped") }
       : facts.run === null
         ? { ...plain("unknown", "no_run", since), ...fixed("Its workflow run is missing") }

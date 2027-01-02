@@ -1,3 +1,4 @@
+import { isAt } from "../core";
 import type { CodeHostDelivery } from "../plugins";
 import {
   enqueueOutboxOnceSteps,
@@ -70,11 +71,7 @@ function* recheckMovedApprovalSteps(
   delivery: OutsidePushDelivery,
   now: number,
 ) {
-  if (
-    item.state !== "awaiting_input" ||
-    item.cancelRequested ||
-    !/^[a-f0-9]{40}$/i.test(delivery.head)
-  )
+  if (!isAt(item, "answer") || item.cancelRequested || !/^[a-f0-9]{40}$/i.test(delivery.head))
     return false;
   const question = yield* openQuestionRowSteps(q, item.sessionId);
   if (!question || question.itemId !== item.id || question.kind !== "link") return false;
@@ -131,7 +128,7 @@ export function* outsidePushSteps(
     itemId: item.id,
     branch: delivery.branch,
     sender: delivery.sender,
-    running: item.state === "running",
+    running: isAt(item, "agent"),
     jobReady: false,
   };
 }

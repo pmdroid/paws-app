@@ -1,3 +1,4 @@
+import { isAt } from "../core";
 import { startupItemsSteps, type Db, type StartupItemRow, type StartupVmRow } from "../db";
 
 export const STARTUP_PHASES = [
@@ -47,9 +48,8 @@ function failedAttempt(vm: StartupVmRow): boolean {
 function outcomeOf(record: StartupRecord, firstTurnAt: number | null): StartupOutcome {
   if (firstTurnAt !== null) return "started";
   const names = new Set(record.events.map((event) => event.event));
-  if (names.has("cancel") || record.state === "cancelled") return "cancelled";
-  if (names.has("work_failed") || names.has("run_failed") || record.state === "failed")
-    return "failed";
+  if (names.has("cancel") || isAt(record, "cancelled")) return "cancelled";
+  if (names.has("work_failed") || names.has("run_failed") || isAt(record, "retry")) return "failed";
   return "waiting";
 }
 

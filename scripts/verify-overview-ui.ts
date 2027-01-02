@@ -8,6 +8,7 @@ import { chromium, expect } from "@playwright/test";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { handleStatusRequest } from "../src/dashboard";
+import { shown } from "../src/dashboard/test/place";
 import { gitHubSession } from "../test/dashboard-screens/code-host";
 import { localSessionResponse } from "../test/local-session";
 
@@ -264,8 +265,7 @@ try {
       Object.assign(item, {
         workItemId: "paused-item",
         version: 7,
-        state: "stopped",
-        workState: "paused",
+        ...shown("resume"),
         repository: "acme/platform",
       });
       await page.route("**/api/overview", (route) => route.fulfill({ json: paused }));
@@ -290,7 +290,7 @@ try {
         version: 7,
         action: "resume",
       });
-      Object.assign(item, { workItemId: "failed-item", workState: "failed", version: 8 });
+      Object.assign(item, { workItemId: "failed-item", ...shown("retry"), version: 8 });
       await page.goto(board);
       await page.getByRole("button", { name: "Retry: ENG-102" }).click();
       await expect(

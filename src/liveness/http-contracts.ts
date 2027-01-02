@@ -1,5 +1,6 @@
 import { z } from "zod";
-import { WORK_ITEM_STATES } from "../core";
+import type { Work } from "../core";
+import { WORK_LIVES, WORK_REASONS, WORK_STEPS } from "../core";
 import { errorBody, route, type RouteContract } from "../http-contract";
 
 const driver = z.enum(["job", "runner", "question", "wait", "person", "none"]);
@@ -9,7 +10,9 @@ const stuckWork = z.object({
     z.object({
       itemId: z.string(),
       key: z.string(),
-      state: z.enum(WORK_ITEM_STATES),
+      state: z.enum(WORK_LIVES),
+      reason: z.enum(WORK_REASONS).nullable(),
+      step: z.enum(WORK_STEPS).nullable(),
       stateSince: z.int(),
       stateAgeMs: z.int().nonnegative(),
       driver,
@@ -25,7 +28,7 @@ const stuckWork = z.object({
 });
 
 export type StuckWork = z.infer<typeof stuckWork>;
-export type ItemDriver = StuckWork["items"][number];
+export type ItemDriver = Omit<StuckWork["items"][number], "state" | "reason" | "step"> & Work;
 
 export const stuckWorkContract = route({
   method: "GET",

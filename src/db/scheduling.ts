@@ -1,19 +1,15 @@
+import { isAtSql, workAt } from "./work-at";
+import { leftMergeSql } from "./merge-queue";
 import { itemKeySql } from "./item-key";
-import {
-  and,
-  asc,
-  eq,
-  gt,
-  inArray,
-  isNotNull,
-  isNull,
-  notExists,
-  or,
-  sql,
-  type SQL,
-} from "drizzle-orm";
+import { and, asc, eq, gt, isNotNull, isNull, notExists, or, sql, type SQL } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
-import { JOB_KIND, delegationHasOpenWork, type WorkItemState } from "../core";
+import {
+  JOB_KIND,
+  UNDER_WAY,
+  delegationHasOpenWork,
+  type WorkItemState,
+  type WorkAt,
+} from "../core";
 import { type Q, type Db } from "./db";
 import { clearAbandonedRunnerReservationsSteps } from "./runner-reservations";
 import { jsonItemId } from "./jobs";
@@ -33,6 +29,7 @@ export type SchedulerItem = {
   position: number;
   absent: number;
   state: WorkItemState;
+  at: WorkAt | null;
   version: number;
   createdAt: number;
   pullOpenedAt: number | null;
@@ -208,6 +205,8 @@ export async function saveSchedulerAdmission(store: Db, row: SchedulerAdmission)
 export function* schedulerItemsSteps(q: Q, now: number) {
   yield* clearAbandonedRunnerReservationsSteps(q, now);
   const i = alias(q.t.workItem, "i");
+  const ahead = alias(q.t.workItem, "ow");
+  const event = alias(q.t.workItemEvent, "ev");
   const e = alias(q.t.mergeQueueEntry, "e");
   const c = alias(q.t.workItemScheduling, "c");
   const r = alias(q.t.workItemRepository, "r");
@@ -225,6 +224,7 @@ export function* schedulerItemsSteps(q: Q, now: number) {
           sql`EXISTS(SELECT 1 FROM work_item_specification f WHERE f.item_id=i.id AND f.present=0)`,
         ),
         state: i.state,
+        at: workAt(q, i),
         version: i.version,
         createdAt: i.createdAt,
         pullOpenedAt: q.t.itemPullRequest.openedAt,
@@ -252,23 +252,21 @@ export function* schedulerItemsSteps(q: Q, now: number) {
         turn: sql<string>`COALESCE('user:'||i.owner_user_id,'')`,
         mergePosition:
           num(sql`CASE WHEN e.item_id IS NULL THEN NULL ELSE (SELECT count(*) FROM merge_queue_entry o
-          JOIN work_item ow ON ow.id=o.item_id WHERE o.repository=e.repository
-          AND ow.state IN ('merge_queue','verifying') AND ow.cancel_requested=0
+          JOIN ${q.t.workItem} ow ON ow.id=o.item_id WHERE o.repository=e.repository
+          AND ${isAtSql(q, ahead, "delivery", "closeout")} AND ow.cancel_requested=0
           AND (o.ready_at<e.ready_at OR (o.ready_at=e.ready_at AND o.item_id<=e.item_id))) END`),
         mergeAt:
-          num(sql`COALESCE(e.ready_at,CASE WHEN i.state='queued' THEN (SELECT ev.at FROM work_item_event ev
+          num(sql`COALESCE(e.ready_at,CASE WHEN ${isAtSql(q, i, "slot")} THEN (SELECT ev.at FROM ${q.t.workItemEvent} ev
           WHERE ev.id=(SELECT MAX(last.id) FROM work_item_event last WHERE last.item_id=i.id)
-          AND ev.kind='restart' AND (ev.from_state='merge_queue' OR (ev.from_state='verifying'
-            AND (SELECT p.from_state FROM work_item_event p WHERE p.item_id=i.id AND p.id<ev.id
-              AND p.to_state='verifying' AND p.from_state<>'verifying' ORDER BY p.id DESC LIMIT 1)='merge_queue'))) END)`),
+          AND ev.kind='restart' AND ${leftMergeSql(q, event)}) END)`),
       })
       .from(i)
       .leftJoin(q.t.itemPullRequest, eq(q.t.itemPullRequest.itemId, i.id))
-      .leftJoin(e, and(eq(e.itemId, i.id), inArray(i.state, ["merge_queue", "verifying"])))
+      .leftJoin(e, and(eq(e.itemId, i.id), isAtSql(q, i, "delivery", "closeout")))
       .leftJoin(c, eq(c.itemId, i.id))
       .leftJoin(r, eq(r.itemId, i.id))
       .where(
-        sql`${sql.raw(delegationHasOpenWork("i.delegation_id"))} OR i.state IN ('running','verifying','recovering','awaiting_input','paused','merge_queue')
+        sql`${sql.raw(delegationHasOpenWork("i.delegation_id"))} OR ${isAtSql(q, i, ...UNDER_WAY)}
         OR EXISTS(SELECT 1 FROM run live WHERE live.item_id=i.id AND live.status IN ('active','provisioning'))`,
       )
       .orderBy(asc(i.id)),
@@ -316,7 +314,7 @@ export function* pendingRunnerWaitsSteps(q: Q) {
         itemId: i.id,
         jobId: j.id,
         merging: num(sql`EXISTS(SELECT 1 FROM merge_queue_entry e WHERE e.item_id=i.id)`),
-        verifying: num(sql`i.state='verifying'`),
+        verifying: num(isAtSql(q, i, "closeout")),
         payload: jsonText(j.payload),
       })
       .from(i)
@@ -326,9 +324,7 @@ export function* pendingRunnerWaitsSteps(q: Q) {
           AND q.queue IN (${sql.raw(`'${JOB_KIND.resume}','${JOB_KIND.reverify}'`)})
           AND ${jsonItemId(sql.raw("q.payload"))}=i.id ORDER BY q.id DESC LIMIT 1)`,
       )
-      .where(
-        and(inArray(i.state, ["recovering", "verifying", "merge_queue"]), eq(i.cancelRequested, 0)),
-      ),
+      .where(and(isAtSql(q, i, "interrupted", "closeout", "delivery"), eq(i.cancelRequested, 0))),
   );
 }
 
@@ -346,12 +342,12 @@ export function* schedulerRunnerSlotsSteps(q: Q, now: number) {
         and(
           isNotNull(runnerId),
           eq(item.cancelRequested, 0),
-          inArray(item.state, ["queued", "running", "recovering", "verifying"]),
+          isAtSql(q, item, "slot", "agent", "interrupted", "closeout"),
           or(
             eq(job.status, "pending"),
             and(eq(job.status, "running"), or(isNull(job.lockedUntil), gt(job.lockedUntil, now))),
           ),
-          sql`(${item.state}='queued' OR NOT EXISTS(SELECT 1 FROM runner_work w JOIN run mine ON mine.id=w.run_id
+          sql`(${isAtSql(q, item, "slot")} OR NOT EXISTS(SELECT 1 FROM runner_work w JOIN run mine ON mine.id=w.run_id
             WHERE mine.item_id=${item.id} AND w.ended_at IS NULL AND w.lease_until>${runnerLeaseCutoff(now)}))`,
           sql`NOT ${runnerReserved(sql`${item.id}`, now)}`,
         ),

@@ -1,3 +1,4 @@
+import { isAt } from "../../src/dashboard/src/work-place";
 import { getWorkItemSteps } from "../../src/db";
 import { parseIssueListResponse } from "../../src/dashboard/src/contract";
 import { startServer } from "../../src/server";
@@ -165,7 +166,7 @@ export default {
           restoredList.status === 200 &&
           restoredEntry?.id === beforeEntry.id &&
           restoredEntry.archivedAt === undefined &&
-          restoredEntry.state === "merged" &&
+          isAt(restoredEntry, "merged") &&
           matching.length === 1 &&
           matching[0]?.id === item.key &&
           after.key === item.key &&

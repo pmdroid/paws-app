@@ -1,3 +1,4 @@
+import { isAt } from "../core";
 import { journal, journalCaught } from "../journal";
 import { incrementCounter, type MetricsRecorder } from "../metrics";
 import { jsonResponse, readBoundedJson } from "../webhook-body";
@@ -394,7 +395,7 @@ export function createRunnerResults(options: {
           if (queued.state === "delivered") return true;
           if (
             queued.state !== "delivering" ||
-            item.state !== "running" ||
+            !isAt(item, "agent") ||
             item.cancelRequested ||
             !workspaceMemberUsable(member) ||
             !(yield* pawsWorkInWorkspaceSteps(q, item.id, queued.workspaceId)) ||

@@ -14,7 +14,7 @@ import {
   type JobContext,
   type LeaveQueue,
 } from "../db";
-import { repositoryIdOf } from "../core";
+import { isAt, repositoryIdOf } from "../core";
 import { journalCaught } from "../journal";
 import type { QueueEntry } from "../plugins";
 import { acceptedCommitSteps } from "./accepted";
@@ -151,7 +151,7 @@ export function leaveQueueHandler(store: Db, hostOf: HostOf, now: () => number) 
     /* Why: Work that is back in the merge lane with the commit that it handed over decides there whether its pull request stays.
      * With another commit it may wait for a person, while the code host merges the old one. */
     const stays = await store.run(function* (q) {
-      if ((yield* getWorkItemSteps(q, work))?.state !== "merge_queue") return false;
+      if (!isAt(yield* getWorkItemSteps(q, work), "delivery")) return false;
       const head = (yield* mergeExecutionSteps(q, work))?.input.head;
       return head !== undefined && (yield* acceptedCommitSteps(q, work, head));
     });
@@ -161,7 +161,7 @@ export function leaveQueueHandler(store: Db, hostOf: HostOf, now: () => number) 
       const [repositoryOwner = "", repositoryName = ""] = change.repository.split("/");
       await store.transaction(function* (q) {
         /* Why: The sweep for hand merges finishes work that waits, and it skips work with a saved merge. */
-        if ((yield* getWorkItemSteps(q, work, true))?.state !== "cancelled") return;
+        if (!isAt(yield* getWorkItemSteps(q, work, true), "cancelled")) return;
         const call = yield* mergeExecutionSteps(q, work);
         const pull = yield* getItemPullRequestSteps(q, work);
         yield* recordConfirmedRemoteMergeSteps(q, {

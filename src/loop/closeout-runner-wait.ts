@@ -1,4 +1,4 @@
-import { RETRY_NEW_VM } from "../core";
+import { isAt, RETRY_NEW_VM } from "../core";
 import {
   getWorkItemSteps,
   hasLiveIssueVm,
@@ -63,7 +63,7 @@ function* openQuestionSteps(q: Q, item: WorkItemRecord) {
 export function* keepForRunnerAnswerSteps(q: Q, job: Job, now: number): Steps<boolean> {
   const { itemId, waitsFor } = job.payload as { itemId: string; waitsFor?: string[] };
   const item = waitsFor ? yield* getWorkItemSteps(q, itemId, true) : null;
-  if (item?.state !== "awaiting_input" || item.cancelRequested) return false;
+  if (!item || !isAt(item, "answer") || item.cancelRequested) return false;
   if (!(yield* openQuestionSteps(q, item))) return false;
   const { payload, attempts } = job;
   const runAt = now + LOOK_AGAIN_MS;
@@ -82,7 +82,7 @@ export function* closeoutRunnerWaitSteps(
   const item = yield* getWorkItemSteps(q, itemId, true);
   if (!item || item.cancelRequested) return;
   if (line !== null) {
-    if (item.state !== "verifying" && item.state !== "merge_queue") return;
+    if (!isAt(item, "closeout", "delivery")) return;
     if (line !== machineWaitLine(yield* workMachineSteps(q, itemId), now)) return;
     const key = `${item.currentRunId}:closeout-runner-wait:${item.checkpoint?.wipCommit}:${line}`;
     yield* postNoteSteps(q, questionSession(item), item, line, key, now);

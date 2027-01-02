@@ -1,3 +1,4 @@
+import { isAt } from "../work-place";
 import { renderToStaticMarkup } from "react-dom/server.browser";
 import {
   ArrowRight,
@@ -12,18 +13,19 @@ import {
   CircleStop,
   RotateCcw,
 } from "lucide-react";
+import { OVER, type Where } from "../../../core";
 import type { IssueDetailResponse, StatusRun, StatusTimeCost } from "../contract";
 import { clock24, plainTask } from "./format";
 import { causeWords } from "./meaning";
 import { stateTitle } from "./state-times";
 import { agentCost, vmCost, totalCost, meterDuration } from "./issue-time-cost";
 
+const WORKED: readonly Where[] = ["start", "agent", "closeout"];
+
 export function usageSummary(model: StatusTimeCost, cost: string, turns: number) {
   const { elapsed } = model.issue;
   const states = model.items.find((row) => row.role === "issue")?.states ?? [];
-  const work = states
-    .filter((s) => ["running", "verifying", "planning"].includes(s.state))
-    .reduce((n, s) => n + s.ms, 0);
+  const work = states.filter((s) => WORKED.includes(s.state)).reduce((n, s) => n + s.ms, 0);
   const duration = states.reduce((n, s) => n + s.ms, 0);
   return renderToStaticMarkup(
     <>
@@ -121,15 +123,7 @@ const labels: Record<string, string> = {
   closeout_accepted: "Checks accepted",
   ci_rerun: "CI rerun requested",
 };
-const outcomes = new Set([
-  "merged",
-  "completed",
-  "failed",
-  "cancelled",
-  "manual",
-  "stopped",
-  "needs_human",
-]);
+const outcomes: readonly Where[] = [...OVER, "retry"];
 
 function reviewSummary(first: number, last: number, reason: string | null) {
   const count = last - first + 1;
@@ -187,10 +181,10 @@ function steps(snapshot: IssueDetailResponse, run?: StatusRun) {
     if (reason === "answer") text = "Answer received";
     if (
       event === "closeout_accepted" ||
-      (e.from === "verifying" && (event === "restart" || e.kind === "ask"))
+      (e.from === "closeout" && (event === "restart" || e.kind === "ask"))
     )
       round++;
-    if (event === "restart" && e.from === "verifying") {
+    if (event === "restart" && e.from === "closeout") {
       if (current.kind !== "review") {
         firstRound = round;
         if (checkRow) current.rows = current.rows.filter((row) => row !== checkRow);
@@ -210,12 +204,11 @@ function steps(snapshot: IssueDetailResponse, run?: StatusRun) {
       );
       const next = timeline
         .slice(i + 1)
-        .find((entry) => entry.from === "awaiting_input" && entry.kind !== "ask");
+        .find((entry) => entry.from === "answer" && entry.kind !== "ask");
       const answered =
         q?.answeredAt ??
         (next?.reason === "answer" || next?.event === "answered" ? next.at : undefined);
-      const waiting =
-        !answered && !next && item.state === "awaiting_input" && (!q || q.status === "open");
+      const waiting = !answered && !next && isAt(item, "answer") && (!q || q.status === "open");
       const question =
         q?.body
           .match(/^[^?]*\?/u)?.[0]
@@ -255,14 +248,14 @@ function steps(snapshot: IssueDetailResponse, run?: StatusRun) {
         current.rows.push({ at: opened, text: item.pr.url });
       }
       continue;
-    } else if (outcomes.has(e.to) && e.from !== e.to) {
+    } else if (outcomes.includes(e.to) && e.from !== e.to) {
       current = add(
-        e.to === "merged" || e.to === "completed" ? "outcome" : "stopped",
+        e.to === "merged" || e.to === "finished" ? "outcome" : "stopped",
         at,
         stateTitle(e.to),
         reason?.replaceAll("_", " ") ?? "",
       );
-    } else if (event === "restart" && reason !== "follow_up" && e.from !== "awaiting_input") {
+    } else if (event === "restart" && reason !== "follow_up" && e.from !== "answer") {
       if (reason === "ci" || reason === "conflict") {
         text = causeWords(reason);
         current = add("update", at, text, "Returned to the agent");

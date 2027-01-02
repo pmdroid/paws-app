@@ -1,4 +1,4 @@
-import { isTerminalWorkItemState, ulid, ULID_PATTERN } from "../core";
+import { isAt, isOver, ulid, ULID_PATTERN } from "../core";
 import { dashboardIssuePath } from "../dashboard-links";
 import {
   auditWorkspaceAccessSteps,
@@ -95,14 +95,13 @@ function* reachSteps(q: Q, scope: RuntimeReadScope, idOrKey: string): Steps<Reac
   const started = start.startedAt !== null;
   const owner = started
     ? start.startedBy === scope.userId
-    : item.state === "proposed" && start.proposedBy === scope.userId;
+    : isAt(item, "start") && start.proposedBy === scope.userId;
   if (!owner) return hidden;
   const member = yield* workspaceMemberSteps(q, scope.workspaceId, scope.userId);
   if (member === null) return hidden;
   if (String(member.role) === "observer")
     return { ok: false, refusal: refusal("refused", WORK_FILE_OBSERVER) };
-  if (isTerminalWorkItemState(item.state))
-    return { ok: false, refusal: refusal("refused", WORK_FILE_CLOSED) };
+  if (isOver(item)) return { ok: false, refusal: refusal("refused", WORK_FILE_CLOSED) };
   const preapproved = repository !== null && (scope.startRepositories ?? []).includes(repository);
   return { ok: true, item, started, approval: started && !preapproved };
 }
@@ -168,7 +167,7 @@ export function createLiveAttachmentWriter(options: {
     origin: string | null,
   ): MemberFileAdded {
     return {
-      status: statusOf(row, item !== null && item.state !== "proposed"),
+      status: statusOf(row, item !== null && !isAt(item, "start")),
       id: row.status === "applied" ? row.fileId : null,
       request_id: row.id,
       untrusted_name: row.filename ?? "",
@@ -238,7 +237,7 @@ export function createLiveAttachmentWriter(options: {
       const earlier = await receipt(scope, input.idempotencyKey, "delete");
       if (earlier !== null) {
         if ("refusal" in earlier) return earlier.refusal;
-        const started = earlier.item !== null && earlier.item.state !== "proposed";
+        const started = earlier.item !== null && !isAt(earlier.item, "start");
         return {
           status: statusOf(earlier.row, started),
           id: earlier.row.fileId ?? "",

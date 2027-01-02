@@ -2,7 +2,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { runAgent, type RunAgentOptions, type RunAgentResult } from "../../src/acp";
 import { createCloseoutSession, workspacePolicyFiles } from "../../src/closeout-spec";
-import { latestCandidateRisk, listWorkItemsByStates } from "../../src/db";
+import { latestCandidateRisk, listWorkItemsAt } from "../../src/db";
 import { cloneRunnerPg } from "../e2e-harness";
 import { runnerCheckout } from "../helpers";
 import type { Proof } from "./harness";
@@ -90,7 +90,7 @@ export default {
       ) === true && pr.body.includes("[format] widgets.txt:1"),
       pr?.body,
     );
-    const [item] = await listWorkItemsByStates(proof.store, ["awaiting_input"]);
+    const [item] = await listWorkItemsAt(proof.store, ["answer"]);
     const risk = item && (await latestCandidateRisk(proof.store, item.id));
     proof.expect(
       "The baseline path requires approval before GitHub receives a merge request",

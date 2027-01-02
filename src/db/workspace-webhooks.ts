@@ -14,6 +14,7 @@ import { ownerWorkspaceSteps } from "./item-workspace";
 import { filedIssueOriginsSteps } from "./item-filed-issues";
 import { ITEM_DEPENDENCY } from "./task-blocks";
 import {
+  isAt,
   LINEAR_PROVIDER as PROJECT_TRACKER,
   MAX_WORK_ITEM_PROJECT_LENGTH,
   hostAddress,
@@ -318,7 +319,7 @@ export function* reminderTargetSteps(
   if (item.cancelRequested) return null;
   const path = dashboardIssuePath(item.id);
   if (questionId === null) {
-    if (item.state !== "proposed") return null;
+    if (!isAt(item, "start")) return null;
     const request = yield* mcpStartRequestSteps(q, item.id);
     if (!request || request.resolution !== null || request.requestedAt !== since) return null;
     const start = yield* workStartSteps(q, item.id);
@@ -366,7 +367,7 @@ export function* enqueueWorkspaceWebhookSteps(q: Q, source: EventInput): Steps<v
   const item = yield* getWorkItemSteps(q, source.itemId);
   // Why: A failure also sets cancelRequested, so the two events for an ended item skip that gate.
   const ended = source.type === "item.failed" || source.type === "item.cancelled";
-  if (!item || (!ended && (item.cancelRequested || item.state === "cancelled"))) return;
+  if (!item || (!ended && (item.cancelRequested || isAt(item, "cancelled")))) return;
   const issueKey = item.linearIdentifier;
   const issueId = item.linearIssueId;
   const projectId = item.projectId || null;
@@ -446,7 +447,7 @@ export function* enqueueWorkspaceWebhookSteps(q: Q, source: EventInput): Steps<v
       data = { ...issue, pull_number: source.pullNumber, url: source.url };
       break;
     case "pull_request.merged":
-      if (!pull(source) || item.state !== "merged") return;
+      if (!pull(source) || !isAt(item, "merged")) return;
       identity = String(source.pullNumber);
       data = {
         ...issue,
@@ -458,12 +459,12 @@ export function* enqueueWorkspaceWebhookSteps(q: Q, source: EventInput): Steps<v
       };
       break;
     case "item.failed":
-      if (item.state !== "failed" || !/^[a-z][a-z_]{0,63}$/.test(source.reason)) return;
+      if (!isAt(item, "retry") || !/^[a-z][a-z_]{0,63}$/.test(source.reason)) return;
       identity = String(source.version);
       data = { ...issue, reason: source.reason, url };
       break;
     case "item.cancelled":
-      if (item.state !== "cancelled") return;
+      if (!isAt(item, "cancelled")) return;
       identity = "cancelled";
       data = { ...issue, url };
       break;

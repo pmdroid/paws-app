@@ -1,3 +1,4 @@
+import { isAt } from "../work-place";
 import { recordWaitSteps } from "../../../db";
 import { afterEach, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -238,12 +239,14 @@ describe("live status provider", () => {
     const body = parseIssueListResponse(await response!.json());
     expect(body.ok).toBe(true);
     if (!body.ok) return;
-    expect(body.response.issues.find((item) => item.id === "legacy-budget")?.state).toBe(
-      "needs_human",
-    );
-    expect(body.response.issues.find((item) => item.id === "budget-question")?.state).toBe(
-      "awaiting_input",
-    );
+    expect(body.response.issues.find((item) => item.id === "legacy-budget")).toMatchObject({
+      state: "waiting",
+      reason: "retry",
+    });
+    expect(body.response.issues.find((item) => item.id === "budget-question")).toMatchObject({
+      state: "waiting",
+      reason: "answer",
+    });
     const asked = await handleStatusRequest(new Request("http://127.0.0.1/api/questions"), {
       store: db,
       env: {},
@@ -785,9 +788,11 @@ describe("live status provider", () => {
     expect(statusIntegrity(await listRecords(provider))).toEqual([]);
     expect(parsed.response.source).toBe("live");
     expect(parsed.response.project.team).toBe("Paws");
-    expect(parsed.response.issues.map((item) => [item.id, item.state])).toEqual([
-      ["ENG-3", "merge_queue"],
-      ["ENG-2", "awaiting_input"],
+    expect(
+      parsed.response.issues.map((item) => [item.id, item.state, item.reason, item.step]),
+    ).toEqual([
+      ["ENG-3", "open", null, "pull_request"],
+      ["ENG-2", "waiting", "answer", "implement"],
     ]);
     expect(parsed.response.issues.every((item) => item.blockers.length === 0)).toBe(true);
     const records = await issueRecords(provider);
@@ -1507,13 +1512,13 @@ describe("live status provider", () => {
     expect(ids).not.toContain("ENG-OLD");
     const old = await provider.issue("ENG-OLD");
     expect(old && [old.issue, ...old.earlierSessions].map((item) => [item.id, item.state])).toEqual(
-      [["ENG-OLD", "stopped"]],
+      [["ENG-OLD", "cancelled"]],
     );
 
     for (let index = 0; index < STATUS_RECENT_LIMIT + 5; index += 1)
       await finish(`ENG-${100 + index}`, now - 120_000 - index * 1_000);
     const capped = (await provider.issues()).issues;
-    const finished = capped.filter((item) => item.state !== "queued").map((item) => item.id);
+    const finished = capped.filter((item) => !isAt(item, "slot")).map((item) => item.id);
     expect(finished).toHaveLength(STATUS_RECENT_LIMIT);
     expect(finished).toContain("ENG-RECENT");
     expect(finished).toContain("ENG-100");

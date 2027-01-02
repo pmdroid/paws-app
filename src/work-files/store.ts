@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { isTerminalWorkItemState, ulid } from "../core";
+import { isOver, ulid } from "../core";
 import {
   deleteWorkItemFileSteps,
   deleteWorkItemFilesSteps,
@@ -151,7 +151,7 @@ export async function addWorkItemFile(
       if (input.direction === "input") {
         // Why: Serialize with dismissal and other state changes so a late upload cannot attach to a closed item after its files were removed.
         const item = yield* getWorkItemSteps(q, input.itemId, true);
-        if (item === null || isTerminalWorkItemState(item.state)) return null;
+        if (item === null || isOver(item)) return null;
       }
       return yield* insertWorkItemFileSteps(q, row);
     });

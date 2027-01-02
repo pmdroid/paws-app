@@ -3,6 +3,8 @@ import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { runDir } from "../acp";
 import {
+  isOpen,
+  isAt,
   JOB_KIND,
   RUNNER_CAPACITY_WAIT_MS,
   RunnerCapacityWait,
@@ -90,9 +92,9 @@ export async function waitingForRunnerSlot(
     !waited ||
     !item ||
     item.cancelRequested ||
-    !["queued", "running", "recovering", "verifying", "merge_queue"].includes(item.state) ||
+    !isOpen(item) ||
     state.shuttingDown() ||
-    (item.state !== "queued" &&
+    (!isAt(item, "slot") &&
       waited.runnerIds.length === 0 &&
       !waited.runnerFault &&
       state.now() - waited.since >= RUNNER_CAPACITY_WAIT_MS) ||

@@ -1,5 +1,6 @@
-import { and, desc, eq, inArray, isNull, notInArray, sql } from "drizzle-orm";
-import { TERMINAL_WORK_ITEM_STATES } from "../core";
+import { isAtSql } from "./work-at";
+import { not, and, desc, eq, inArray, isNull, sql } from "drizzle-orm";
+import { OVER } from "../core";
 import type { Q } from "./db";
 import { itemKeySql } from "./item-key";
 import { issueRefOf, linkedPullOf } from "./items";
@@ -40,7 +41,7 @@ export function* ciRunItemsSteps(q: Q, owner: string, repo: string) {
         and(
           sql`lower(${binding.owner}) = lower(${owner})`,
           sql`lower(${binding.repo}) = lower(${repo})`,
-          notInArray(item.state, [...TERMINAL_WORK_ITEM_STATES, "failed"]),
+          not(isAtSql(q, item, ...OVER, "retry")),
         ),
       ),
   );

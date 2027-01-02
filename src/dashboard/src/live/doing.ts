@@ -1,20 +1,14 @@
 import type { ItemActivityFacts, ItemHold } from "../../../db";
+import type { Where } from "../../../core";
 import type { DoingPhase, StatusCurrentPhase, StatusDoing } from "../contract";
 
 export const STALL_MS = 30 * 60_000;
 
-const SHOWN = new Set([
-  "planning",
-  "queued",
-  "running",
-  "verifying",
-  "recovering",
-  "awaiting_input",
-]);
-const STALLABLE = new Set(["running", "verifying", "recovering"]);
+const WORKS: readonly Where[] = ["agent", "closeout", "interrupted"];
+const SHOWN: readonly Where[] = ["start", "slot", "answer", ...WORKS];
 
 export type DoingInput = {
-  state: string;
+  where: Where;
   facts: ItemActivityFacts;
   hold: ItemHold | undefined;
   question: string | null;
@@ -25,17 +19,17 @@ export type DoingInput = {
 };
 
 export function doingOf(input: DoingInput): StatusDoing | undefined {
-  if (!SHOWN.has(input.state)) return undefined;
+  if (!SHOWN.includes(input.where)) return undefined;
   const doing = baseDoing(input);
   const stalled =
     (doing.kind === "slot" || doing.kind === "idle") &&
-    STALLABLE.has(input.state) &&
+    WORKS.includes(input.where) &&
     input.now - input.lastChange >= STALL_MS;
   return stalled ? { ...doing, stalled: true } : doing;
 }
 
 function baseDoing({
-  state,
+  where,
   facts,
   hold,
   question,
@@ -44,7 +38,7 @@ function baseDoing({
   lastChange,
 }: DoingInput): StatusDoing {
   const changed = new Date(lastChange).toISOString();
-  if (state === "awaiting_input")
+  if (where === "answer")
     return { kind: "person", runners: [], since: changed, ...(question ? { question } : {}) };
   const pause = facts.usagePause;
   if (pause)
@@ -60,7 +54,7 @@ function baseDoing({
       kind: "running",
       runners: [facts.liveRunner],
       since: null,
-      ...(state === "running" && phase !== null ? { phase } : {}),
+      ...(where === "agent" && phase !== null ? { phase } : {}),
     };
   // Why: An item whose issue VM is being set up is assigned to that VM; it isn't waiting for a slot.
   if ((facts.slotWait || hold?.reason === "slot") && currentPhase?.code.startsWith("issue_vm_"))

@@ -1,20 +1,9 @@
+import { workAt, isAtSql } from "./work-at";
 import type { MergeWaitMarkKind } from "./schema-pg";
 import { itemKeySql } from "./item-key";
-import {
-  and,
-  asc,
-  eq,
-  gte,
-  inArray,
-  isNotNull,
-  isNull,
-  lt,
-  notInArray,
-  or,
-  sql,
-} from "drizzle-orm";
+import { and, asc, eq, gte, inArray, isNotNull, isNull, lt, not, or, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
-import { BLOCKING_QUESTION_EVENT, TERMINAL_WORK_ITEM_STATES } from "../core";
+import { BLOCKING_QUESTION_EVENT, OVER } from "../core";
 import { type Q } from "./db";
 
 export type { MergeWaitMarkKind };
@@ -40,7 +29,7 @@ export function* stageHistorySteps(
     q.orm
       .select({ id: w.id })
       .from(w)
-      .where(and(notInArray(w.state, [...TERMINAL_WORK_ITEM_STATES]), lt(w.createdAt, window.to))),
+      .where(and(not(isAtSql(q, w, ...OVER)), lt(w.createdAt, window.to))),
   );
   const ids = [...new Set([...touched, ...open].map((row) => row.id))];
   if (ids.length === 0) return { items: [], events: [], questions: [], marks: [] };
@@ -53,6 +42,7 @@ export function* stageHistorySteps(
         title: w.title,
         createdAt: w.createdAt,
         state: w.state,
+        at: workAt(q, w),
         owner: r.owner,
         repo: r.repo,
       })
@@ -70,7 +60,15 @@ export function* stageHistorySteps(
   if (kept.length === 0) return { items, events: [], questions: [], marks: [] };
   const events = yield* q.all(
     q.orm
-      .select({ itemId: e.itemId, at: e.at, fromState: e.fromState, toState: e.toState })
+      .select({
+        itemId: e.itemId,
+        at: e.at,
+        event: e.event,
+        fromState: e.fromState,
+        fromStep: e.fromStep,
+        toState: e.toState,
+        toStep: e.toStep,
+      })
       .from(e)
       .where(and(inArray(e.itemId, kept), lt(e.at, window.to)))
       .orderBy(asc(e.itemId), asc(e.version)),

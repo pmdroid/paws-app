@@ -10,7 +10,13 @@ import { isOwnAgent, type AgentWithSignIns } from "../plugins";
 import { expireSignInSteps, runnerSignIn } from "../agent-auth";
 import { setTimeout as delay } from "node:timers/promises";
 import type { z } from "zod";
-import { errorSummary, RunnerBlockedError, RunnerCapacityWait, repositoryIdOf } from "../core";
+import {
+  isAt,
+  errorSummary,
+  RunnerBlockedError,
+  RunnerCapacityWait,
+  repositoryIdOf,
+} from "../core";
 import { RunnerWorkFencedError } from "./failure";
 import { blockingIssuesSteps } from "../intake";
 import {
@@ -255,8 +261,7 @@ export function createRunnerWork(options: {
       (!checkpointing &&
         (!["provisioning", "active"].includes(run!.status) ||
           item.cancelRequested ||
-          (!(allowQueued && item.state === "queued") &&
-            !["running", "verifying", "awaiting_input"].includes(item.state))))
+          (!(allowQueued && isAt(item, "slot")) && !isAt(item, "agent", "closeout", "answer"))))
     )
       throw new Error("Run is no longer active.");
     const sessionId = item.sessionKey;
@@ -267,7 +272,7 @@ export function createRunnerWork(options: {
       (!sessionId || (yield* getLinearSessionAccessSteps(q, sessionId)) !== "allowed")
     )
       throw new Error("Linear task access is unavailable.");
-    if (item.state === "awaiting_input" && !allowPendingQuestion && !checkpointing) {
+    if (isAt(item, "answer") && !allowPendingQuestion && !checkpointing) {
       const question = yield* findOpenQuestionSteps(q, item.sessionId);
       const asking = workId === null ? runId : item.currentRunId;
       if (question?.itemId !== item.id || question.runId !== asking) {
@@ -544,7 +549,7 @@ export function createRunnerWork(options: {
     );
     if (item.id !== command.itemId || repositoryIdOf(repository) !== command.repository.id)
       throw new Error("Run assignment repository or task changed.");
-    if (item.state === "queued" && (yield* blockingIssuesSteps(q, item.id)).length > 0)
+    if (isAt(item, "slot") && (yield* blockingIssuesSteps(q, item.id)).length > 0)
       throw new RunnerBlockedError("Run waits for blockers.");
     const owner = yield* runTeardownOwnerSteps(q, command.runId);
     if (owner !== null) throw new RunnerTeardownPending([owner]);
@@ -575,8 +580,7 @@ export function createRunnerWork(options: {
     });
     yield* deleteRunnerWorkGrantsSteps(q, command.runId);
     if (beforeDispatch) yield* beforeDispatch(q);
-    if (item.state === "queued")
-      yield* applyWorkItemEventSteps(q, item.id, "dispatched", { now: at });
+    if (isAt(item, "slot")) yield* applyWorkItemEventSteps(q, item.id, "dispatched", { now: at });
     return { envelope, leaseUntil };
   }
   function parseEnqueued(input: RunnerCommand) {

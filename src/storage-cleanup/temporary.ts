@@ -1,13 +1,14 @@
 import { lstatSync, readdirSync, rmSync, type Stats } from "node:fs";
 import { join } from "node:path";
 import type { PawsPaths } from "../config";
-import { workItemStatesSteps, type Db } from "../db";
+import { isAt } from "../core";
+import { worksSteps, type Db } from "../db";
 import { journalCaught } from "../journal";
 
 const HOUR = 3_600_000;
 export const TEMPORARY_FILE_HOURS = 24;
 const OWNERLESS_MS = 7 * 24 * HOUR;
-const ACTIVE = new Set(["running", "queued", "paused", "recovering", "verifying"]);
+const ACTIVE = ["slot", "agent", "interrupted", "closeout", "resume"] as const;
 const OWNED = /^paws-[a-z]+-([0-9A-HJKMNP-TV-Z]{26})-/;
 
 function lstatOrNull(path: string): Stats | null {
@@ -31,18 +32,18 @@ export async function sweepTemporaryFiles(options: {
     return [];
   }
   const owners = [...new Set(names.flatMap((name) => OWNED.exec(name)?.[1] ?? []))];
-  const states = await options.store.run((q) => workItemStatesSteps(q, owners));
+  const works = await options.store.run((q) => worksSteps(q, owners));
   const deleted: string[] = [];
   for (const name of names) {
     const path = join(options.paths.tmpDir, name);
     const stats = lstatOrNull(path);
     if (!stats) continue;
     const owner = OWNED.exec(name)?.[1];
-    const state = owner === undefined ? undefined : states.get(owner);
+    const work = owner === undefined ? undefined : works.get(owner);
     const age = now - stats.mtimeMs;
-    if (state !== undefined && ACTIVE.has(state)) continue;
+    if (isAt(work, ...ACTIVE)) continue;
     if (age < TEMPORARY_FILE_HOURS * HOUR) continue;
-    if (state === undefined && age < OWNERLESS_MS) continue;
+    if (!work && age < OWNERLESS_MS) continue;
     try {
       rmSync(path, { recursive: true, force: true });
       deleted.push(name);

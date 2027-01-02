@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
-import { and, desc, eq, gt, gte, ilike, inArray, notInArray, or, sql, type SQL } from "drizzle-orm";
-import { JOB_KIND, type RestartReason } from "../core";
+import { asc, and, desc, eq, gt, gte, ilike, inArray, or, sql, type SQL } from "drizzle-orm";
+import { TURN_BEGINS, isAt, JOB_KIND, type RestartReason } from "../core";
 import { type Db, type Q, type Steps } from "./db";
 import { fixRecordSteps, type FixRound } from "./fix-records";
 import { haltSteps } from "./halt";
@@ -44,7 +44,7 @@ export function* restartSteps(
   if (yield* mergeCallInFlightSteps(q, item.id)) return null;
   if (!(yield* haltSteps(q, item, handoff.now))) return null;
   if (item.currentRunId) yield* markRunSteps(q, item.currentRunId, "ended", handoff.now);
-  if (item.state === "failed")
+  if (isAt(item, "retry"))
     yield* q.exec(
       q.orm
         .update(workItem)
@@ -318,6 +318,7 @@ export async function pendingRestartHandoff(
   return store.run((q) => pendingRestartHandoffSteps(q, itemId));
 }
 
+/* Invariant: After these events the turn goes on later. */
 const UNSETTLED_EXITS = ["lease_expired", "deferred"];
 
 function* turnInterruptedSinceSteps(q: Q, itemId: string, since: number): Steps<boolean> {
@@ -329,25 +330,19 @@ function* turnInterruptedSinceSteps(q: Q, itemId: string, since: number): Steps<
       .where(
         and(
           eq(workItemEvent.itemId, itemId),
-          eq(workItemEvent.toState, "running"),
+          inArray(workItemEvent.event, [...TURN_BEGINS]),
           gte(workItemEvent.at, since),
         ),
       ),
   ))?.id;
   if (started == null) return false;
-  const settledExit = yield* q.one(
+  const exit = yield* q.one(
     q.orm
-      .select({ one: sql`1` })
+      .select({ event: workItemEvent.event })
       .from(workItemEvent)
-      .where(
-        and(
-          eq(workItemEvent.itemId, itemId),
-          eq(workItemEvent.fromState, "running"),
-          gt(workItemEvent.id, started),
-          notInArray(workItemEvent.event, UNSETTLED_EXITS),
-        ),
-      )
+      .where(and(eq(workItemEvent.itemId, itemId), gt(workItemEvent.id, started)))
+      .orderBy(asc(workItemEvent.id))
       .limit(1),
   );
-  return settledExit === undefined;
+  return !exit || UNSETTLED_EXITS.includes(exit.event);
 }

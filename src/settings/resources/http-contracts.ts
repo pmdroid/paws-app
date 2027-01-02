@@ -1,8 +1,7 @@
-import { WORK_ITEM_STATES } from "../../core";
 import { STARTUP_PHASES } from "../../metrics";
 import { z } from "zod";
 import { parseTimeLimitSettings, parseItemLimitSettings } from "../../config";
-import { errorBody, route, type RouteContract } from "../../http-contract";
+import { errorBody, route, workSaid, type RouteContract } from "../../http-contract";
 import { RequiredAccountsChange, VM_PROVIDER_CHECK_STATES } from "../../db";
 
 import { networkSchema } from "../../network";
@@ -146,11 +145,10 @@ const total = z.object({
   turns: n,
   closeoutRounds: n,
 });
-const item = total.extend({
+const item = total.extend(workSaid.shape).extend({
   itemId: text,
   identifier: nullable,
   title: nullable,
-  state: z.enum(WORK_ITEM_STATES),
   repository: nullable,
   waitingForPerson: z.array(z.object({ questionId: text, reason: nullable, ms: n })),
 });

@@ -43,6 +43,7 @@ type ExecutionControlsFixtureOptions = {
   interruptItem?: (id: string) => Promise<void>;
   onMemberRevoked?: () => Promise<void>;
   queue?: boolean;
+  takesMessages?: boolean;
 };
 
 export async function createExecutionControlsFixturePg(
@@ -175,6 +176,7 @@ async function executionControlsFixture(
     outbox: new OutboxDispatcher(db, clock),
     pawsRoot: root,
     scheduling: async () => ({}),
+    remoteFollowUp: () => options.takesMessages ?? false,
   });
   let joining: Promise<void> | null = null;
   let revokeOnResume = false;

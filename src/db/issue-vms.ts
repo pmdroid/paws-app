@@ -4,6 +4,7 @@ import { lockVmAllocationBudgetSteps, memberIssueVmWhere } from "./vm-allocation
 import { itemVisibleSql } from "./visible-items";
 import { itemKeySql } from "./item-key";
 import { itemStateSinceSql } from "./item-state-since";
+import { isAtSql, workAt } from "./work-at";
 import type { IssueVmProviderProgress, IssueVmSpec } from "./schema-pg/issue-vms";
 import {
   and,
@@ -19,6 +20,7 @@ import {
   lte,
   max,
   ne,
+  not,
   notInArray,
   or,
   sql,
@@ -26,13 +28,7 @@ import {
 import { alias } from "drizzle-orm/pg-core";
 import { createHash } from "node:crypto";
 import { agentListText, readAgentList } from "../runner-protocol";
-import {
-  ISSUE_VM_STATES,
-  TERMINAL_WORK_ITEM_STATES,
-  ulid,
-  type IssueVmState,
-  type WorkItemState,
-} from "../core";
+import { ISSUE_VM_STATES, isAt, OVER, ulid, type IssueVmState } from "../core";
 import { type Q, type Steps } from "./db";
 import { journal } from "./journal";
 
@@ -57,12 +53,8 @@ const ENDED_STATES: IssueVmState[] = ["deleted", "failed"];
 const LIVE_STATES = ISSUE_VM_STATES.filter((state) => !ENDED_STATES.includes(state));
 const statesBefore = (to: IssueVmState, among: readonly IssueVmState[] = LIVE_STATES) =>
   among.filter((from) => ISSUE_VM_EDGES[from].includes(to));
-export const ISSUE_VM_KEEP_ITEM_STATES: readonly WorkItemState[] = [
-  "running",
-  "verifying",
-  "recovering",
-  "queued",
-];
+/* Invariant: Where work needs its VM awake. */
+export const ISSUE_VM_KEEP_PLACES = ["agent", "closeout", "interrupted", "slot"] as const;
 // Why: A quick answer then costs no sleep and wake.
 export const ISSUE_VM_ANSWER_GRACE_MS = 5 * 60_000;
 /* Invariant: After this many failed provider deletes, a VM stops blocking its item and its budget place. */
@@ -410,7 +402,7 @@ export function* moveIssueVmSteps(
   return rows.length > 0;
 }
 
-const FINISHED_ITEM_STATES: readonly WorkItemState[] = [...TERMINAL_WORK_ITEM_STATES, "failed"];
+const ENDED_PLACES = [...OVER, "retry"] as const;
 
 export type IssueVmCreateClaim =
   | { outcome: "claimed" }
@@ -441,7 +433,7 @@ export function* claimIssueVmCreateSteps(
   const reason =
     vm.releasedAt !== null
       ? ("released" as const)
-      : found!.itemState !== null && FINISHED_ITEM_STATES.includes(found!.itemState)
+      : found!.itemState !== null && isAt({ state: found!.itemState }, ...ENDED_PLACES)
         ? ("item_ended" as const)
         : vm.want === "asleep"
           ? ("unwanted" as const)
@@ -645,11 +637,7 @@ export function* issueVmsInUseSteps(q: Q, input: { workspaceId: string; memberUs
           eq(v.workspaceId, input.workspaceId),
           notInArray(v.state, ENDED_STATES),
           isNull(v.releasedAt),
-          or(
-            ne(v.state, "asleep"),
-            isNull(i.state),
-            notInArray(i.state, [...FINISHED_ITEM_STATES]),
-          ),
+          or(ne(v.state, "asleep"), isNull(i.state), not(isAtSql(q, i, ...ENDED_PLACES))),
           input.memberUserId === undefined ? undefined : memberIssueVmWhere(q, input.memberUserId),
         ),
       ),
@@ -1084,7 +1072,10 @@ export function* liveIssueVmItemsSteps(q: Q) {
   const { issueVm: v, workItem: i } = q.t;
   const rows = yield* q.all(
     q.orm
-      .select({ vm: v, itemState: i.state, itemStateSince: itemStateSinceSql(q) })
+      .select({
+        ...{ vm: v, itemStateSince: itemStateSinceSql(q) },
+        item: { state: i.state, at: workAt(q, i) },
+      })
       .from(v)
       .innerJoin(i, eq(i.id, v.itemId))
       .where(and(notInArray(v.state, [...ENDED_STATES, "deleting"]), isNull(v.releasedAt)))
@@ -1128,7 +1119,7 @@ export function* issueVmsToDeleteSteps(q: Q, input: { asleepBefore: number }) {
           or(
             lte(v.stateAt, input.asleepBefore),
             isNotNull(v.releasedAt),
-            inArray(i.state, FINISHED_ITEM_STATES),
+            isAtSql(q, i, ...ENDED_PLACES),
           ),
         ),
       )

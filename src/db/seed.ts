@@ -1,4 +1,4 @@
-import type { Checkpoint, StageLimits } from "../core";
+import { workAtPlace, type Checkpoint, type StageLimits } from "../core";
 import type { Db, Q } from "./db";
 import {
   applyWorkItemEventSteps,
@@ -106,7 +106,12 @@ export async function insertQueuedItem(
   return await db.transaction(function* (q) {
     yield* q.exec(q.orm.insert(q.t.workItem).values({ ...row, state: "queued", position: 0 }));
     yield* insertStartedRunSteps(q, id, row.createdAt);
-    yield* holdTurnSteps(q, id, "queued", Math.max(0, row.createdAt));
+    yield* holdTurnSteps(
+      q,
+      id,
+      workAtPlace({ state: "queued", step: "implement" }),
+      Math.max(0, row.createdAt),
+    );
     return yield* configureQueuedItemSteps(q, id, input);
   });
 }

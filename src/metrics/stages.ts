@@ -1,5 +1,5 @@
 import { closeoutCheckRunsSteps, stageHistorySteps, type Db, type StageMarkRow } from "../db";
-import { repositoryIdOf } from "../core";
+import { movesOf, saidOf, repositoryIdOf, whereOf, type Where } from "../core";
 
 export const STAGE_WINDOW_MAX_MS = 30 * 24 * 60 * 60_000;
 
@@ -8,12 +8,12 @@ type Counts = Record<string, number>;
 type StageTotals = ReturnType<typeof emptyTotals>;
 type MergeWait = StageTotals["mergeWaitMs"];
 
-const STAGE_KEYS: Record<string, keyof StageTotals["stagesMs"]> = {
-  queued: "queued",
-  running: "running",
-  verifying: "verifying",
-  awaiting_input: "awaitingInput",
-  merge_queue: "mergeQueue",
+const STAGE_KEYS: Partial<Record<Where, keyof StageTotals["stagesMs"]>> = {
+  slot: "queued",
+  agent: "running",
+  closeout: "verifying",
+  answer: "awaitingInput",
+  delivery: "mergeQueue",
 };
 const MARK_LABEL = {
   review_started: "review",
@@ -122,7 +122,7 @@ export async function readStageTimes(
       itemId: row.id,
       identifier: row.identifier,
       title: row.title,
-      state: row.state,
+      ...saidOf(row),
       repository:
         row.owner !== null && row.repo !== null
           ? repositoryIdOf({ owner: row.owner, repo: row.repo })
@@ -130,24 +130,24 @@ export async function readStageTimes(
       ...emptyTotals(),
       waitingForPerson: [] as { questionId: string; reason: string | null; ms: number }[],
     };
-    const events = history.events.filter((event) => event.itemId === row.id);
+    const moves = movesOf(history.events.filter((event) => event.itemId === row.id));
     const marks = history.marks.filter((mark) => mark.itemId === row.id);
     const waiting: Span[] = [];
-    const visit = (state: string, span: Span) => {
-      const key = STAGE_KEYS[state];
+    const visit = (place: Where, span: Span) => {
+      const key = STAGE_KEYS[place];
       if (!key || span.end <= span.start) return;
       item.stagesMs[key] += overlap(span, window);
       if (key === "awaitingInput") waiting.push(span);
       if (key === "mergeQueue") add(item.mergeWaitMs, mergeWait(span, marks, window));
     };
-    if (events.length === 0) visit(row.state, { start: row.createdAt, end: until });
-    events.forEach((event, index) => {
-      if (index === 0) visit(event.fromState, { start: row.createdAt, end: event.at });
-      visit(event.toState, { start: event.at, end: events[index + 1]?.at ?? until });
-      if (event.at < query.from) return;
-      if (event.toState === "running") item.turns += 1;
-      if (event.toState === "verifying") item.closeoutRounds += 1;
-      if (event.toState === "merged") merged.add(row.id);
+    if (moves.length === 0) visit(whereOf(row), { start: row.createdAt, end: until });
+    moves.forEach(({ from, to, at }, index) => {
+      if (index === 0) visit(from, { start: row.createdAt, end: at });
+      visit(to, { start: at, end: moves[index + 1]?.at ?? until });
+      if (at < query.from) return;
+      if (to === "agent") item.turns += 1;
+      if (to === "closeout") item.closeoutRounds += 1;
+      if (to === "merged") merged.add(row.id);
     });
     let counted = -Infinity;
     const asks = history.questions.filter((question) => question.itemId === row.id);

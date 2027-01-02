@@ -1,3 +1,4 @@
+import { isAt } from "../core";
 import { emitJobReady, getWorkItemSteps, recordRebaseReturnSteps, type Db } from "../db";
 import { rebaseBudgetForSteps } from "../merge";
 import { askSteps, restartSteps } from "./operations";
@@ -15,7 +16,7 @@ export async function restartForPushConflict(
   let armed = false;
   const handled = await store.transaction(function* (q) {
     const item = yield* getWorkItemSteps(q, itemId);
-    if (!item || item.cancelRequested || item.state !== "running") return false;
+    if (!item || item.cancelRequested || !isAt(item, "agent")) return false;
     const conflict = { base: null, files: input.files, reason: "push" as const };
     const budget = yield* rebaseBudgetForSteps(q, itemId, conflict, input.now);
     if (!budget.allowed) {

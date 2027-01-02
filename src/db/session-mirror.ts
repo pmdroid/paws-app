@@ -26,7 +26,7 @@ import { alias } from "drizzle-orm/pg-core";
 import { openQuestionFilter } from "./question-handoffs";
 import { flowOpenSteps } from "./session-done";
 import { itemTrackerSessionSteps } from "./tracker-session";
-import { ulid } from "../core";
+import { type Where, ulid } from "../core";
 import { afterCommit, type Q, type Steps } from "./db";
 import { itemKeySql } from "./item-key";
 import { sessionMirrorEvent, sessionMirrorInbound } from "./schema-pg";
@@ -216,12 +216,18 @@ export function* emitSessionMirrorEventSteps(
   return yield* insertEventSteps(q, item, { ...event, payload });
 }
 
-const ENDED_STATES: readonly string[] = ["completed", "merged", "cancelled", "failed"];
+/* Invariant: What the other side is told when work ends. */
+const OUTCOMES: Partial<Record<Where, string>> = {
+  finished: "completed",
+  merged: "merged",
+  cancelled: "cancelled",
+  retry: "failed",
+};
 
 type SessionStateChange = {
   itemId: string;
-  from: string;
-  to: string;
+  from: Where;
+  to: Where;
   event: string;
   version: number;
 };
@@ -230,17 +236,18 @@ export function sessionMirrorTransitions(change: SessionStateChange) {
   const { itemId, from, to, version } = change;
   const events: { kind: SessionMirrorEventKind; eventId: string; payload?: object }[] = [];
   if (from === to) return events;
-  const wasEnded = ENDED_STATES.includes(from);
-  if (ENDED_STATES.includes(to)) {
+  const wasEnded = OUTCOMES[from] !== undefined;
+  const outcome = OUTCOMES[to];
+  if (outcome) {
     if (!wasEnded)
       events.push({
         kind: "session_ended",
         eventId: `ended:${itemId}:${version}`,
-        payload: { outcome: to, reason: change.event },
+        payload: { outcome, reason: change.event },
       });
     return events;
   }
-  if ((from === "queued" || from === "planning" || wasEnded) && to !== "queued")
+  if ((from === "slot" || from === "start" || wasEnded) && to !== "slot")
     events.push({ kind: "session_started", eventId: `started:${itemId}:${version}` });
   return events;
 }
@@ -252,7 +259,7 @@ export function* emitSessionMirrorTransitionSteps(
   change: SessionStateChange & { now: number },
 ): Steps<void> {
   const waits =
-    (change.to === "merged" || change.to === "completed") &&
+    (change.to === "merged" || change.to === "finished") &&
     (yield* flowOpenSteps(q, change.itemId));
   for (const event of sessionMirrorTransitions(change))
     if (!waits || event.kind !== "session_ended")

@@ -124,10 +124,10 @@ test("Merge at the time limit records one acceptance, no agent turn, and no runn
   const parsed = parseIssueListResponse(JSON.parse(JSON.stringify(await provider.issues())));
   if (!parsed.ok) throw new Error(parsed.error);
   const times = parsed.response.issues.find((entry) => entry.id === itemId)!.stateTimes!;
-  expect(times.current).toBe("merge_queue");
+  expect(times.current).toBe("delivery");
   const ms = Object.fromEntries(times.states.map((entry) => [entry.state, entry.ms]));
-  expect(ms.awaiting_input).toBe(10 * MINUTE);
-  expect(ms.merge_queue).toBe(5 * MINUTE);
+  expect(ms.answer).toBe(10 * MINUTE);
+  expect(ms.delivery).toBe(5 * MINUTE);
 
   await restart(db, (await getWorkItem(db, itemId))!, {
     reason: "ci",

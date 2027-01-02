@@ -1,4 +1,6 @@
+import { isAtSql } from "./work-at";
 import {
+  not,
   and,
   asc,
   desc,
@@ -15,7 +17,7 @@ import {
   type AnyColumn,
   type SQL,
 } from "drizzle-orm";
-import { TERMINAL_WORK_ITEM_STATES } from "../core";
+import { OVER } from "../core";
 import type { Q, Steps } from "./db";
 import { itemKeySql } from "./item-key";
 import { enqueueJobOnceSteps } from "./jobs";
@@ -97,7 +99,6 @@ export function* overlookedFlowsSteps(
   limit = 200,
 ): Steps<{ id: string; workspaceId: string }[]> {
   const { workflowRun: r, workflowStep: s, workItem: w, execution: e } = q.t;
-  const use = sql<string>`${r.definition}->'steps'->${s.name}->>'use'`;
   const commit = sql<string>`${s.gives}->'value'->>'commit'`;
   const goesOn = inArray(s.state, ["ready", "running"]);
   const going = q.orm
@@ -118,8 +119,8 @@ export function* overlookedFlowsSteps(
             and(ne(r.state, "running"), goesOn),
             and(eq(r.state, "running"), notExists(going)),
             and(
-              eq(use, "paws/merge"),
-              eq(w.state, "merged"),
+              eq(s.workStep, "merge"),
+              isAtSql(q, w, "merged"),
               eq(s.state, "ready"),
               notExists(
                 q.orm
@@ -129,15 +130,15 @@ export function* overlookedFlowsSteps(
               ),
             ),
             and(
-              eq(use, "paws/closeout"),
-              eq(w.state, "merge_queue"),
+              eq(s.workStep, "closeout"),
+              isAtSql(q, w, "delivery"),
               isNotNull(w.acceptedHead),
               sql`${commit} is distinct from ${w.acceptedHead}`,
               notExists(carried(q, r.itemId, commit)),
             ),
             and(
-              eq(use, "paws/implement"),
-              eq(w.state, "proposed"),
+              eq(s.workStep, "implement"),
+              isAtSql(q, w, "start"),
               notInArray(s.state, ["done", "skipped"]),
               or(eq(r.revision, 0), eq(s.state, "ready")),
             ),
@@ -160,12 +161,7 @@ export function* startedWithoutRunSteps(q: Q): Steps<{ id: string; key: string }
     q.orm
       .select({ id: w.id, key: itemKeySql(w) })
       .from(w)
-      .where(
-        and(
-          notInArray(w.state, ["proposed", "planning", ...TERMINAL_WORK_ITEM_STATES]),
-          notExists(open),
-        ),
-      )
+      .where(and(not(isAtSql(q, w, "start", ...OVER)), notExists(open)))
       .orderBy(asc(w.id)),
   );
 }

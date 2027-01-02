@@ -1,3 +1,4 @@
+import { isAt } from "../core";
 import { networkFor } from "../network";
 import { and, eq, isNull } from "drizzle-orm";
 import {
@@ -37,7 +38,7 @@ function* currentSteps(
     (item.linearIssueId ?? undefined) !== event.data.issue_id ||
     (item.linearIdentifier ?? undefined) !== event.data.issue_key ||
     (item.projectId || null) !== event.project_id ||
-    (!ended && (item.cancelRequested || item.state === "cancelled"))
+    (!ended && (item.cancelRequested || isAt(item, "cancelled")))
   )
     return false;
   const scope = yield* webhookItemScopeSteps(q, {
@@ -55,11 +56,11 @@ function* currentSteps(
     case "pull_request.ready":
       return item.acceptedHead === event.data.head;
     case "pull_request.merged":
-      return item.state === "merged";
+      return isAt(item, "merged");
     case "item.failed":
-      return item.state === "failed";
+      return isAt(item, "retry");
     case "item.cancelled":
-      return item.state === "cancelled";
+      return isAt(item, "cancelled");
     case "pull_request.opened": {
       const recorded = yield* q.one(
         q.orm
@@ -84,7 +85,7 @@ function* currentSteps(
       const questionId = event.data.question_id;
       if (!questionId) return false;
       const answered = event.type === "question.answered";
-      if (!answered && (item.state === "merged" || item.state === "completed")) return false;
+      if (!answered && isAt(item, "merged", "finished")) return false;
       const asked = yield* q.one(
         q.orm
           .select({ runId: question.runId, kind: question.kind, reason: question.reason })

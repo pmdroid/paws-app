@@ -1,3 +1,4 @@
+import { isAt } from "../core";
 import { itemAgentSteps, itemAgentWaitSteps } from "./workspace-agent";
 import { loadSettings, type AgentProfile, type AgentProfiles } from "../config";
 import type { AgentSignInNeed, RepositoryBinding } from "../core";
@@ -97,7 +98,7 @@ export async function waitForIssueVm(
 ): Promise<boolean> {
   return store.transaction(function* (q) {
     const current = yield* getWorkItemSteps(q, item.id, true);
-    if (current?.state !== "queued" || current.cancelRequested) return false;
+    if (!current || !isAt(current, "slot") || current.cancelRequested) return false;
     const run = current.currentRunId && (yield* getRunSteps(q, current.currentRunId));
     if (run && (run.status === "active" || run.status === "provisioning")) return false;
     const { payload, attempts } = job;
@@ -131,7 +132,7 @@ export function* placeAndReportIssueVmSteps(
     profiles = yield* state.admissionProfilesSteps(q, item);
     // Why: Work that has no agent can't use a VM, and a new one can cost money.
     if (!profiles) return null;
-  } else if (item && options?.create !== false && ["queued", "running"].includes(item.state)) {
+  } else if (item && options?.create !== false && isAt(item, "slot", "agent")) {
     const next = yield* state.admissionProfilesSteps(q, item);
     if (next && vm) {
       yield* setIssueVmProbesSteps(q, { id: vm.id, ...issueVmProbes(q, next) });
@@ -187,8 +188,7 @@ export function* itemRunnersSteps(
   });
   if (blockedProfile) return { missing: "profile_missing", agentDetail: blockedProfile };
   if (!profiles)
-    return state.repositoryAdmissions.get(itemId)?.version === item.version ||
-      item.state !== "queued"
+    return state.repositoryAdmissions.get(itemId)?.version === item.version || !isAt(item, "slot")
       ? { missing: "profile_missing" }
       : { missing: "admission_pending", read: "repository" };
   const { implementer: profile, reviewer } = profiles;
@@ -198,7 +198,7 @@ export function* itemRunnersSteps(
   const verdicts = runnerVerdictsOnly(outcome);
   if (!verdicts) return runnerVerdictsMissing(outcome)!;
   if (
-    item.state === "queued" &&
+    isAt(item, "slot") &&
     reviewer &&
     !needsProviderRoute(q, reviewer) &&
     (reviewer.agent !== profile.agent || needsProviderRoute(q, profile))

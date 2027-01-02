@@ -1,3 +1,4 @@
+import { isAtSql } from "./work-at";
 import { storedRow } from "./stored-row";
 import { and, asc, desc, eq, inArray, isNotNull, isNull, ne, notExists, sql } from "drizzle-orm";
 import { randomUUID } from "node:crypto";
@@ -274,7 +275,7 @@ export function* latestRunningAnswerSteps(q: Q, runId: string): Steps<AnsweredRu
           eq(question.status, "answered"),
           isNull(question.cancelledAt),
           isNotNull(question.answer),
-          eq(workItem.state, "running"),
+          isAtSql(q, workItem, "agent"),
         ),
       )
       .orderBy(desc(question.answeredAt), desc(question.id))

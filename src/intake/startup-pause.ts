@@ -1,4 +1,4 @@
-import { normalizeFailure, repositoryIdOf } from "../core";
+import { isAt, normalizeFailure, repositoryIdOf, type Work } from "../core";
 import {
   deleteStartupPausesSteps,
   getWorkItemRepositorySteps,
@@ -31,11 +31,9 @@ function* repositoryOf(q: Q, itemId: string): Steps<string | null> {
 }
 
 export function startupProbeLive(
-  item: { state: string; cancelRequested: number | boolean } | null | undefined,
+  item: (Work & { cancelRequested: number | boolean }) | null | undefined,
 ): boolean {
-  return (
-    !!item && (item.state === "running" || item.state === "recovering") && !item.cancelRequested
-  );
+  return !!item && isAt(item, "agent", "interrupted") && !item.cancelRequested;
 }
 
 export function recordRepeatedFailure(

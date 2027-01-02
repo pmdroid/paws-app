@@ -1,4 +1,4 @@
-import { WORK_ITEM_STATES } from "../../../core";
+import { isAt } from "../../../core";
 import {
   filedIssueOriginsSteps,
   getWorkItemSteps,
@@ -7,7 +7,7 @@ import {
   trackerIssueOriginsSteps,
   workStartSteps,
   listWorkItemFactsSteps,
-  listWorkItemsByStatesSteps,
+  listWorkItemsAtSteps,
   type Db,
   type ItemFiledIssue,
   type WorkItemFact,
@@ -20,7 +20,7 @@ import { waitingFlowSteps } from "../../../issue-flows";
 import type { StatusFiledFrom, StatusFollowUp, StatusItemFlow, WorkStatus } from "../contract";
 import type { StatusesOf } from "./statuses";
 import { pullFactsFor, type PullFacts } from "./pull-facts";
-import { itemState, latestByIssue, publicId, type LiveStatusOptions } from "./provider";
+import { latestByIssue, publicId, shownPlace, type LiveStatusOptions } from "./provider";
 
 export async function followUpsFor(
   store: Db,
@@ -32,10 +32,7 @@ export async function followUpsFor(
 ): Promise<{ followUps: StatusFollowUp[]; filedFrom?: StatusFiledFrom }> {
   if (records.length === 0) return { followUps: [] };
   const all =
-    known?.all ??
-    (await store.run((q) =>
-      listWorkItemsByStatesSteps(q, WORK_ITEM_STATES, { unreadable: "skip" }),
-    ));
+    known?.all ?? (await store.run((q) => listWorkItemsAtSteps(q, "all", { unreadable: "skip" })));
   const facts =
     known?.facts ??
     new Map((await store.run(listWorkItemFactsSteps)).map((fact) => [fact.itemId, fact]));
@@ -94,7 +91,8 @@ export async function followUpsFor(
       ...(item === undefined
         ? {}
         : {
-            ...{ state: itemState(item.state), status: statuses.get(item.id)! },
+            ...shownPlace(item),
+            status: statuses.get(item.id)!,
             path: dashboardIssuePath(publicId(item)),
           }),
       ...pullFor(item === undefined ? undefined : pulls.get(item.id)),
@@ -137,19 +135,19 @@ function nativeFollowUp(
   const { item, start, flow } = found;
   const identifier = publicId(item);
   const title = item.title?.trim() || identifier;
-  if (item.state === "proposed")
+  if (isAt(item, "start"))
     return {
       identifier,
       title,
       started: false,
       proposed: { itemId: item.id, version: start?.version ?? 0, ...(flow && { flow }) },
     };
-  const dismissed = item.state === "cancelled" && start !== null && start.startedAt === null;
+  const dismissed = isAt(item, "cancelled") && start !== null && start.startedAt === null;
   return {
     identifier,
     title,
     started: !dismissed,
-    ...(dismissed ? { dismissed: true } : { state: itemState(item.state), status }),
+    ...(dismissed ? { dismissed: true } : { ...shownPlace(item), status }),
     ...(!dismissed ? { path: dashboardIssuePath(identifier) } : {}),
     ...pullFor(pull),
   };

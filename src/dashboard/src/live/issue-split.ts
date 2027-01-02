@@ -1,4 +1,4 @@
-import { parseSubIssue } from "../../../core";
+import { isAt, parseSubIssue } from "../../../core";
 import {
   itemIssueSplitsSteps,
   openQuestionKindsSteps,
@@ -19,7 +19,7 @@ import type {
   StatusSplitDraft,
   StatusSplitParent,
 } from "../contract";
-import { itemState, latestByIssue, publicId } from "./provider";
+import { latestByIssue, publicId, shownPlace } from "./provider";
 import type { StatusesOf } from "./statuses";
 
 /* Invariant: The open questions of the given items, by public item id, as the viewer's own question list shows them: an item or question the viewer cannot see is never in it. */
@@ -53,7 +53,7 @@ export async function splitFor(
     const flows = new Map<string, { flow?: StatusItemFlow }>();
     for (const { id } of parts) {
       const child = items.get(id);
-      if (child?.state === "proposed") flows.set(id, yield* waitingFlowSteps(q, child.id));
+      if (child && isAt(child, "start")) flows.set(id, yield* waitingFlowSteps(q, child.id));
     }
     return {
       split,
@@ -77,9 +77,7 @@ export async function splitFor(
     id: split.id,
     status: split.status,
     questionId: split.questionId,
-    stale:
-      split.status === "asked" &&
-      (!open || record.state !== "awaiting_input" || record.cancelRequested),
+    stale: split.status === "asked" && (!open || !isAt(record, "answer") || record.cancelRequested),
     revision,
     proposedAt: iso(split.createdAt),
     filedAt: split.filedAt === null ? null : iso(split.filedAt),
@@ -97,7 +95,7 @@ export async function splitFor(
           ? {}
           : {
               path: dashboardIssuePath(publicId(child)),
-              state: itemState(child.state),
+              ...shownPlace(child),
               status: statuses.get(child.id)!,
               ...flows.get(part.id),
               questions: questions.get(publicId(child)) ?? [],

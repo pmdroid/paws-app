@@ -1,4 +1,4 @@
-import { checkpointRef, isLocalRepository } from "../core";
+import { isAt, checkpointRef, isLocalRepository } from "../core";
 import {
   answerExecutionSteps,
   emitJobReady,
@@ -73,7 +73,7 @@ function* currentRunSteps(q: Q, receipt: RunReceipt, scope: RunScope, at: number
     work.workspaceId !== receipt.workspaceId
   )
     return null;
-  const ended = item.state === "cancelled" || item.cancelRequested || run?.status !== "active";
+  const ended = isAt(item, "cancelled") || item.cancelRequested || run?.status !== "active";
   if (
     ended &&
     !(
@@ -163,7 +163,7 @@ function* rebaseTargetSteps(
   if (
     current?.command.itemId !== receipt.itemId ||
     current.command.workspaceId !== receipt.workspaceId ||
-    item?.state === "cancelled" ||
+    isAt(item, "cancelled") ||
     item?.cancelRequested
   )
     return { stale: "the rebase is no longer current" };

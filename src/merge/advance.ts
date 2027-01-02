@@ -1,5 +1,5 @@
 import type { PolicyDigests } from "../closeout-spec";
-import { errorSummary, JOB_KIND, sleep, type SubIssueDraft } from "../core";
+import { isAt, errorSummary, JOB_KIND, sleep, type SubIssueDraft } from "../core";
 import {
   applyWorkItemEventSteps,
   mergeStopRequestedSteps,
@@ -332,7 +332,7 @@ async function afterMove(
   { gate, message }: CommitMoved,
 ): Promise<MergeStep> {
   const item = await store.run((q) => getWorkItemSteps(q, itemId));
-  if (item?.state !== "merge_queue") return { kind: "obsolete" };
+  if (!item || !isAt(item, "delivery")) return { kind: "obsolete" };
   const back =
     gate.at === "pull" ? await backToCloseout({ store, item, caps }, gate.head, jobId) : null;
   return (
@@ -385,13 +385,7 @@ async function advance(
       reviewOnly: current !== null && (yield* personMergeRequiredSteps(q, current)),
     };
   });
-  if (
-    item === null ||
-    item.state === "cancelled" ||
-    item.state === "merged" ||
-    item.state === "completed"
-  )
-    return { kind: "obsolete" };
+  if (item === null || isAt(item, "cancelled", "merged", "finished")) return { kind: "obsolete" };
   if (confirmed) {
     await completeMerged(store, item, caps);
     return { kind: "obsolete" };
@@ -760,7 +754,7 @@ async function advance(
   }
   if (turn.kind === "merged") return { kind: "merged" };
   await caps.assertReady(item);
-  if ((await store.run((q) => getWorkItemSteps(q, item.id)))?.state === "awaiting_input")
+  if (isAt(await store.run((q) => getWorkItemSteps(q, item.id)), "answer"))
     return { kind: "obsolete" };
   if (step.kind === "unreadable") throw new Error(step.message);
   if (mergedPolicyError !== undefined) return returnForPolicy(merge, mergedPolicyError, ciFixLimit);
@@ -1202,7 +1196,7 @@ async function mergedByHost(
   merge: Omit<ConfirmedRemoteMerge, "itemId" | "confirmedAt">,
 ): Promise<MergeStep | null> {
   const current = await store.run((q) => getWorkItemSteps(q, item.id));
-  if (current?.state !== "merge_queue") return null;
+  if (!isAt(current, "delivery")) return null;
   await store.transaction((q) =>
     recordConfirmedRemoteMergeSteps(q, { ...merge, itemId: item.id, confirmedAt: caps.now() }),
   );

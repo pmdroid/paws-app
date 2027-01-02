@@ -1,4 +1,4 @@
-import { latestCandidateRisk, listWorkItemsByStates } from "../../src/db";
+import { latestCandidateRisk, listWorkItemsAt } from "../../src/db";
 import { type Proof } from "./harness";
 import builtInRisk from "./built-in-risk-paths";
 
@@ -26,7 +26,7 @@ export default {
       async () => (await proof.itemState()) === "awaiting_input",
       120_000,
     );
-    const [item] = await listWorkItemsByStates(proof.store, ["awaiting_input"]);
+    const [item] = await listWorkItemsAt(proof.store, ["answer"]);
     const risk = item && (await latestCandidateRisk(proof.store, item.id));
     const question = await proof.openQuestion();
     proof.expect(
