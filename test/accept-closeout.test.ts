@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { count, eq, sql } from "drizzle-orm";
 import {
   enqueueOutboxOnceSteps,
+  getCheckRecordSteps,
   getWorkItem,
   listOutbox,
   getJob,
@@ -19,6 +20,7 @@ import {
   type Db,
   type Q,
 } from "../src/db";
+import type { CheckRecord } from "../src/closeout";
 import { acceptCloseout } from "../src/loop";
 import { seed, workJobs } from "./pglite-fixtures";
 import { tempStore } from "./pglite";
@@ -88,6 +90,25 @@ test("initial verification commits acceptance, checkpoint, a fresh queue place a
   expect((await workJobs(db)).map((job) => [job.status, job.payload])).toEqual([
     ["pending", { itemId: "item", summary: "accepted", head }],
   ]);
+});
+
+test("acceptance saves one check record per commit, and a later check replaces it", async () => {
+  const db = await openStore();
+  const record = (note: string): CheckRecord => ({
+    ...{ commit: head, base, result: "accepted", notes: [] },
+    checks: [{ id: "test", name: "test", kind: "command", result: "passed", note }],
+  });
+  const saved = () => db.run((q) => getCheckRecordSteps(q, "item", head));
+  const expected = await verifying(db);
+  await accept(db, { ...expected, version: -1 }, { record: record("stale") });
+  expect(await saved()).toBeNull();
+  await accept(db, expected, { record: record("first") });
+  expect(await saved()).toEqual(record("first"));
+  const { version, currentRunId: runId } = (await getWorkItem(db, "item"))!;
+  await accept(db, { version, runId }, { record: record("a\n\n- b — c"), reverifyJobId: 7 });
+  expect(await saved()).toEqual(record("a\n\n- b — c"));
+  const rows = await db.run((q) => q.all(q.orm.select({ n: count() }).from(q.t.checkRecord)));
+  expect(rows).toEqual([{ n: 1 }]);
 });
 
 test("acceptance preserves the runner checkpoint main and turn", async () => {

@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { parseJunit, type CiProvenance } from "../closeout-spec";
-import { cleanLogLines, JOB_KIND } from "../core";
+import { cleanLogLines, JOB_KIND, logTail } from "../core";
 import {
   ciRunItemsSteps,
   ciRunJobsSteps,
@@ -192,7 +192,7 @@ async function recordRun(
       !(await store.transaction((q) => updateCiJobLogSteps(q, row, itemIds, job.id, [])))
     )
       continue;
-    const tests = await testsFromLog(host, repository, run, String(job.id), call);
+    const tests = failingTests(await jobLog(host, repository, run, String(job.id), call));
     if (tests.length)
       await store.transaction((q) => updateCiJobLogSteps(q, row, itemIds, job.id, tests));
   }
@@ -217,6 +217,7 @@ export async function ciFailureDetails(
   head: string,
   ci: CiProvenance,
   abort?: AbortSignal,
+  asLog = false,
 ): Promise<string[]> {
   if (ci.run === null || !host.checkRuns) return [];
   const signal = AbortSignal.any([AbortSignal.timeout(8_000), ...(abort ? [abort] : [])]);
@@ -231,8 +232,9 @@ export async function ciFailureDetails(
     jobs.value
       .filter((job) => failed.has(job.name))
       .map(async (job) => {
-        const tests = await testsFromLog(host, repository, run, job.id, { signal });
-        return tests.map(
+        const log = await jobLog(host, repository, run, job.id, { signal });
+        if (asLog) return [logTail(redactAgentText(log, []))].filter(Boolean);
+        return failingTests(log).map(
           ({ name, location }) => `- ${job.name}: ${name}${location ? ` (${location})` : ""}`,
         );
       }),
@@ -240,15 +242,15 @@ export async function ciFailureDetails(
   return details.flat();
 }
 
-async function testsFromLog(
+async function jobLog(
   host: CodeHost,
   repository: string,
   { run }: HostRun,
   jobId: string,
   call: HostCall,
-) {
+): Promise<string> {
   const log = await host.checkLogs?.(repository, { ...run, jobId }, call);
-  return log?.state === "ready" ? failingTests(log.value) : [];
+  return log?.state === "ready" ? log.value : "";
 }
 
 function failingTests(log: string) {

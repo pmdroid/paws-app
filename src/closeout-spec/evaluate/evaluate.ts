@@ -216,7 +216,11 @@ function judgeItem(
   trust: EvaluateTrust | undefined,
 ): DecisionItem {
   const skipped = "optional" in item || "skipped" in item ? skipReason(item) : undefined;
-  if (skipped !== undefined) return row(item, "skipped", skipped);
+  if (skipped !== undefined)
+    return {
+      ...row(item, "skipped", skipped),
+      ...("skippedBy" in item && item.skippedBy ? { skippedBy: item.skippedBy } : {}),
+    };
   const paths = item.paths;
   if (paths !== undefined && paths.length > 0) {
     if (request.changedPaths == null) {
@@ -557,14 +561,16 @@ function judgeCommand(
     return row(item, "invalid", "command evidence does not match the policy argv", attempt);
   }
   const judged = applyExec(item, record.exec, allowDirty, attempt);
-  if (judged.state !== "passed" && record.ci)
-    return row(item, judged.state, ciMessage(record.ci), attempt);
+  if (record.ci)
+    return { ...row(item, judged.state, ciMessage(record.ci), attempt), ci: record.ci };
   if (judged.state !== "passed") return judged;
-  if (record.ci) return row(item, "passed", ciMessage(record.ci), attempt);
-  if (record.turn) return row(item, "passed", turnMessage(record.turn.at), attempt, "from_turn");
-  if (record.carried)
-    return row(item, "passed", carriedMessage(record.carried.head), attempt, "carried");
+  if (record.turn) return reused(judged, turnMessage(record.turn.at), "from_turn");
+  if (record.carried) return reused(judged, carriedMessage(record.carried.head), "carried");
   return judged;
+}
+
+function reused(item: DecisionItem, message: string, code: CloseoutCheckCode): DecisionItem {
+  return { ...item, message, code, withoutReuse: item.message };
 }
 
 export function carriedMessage(head: string): string {
@@ -602,7 +608,7 @@ function judgeRule(
   }
   const judged = applyExec(item, record.exec, false, attempt);
   if (judged.state === "passed" && record.turn)
-    return row(item, "passed", turnMessage(record.turn.at), attempt, "from_turn");
+    return reused(judged, turnMessage(record.turn.at), "from_turn");
   if (judged.state !== "failed") return judged;
   const message = judged.message.replace(/^command /, "probe ");
   // Why: A probe that never finished judged nothing, so its failure is not a finding.
@@ -656,10 +662,15 @@ function judgeReview(
   const through = requestedThrough
     ? `. Reviewed with ${model}, requested through ${requestedThrough}.`
     : "";
-  const passed = record.carried
-    ? carriedMessage(record.carried.head)
-    : `review findings satisfy the policy${preExisting}`;
-  return row(item, "passed", passed + through, attempt, record.carried ? "carried" : undefined);
+  const passed = row(
+    item,
+    "passed",
+    `review findings satisfy the policy${preExisting}${through}`,
+    attempt,
+  );
+  return record.carried
+    ? reused(passed, carriedMessage(record.carried.head) + through, "carried")
+    : passed;
 }
 
 function blockingFindings(record: ReviewRecord, request: EvaluateRequest): readonly Finding[] {

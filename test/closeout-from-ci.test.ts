@@ -7,10 +7,13 @@ import { promisify } from "node:util";
 import type { CiResult } from "../src/closeout-spec";
 import { setJournalSink } from "../src/journal";
 import { ciFailureDetails } from "../src/loop/item-ci";
+import { buildCheckRecord } from "../src/closeout";
 import { decideCloseoutGate, evidencePath, runCloseoutGate } from "../src/closeout/run";
 import { createCiHost } from "./ci-host";
 
 const exec = promisify(execFile);
+const FAILED_LOG =
+  "error: expect(received).toBe(expected)\nExpected: 1\nReceived: 2\n(fail) payment retries [2.00ms]";
 const RUN = "https://github.com/pmdroid/paws-app/actions/runs/77";
 const COMMAND = "console.log(1234); process.exit(1)";
 
@@ -95,6 +98,7 @@ test("a check taken from CI is recorded with its run; the rest and the review ru
         state: "passed",
         attempt: 1,
         message: `from CI run ${RUN}: \`test (0/2)\` success, \`test (1/2)\` success`,
+        ci: { run: RUN, checks: [expect.anything(), expect.anything()] },
       },
       { id: "links", kind: "command", state: "passed", attempt: 1, message: "exited 0" },
       expect.objectContaining({ id: "review", state: "passed" }),
@@ -114,21 +118,43 @@ test("a check taken from CI is recorded with its run; the rest and the review ru
     await commit(repo.dir, "again");
     const run = `${RUN}/attempts/2`;
     const red = { name: "test (1/2)", conclusion: "failure", url: null };
-    const jobs = [
-      { name: red.name, state: "failed", log: "(fail) payment retries [2.00ms]" } as const,
-    ];
+    const jobs = [{ name: red.name, state: "failed", log: FAILED_LOG } as const];
     const { host } = createCiHost([
       { id: 77, attempt: 2, commit: head, state: "failed", url: run, jobs },
     ]);
     const failed = await runCloseoutGate({
       ...input,
       fromCi: [{ id: "test", run, checks: [red] }],
-      ciFailureDetails: (ci) => ciFailureDetails(host, "pmdroid/paws-app", head, ci),
+      ciFailureDetails: (ci, asLog) =>
+        ciFailureDetails(host, "pmdroid/paws-app", head, ci, undefined, asLog),
     });
     expect(failed.handoff).toContain(`See the CI run: ${run}\n\n- test (1/2): payment retries`);
+    expect(buildCheckRecord(failed).checks[0]?.output).toBe(FAILED_LOG);
     const fallback = await decideCloseoutGate(input);
     expect(fallback.handoff).toEndWith(`See the CI run: ${run}`);
     expect(journal.join("\n")).not.toContain("operation=run.repairFeedback.push");
+
+    const unparsed = createCiHost([
+      {
+        ...{ id: 77, attempt: 2, commit: head, state: "failed" as const, url: run },
+        jobs: [{ name: red.name, state: "failed", log: "src/a.ts:3 no-unused-vars\nexit 1" }],
+      },
+    ]).host;
+    const linted = await decideCloseoutGate({
+      ...input,
+      ciFailureDetails: (ci, asLog) =>
+        ciFailureDetails(unparsed, "pmdroid/paws-app", head, ci, undefined, asLog),
+    });
+    expect(linted.handoff).toEndWith(`See the CI run: ${run}`);
+    expect(buildCheckRecord(linted).checks[0]?.output).toBe("src/a.ts:3 no-unused-vars\nexit 1");
+
+    const strict = await seed(path.join(root, "strict"), POLICY.replace("Item: 3", "Item: 1"));
+    const spent = await runCloseoutGate({
+      ...{ ...input, worktree: strict.dir, base: strict.base, pawsHome: strict.pawsHome },
+      fromCi: [{ id: "test", run, checks: [red], log: "lint broke" }],
+    });
+    expect(spent.decision?.items[0]?.state).toBe("exhausted");
+    expect(buildCheckRecord(spent).checks[0]?.output).toBe("lint broke");
 
     const links = '    exec: ["bun", "-e", "process.exit(0)"]\n    timeoutSeconds: 30\n';
     const mapped = `${links.replace("exit(0)", "exit(1)")}    ci: "test (*)"\n`;

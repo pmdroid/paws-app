@@ -33,7 +33,6 @@ export {
   formatFixFeedback,
   formatPullRequestCloseout,
   formatRulecheckFindings,
-  formatStoredPullRequestCloseout,
   omittedFindings,
   reviewFindingLines,
   reviewFindingText,
@@ -47,5 +46,7 @@ export type {
   StoredReviewFinding,
 } from "./types";
 
+export { buildCheckRecord } from "./check-record";
+export type { CheckRecord } from "./check-record";
 export { bypassable, bypassSummary } from "./bypass";
 export type { CloseoutBypass } from "./bypass";

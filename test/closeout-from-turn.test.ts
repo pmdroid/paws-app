@@ -161,7 +161,7 @@ test("checks the agent passed on the clean head are reused; only the review runs
   expect(reused).toEqual([["lint", "test"]]);
   expect(repo.ran()).toEqual([]);
   expect(repo.reviews()).toBe(1);
-  expect(result.decision?.items.filter((item) => item.kind === "command")).toEqual([
+  expect(result.decision?.items.filter((item) => item.kind === "command")).toMatchObject([
     {
       id: "lint",
       kind: "command",

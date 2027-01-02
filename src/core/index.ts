@@ -348,6 +348,7 @@ export {
 } from "./issue-source-rate-limit";
 export * from "./merge-wait";
 export * from "./closeout-result";
+export * from "./check-record";
 export * from "./slot-wait";
 export * from "./waits";
 export * from "./hold-line";

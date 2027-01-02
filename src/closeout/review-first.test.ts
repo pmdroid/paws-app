@@ -137,6 +137,7 @@ async function scenario({ reviewFirst = true, findings = [], failing = [], bypas
         checkIds: bypass,
         actor: "linear-user",
         reason: "known flaky",
+        at: 1,
       },
     ]);
     return { result, events, steps };

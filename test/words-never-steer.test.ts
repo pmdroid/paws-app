@@ -469,7 +469,7 @@ test("a check that never ran stays open, and one that isn't needed doesn't, with
         [
           {
             ...{ questionId: "q", taskId: "t", ...at, policyDigest: CHECKS.digest, checkIds },
-            ...{ actor: "person", reason: "ship it" },
+            ...{ actor: "person", reason: "ship it", at: 1 },
           },
         ],
       ).outcome;

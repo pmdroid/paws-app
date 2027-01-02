@@ -52,7 +52,11 @@ export function applyProfile<
   const items = policy.items.map((item): ResolvedRequirement => {
     if (add.has(item.id)) return addedItem(item);
     if (skip.has(item.id) && misfit === undefined)
-      return { ...item, skipped: `skipped by profile ${route.profile} of route ${route.name}` };
+      return {
+        ...item,
+        skipped: `skipped by profile ${route.profile} of route ${route.name}`,
+        skippedBy: { profile: route.profile, route: route.name },
+      };
     return item;
   });
   return {

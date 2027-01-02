@@ -188,6 +188,7 @@ test("bypassing from the page writes the rows and verifies the same head again",
       actor: starter,
       actorName: "Ada",
       reason: "Smoke run moved to PAS-744.",
+      at: NOW + 100,
     },
   ]);
   expect(await audit(db)).toEqual([

@@ -8,6 +8,7 @@ import { ZodError } from "zod";
 import { addReview } from "../../test/add-review";
 import { memoryReceipts } from "../../test/verify-receipts";
 import { RunnerCommandRejectedError } from "../core";
+import { buildCheckRecord } from "./check-record";
 import { createCloseoutGate } from "./gate";
 import {
   evaluateCandidate,
@@ -570,6 +571,7 @@ describe("closeout gate", () => {
             checkIds: ["test"],
             actor: "pascal",
             reason: "Approved known command failure",
+            at: 1,
           },
         ],
       });
@@ -698,6 +700,36 @@ describe("closeout gate", () => {
     }
   });
 
+  test("the record of a failed command has the end of what it printed, also when it is exhausted", async () => {
+    const script =
+      "console.log('x'.repeat(3e5));console.log('the cause');console.error('y\\n'.repeat(99));process.exitCode=1";
+    const print = { ...alwaysFail("test"), exec: ["bun", "-e", script] };
+    for (const attempts of [1, 3]) {
+      const repo = await originRepo({ ".agents/closeout.yaml": policy([print], attempts) });
+      try {
+        const result = await runCloseoutGate({
+          ...{ worktree: repo.dir, taskId: TASK, base: repo.base, head: repo.head },
+          ...{ candidate: candidate(), pawsHome: repo.pawsHome, reviewer: throwingReviewer() },
+        });
+        expect(result.decision?.items[0]?.state).toBe(attempts === 1 ? "exhausted" : "failed");
+        const [entry] = buildCheckRecord(result).checks;
+        expect(entry?.output).toContain("the cause\ny\ny");
+      } finally {
+        await repo.cleanup();
+      }
+    }
+  });
+
+  test("without a decision the record says why", async () => {
+    const result = await runCloseoutGate({
+      ...{ worktree: "/", taskId: TASK, base: "main", head: "a".repeat(40) },
+      ...{ candidate: candidate(), reviewer: throwingReviewer() },
+    });
+    expect(buildCheckRecord(result)).toMatchObject({
+      ...{ message: "base and head must be commit ids", notes: [], checks: [] },
+    });
+  });
+
   test("a bypass is selected, audited and bound to task, base, head and policy", async () => {
     const repo = await originRepo({
       ".agents/closeout.yaml": policy([alwaysFail("first"), alwaysFail("second")], 1),
@@ -722,6 +754,7 @@ describe("closeout gate", () => {
         checkIds: ["first"],
         actor: "pascal",
         reason: "Approved known failure for this candidate",
+        at: 1,
       };
       const partial = await evaluateCandidate({ ...input, bypasses: [approval] });
       expect(partial.outcome).toBe("exhausted");
@@ -800,6 +833,7 @@ describe("closeout gate", () => {
             checkIds,
             actor: "pascal",
             reason: "Approved known failure for this candidate",
+            at: 1,
           },
         ],
       });
@@ -870,6 +904,7 @@ describe("closeout gate", () => {
         checkIds: ["install"],
         actor: "pascal",
         reason: "Known setup failure",
+        at: 1,
       };
       const result = await evaluateCandidate({ ...input, bypasses: [approval] });
       expect(result.outcome).toBe("blocked");

@@ -12,6 +12,7 @@ export type CloseoutBypass = {
   actor: string;
   actorName?: string;
   reason: string;
+  at: number;
 };
 
 export function bypassable(check: { id: string; state: string }): boolean {
@@ -59,7 +60,9 @@ export function applyBypasses(
   return { ...evaluation, outcome, bypasses: used };
 }
 
-export function bypassSummary(approvals: readonly CloseoutBypass[]): string {
+export function bypassSummary(
+  approvals: readonly Omit<CloseoutBypass, "taskId" | "base" | "at">[],
+): string {
   const flat = (text: string) => text.replace(/\s+/g, " ").trim();
   return [
     "Bypassed checks:",

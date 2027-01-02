@@ -18,6 +18,7 @@ import type { CloseoutOutputStream } from "./progress";
 import { createStreamScrubber, scrubText } from "./scrub";
 
 const OUTPUT_CAP_BYTES = 256 * 1024;
+const OUTPUT_TAIL_CHARS = 8_192;
 const OUTPUT_DRAIN_MS = 1_000;
 export const DIFF_OUTPUT_BYTES = 64 * 1024 * 1024;
 
@@ -428,9 +429,12 @@ function collectText(
     const decoder = new StringDecoder("utf8");
     const scrubber = createStreamScrubber(secrets);
     let text = "";
+    // Why: A command says why it failed at the end, also when it printed more than the cap before.
+    let tail = "";
     let truncated = false;
     let settled = false;
     const emit = (chunk: string) => {
+      tail = (tail + chunk).slice(-OUTPUT_TAIL_CHARS);
       if (chunk.length === 0 || truncated) return;
       const room = cap - Buffer.byteLength(text);
       if (room <= 0) {
@@ -456,11 +460,11 @@ function collectText(
       settled = true;
       emit(scrubber.push(decoder.end()));
       emit(scrubber.flush());
+      if (truncated) text += `\n…\n${tail}`;
       const bytes = Buffer.from(text);
       resolve({ text, bytes, truncated });
     };
     stream.on("data", (chunk: Buffer | string) => {
-      if (truncated) return;
       const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
       emit(scrubber.push(decoder.write(buf)));
     });

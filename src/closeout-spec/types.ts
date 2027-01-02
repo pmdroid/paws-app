@@ -179,11 +179,12 @@ export type PolicyProfile = { skip?: string[]; add?: string[] };
 
 export type PolicyProfiles = Record<string, PolicyProfile>;
 
-/* Why: `skipped` and `added` are set for one change by `applyProfile` and are never part of a policy file.
+/* Why: `skipped`, `skippedBy` and `added` are set for one change by `applyProfile` and are never part of a policy file.
    An item that still has `optional` runs nowhere. `added` keeps what the file gave the item. */
 type ProfileMarks = {
   optional?: boolean;
   skipped?: string;
+  skippedBy?: { profile: string; route: string };
   added?: { optional?: true; paths?: string[]; except?: string[]; minChangedLines?: number };
 };
 
@@ -508,6 +509,13 @@ export type DecisionItem = {
   message: string;
   code?: CloseoutCheckCode;
   attempt?: number;
+  skippedBy?: { profile: string; route: string };
+  ci?: CiProvenance;
+  // Why: `message` also says where a reused result came from. This is the result alone.
+  withoutReuse?: string;
+  // Why: A check that was put off behind others and is still needed.
+  unrun?: true;
+  output?: string;
   // Why: Set when a review used up its tries, for the question that offers more.
   reviewLimit?: number;
 };

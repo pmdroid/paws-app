@@ -1320,7 +1320,10 @@ export async function run(input: RunRequest): Promise<DecisionDocument> {
   const result = await checks.result();
   for (const item of result.items) {
     const detail = rejections.get(item.id);
-    if (detail && item.state !== "skipped") item.message += ` ${detail}`;
+    if (detail && item.state !== "skipped") {
+      item.withoutReuse ??= item.message;
+      item.message += ` ${detail}`;
+    }
   }
   return result;
 }
