@@ -465,6 +465,7 @@ export function createRunnerRepositories(options: {
       [
         "--git-dir",
         mirror,
+        ...NO_ATTRIBUTES,
         "bundle",
         "create",
         bundle,
@@ -502,10 +503,13 @@ export function createRunnerRepositories(options: {
       .filter((line) => line.startsWith("blob "))
       .map((line) => line.slice(5));
     const prefix = join(options.root, `blobs-${randomUUID()}`);
-    const packed = await spawnGit(["--git-dir", mirror, "pack-objects", "-q", prefix], {
-      stdin: list.length ? `${list.join("\n")}\n` : "",
-      signal,
-    });
+    const packed = await spawnGit(
+      ["--git-dir", mirror, ...NO_ATTRIBUTES, "pack-objects", "-q", prefix],
+      {
+        stdin: list.length ? `${list.join("\n")}\n` : "",
+        signal,
+      },
+    );
     const hash = packed.stdout.trim();
     try {
       if (packed.code !== 0 || !/^[a-f0-9]{40,64}$/.test(hash))
@@ -531,7 +535,18 @@ export function createRunnerRepositories(options: {
     await invoke(["--git-dir", mirror, "update-ref", ref, head], signal);
     try {
       await invoke(
-        ["--git-dir", mirror, "bundle", "create", "--quiet", path, ref, "--not", excluded],
+        [
+          "--git-dir",
+          mirror,
+          ...NO_ATTRIBUTES,
+          "bundle",
+          "create",
+          "--quiet",
+          path,
+          ref,
+          "--not",
+          excluded,
+        ],
         signal,
       );
       return { bundle: readFileSync(path), sha: head };
@@ -637,7 +652,10 @@ export function createRunnerRepositories(options: {
               );
             }
             if (!filtered) {
-              await invoke(["--git-dir", mirror, "bundle", "create", snapshot, ...refs], signal);
+              await invoke(
+                ["--git-dir", mirror, ...NO_ATTRIBUTES, "bundle", "create", snapshot, ...refs],
+                signal,
+              );
               chmodSync(snapshot, 0o600);
               if (statSync(snapshot).size > 536_870_912)
                 throw new Error("Runner snapshot exceeds size limit");
@@ -874,6 +892,7 @@ export function createRunnerRepositories(options: {
 }
 export { checkpointRef };
 
+const NO_ATTRIBUTES = ["-c", "attr.tree=4b825dc642cb6eb9a060e54bf8d69288fbee4904"];
 const SNAPSHOT_BLOB_COMMITS = 200;
 const PREFETCH_BATCH = 1_000;
 
