@@ -19,7 +19,6 @@ import {
   JobLoop,
   OutboxDispatcher,
   getRunnerSetupHold,
-  latestItemIssueVmSteps,
   listCloseoutRecoveries,
   listItemHolds,
   listJobs,
@@ -34,7 +33,13 @@ import {
 } from "../src/db";
 import { NoRunnerError } from "../src/executions";
 import { startupPauseLine } from "../src/intake";
-import { deleteIssueVm, placeIssueVms, seedVmAccounts } from "./issue-vm-place";
+import {
+  deleteIssueVm,
+  PERSONAL_RUNNER,
+  placeIssueVms,
+  prepareRemotely,
+  seedVmAccounts,
+} from "./issue-vm-place";
 import { withInstalledAgents } from "./pglite-fixtures";
 import { rejectedResult } from "./commit-rejection";
 import { emptyReview, repoLayout, stateOfPg, tickWithRestartsPg, writeOk } from "./e2e-harness";
@@ -185,7 +190,7 @@ for (const gone of [false, true])
   }, 90_000);
 
 for (const [where, vm] of [
-  ["a personal runner", undefined],
+  ["a personal runner", {}],
   ["a VM host's VM", { provider: "host" }],
 ] as const)
   test(`a third item that times out on ${where} pauses its repository`, async () => {
@@ -198,6 +203,9 @@ for (const [where, vm] of [
     });
     expect(result.pauses, result.detail).toEqual([
       expect.objectContaining({ line: startupPauseLine(TIMED_OUT) }),
+    ]);
+    expect(result.preparedOn).toEqual([
+      "provider" in vm ? expect.stringMatching(/^runner-/) : PERSONAL_RUNNER,
     ]);
   }, 90_000);
 
@@ -414,10 +422,8 @@ test("a unique violation in a running turn still fails the item with run_error",
   expect(result.failures, result.detail).toEqual(["run_error"]);
 }, 90_000);
 
-const PERSONAL_RUNNER = "personal-runner";
-
 async function runPreflight(fault: {
-  vm?: { provider: string; gone?: boolean };
+  vm?: { provider?: string; gone?: boolean };
   policy?: string;
   mirror?: number;
   preparation?: true | (() => Error);
@@ -511,7 +517,7 @@ async function runPreflight(fault: {
     repositories: [{ owner: "acme", repo: "widgets", remoteUrl: mirror?.remoteUrl ?? layout.bare }],
     ...(mirror ? { repositoryToken: async () => "acme-token" } : {}),
     retryBaseMs: 10,
-    ...(fault.vm ? { issueVm: placeIssueVms(fault.vm.provider) } : {}),
+    ...(fault.vm?.provider ? { issueVm: placeIssueVms(fault.vm.provider) } : {}),
     async reviewRequirements(...args) {
       if (fault.policy !== undefined && remaining > 0) {
         remaining -= 1;
@@ -522,16 +528,20 @@ async function runPreflight(fault: {
     ...(fault.preparation || fault.startup || mirror
       ? {
           remoteExecution: {
-            agentForItem(itemId: string) {
+            agentForItem(itemId) {
               return async (options: RunAgentOptions) => {
-                const vm = await db.run((q) => latestItemIssueVmSteps(q, itemId));
-                const runnerId = vm?.runnerId ?? PERSONAL_RUNNER;
-                if (options.prepareOnly) preparedOn.push(runnerId);
+                if (fault.vm && options.prepareOnly)
+                  return await prepareRemotely(db, itemId, options, async (runnerId) => {
+                    preparedOn.push(runnerId);
+                    if (!fault.preparation || remaining <= 0) return await runAgent(options);
+                    remaining -= 1;
+                    if (fault.vm?.gone) await deleteIssueVm(db, itemId, Date.now());
+                    return null;
+                  });
                 if (fault.preparation && options.prepareOnly && remaining > 0) {
                   remaining -= 1;
-                  if (fault.vm?.gone) await deleteIssueVm(db, itemId, Date.now());
                   throw fault.preparation === true
-                    ? new RemotePreparationTimeout(runnerId)
+                    ? new RemotePreparationTimeout("runner")
                     : fault.preparation();
                 }
                 if (options.prepareOnly) {
