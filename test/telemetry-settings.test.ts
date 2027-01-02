@@ -1,15 +1,16 @@
 import { expect, test } from "bun:test";
 import { join } from "node:path";
+import { journal } from "../src/journal";
 import { pluginSettings } from "../src/loop";
 import { pluginButtonsOf, readInstallationPlugin } from "../src/settings";
-import { createTelemetry, telemetryFacts } from "../src/telemetry";
+import { createTelemetry, itemTransitionLogs, telemetryFacts } from "../src/telemetry";
 import { startDashboardFixture } from "./dashboard-fixture";
 import { createOpenTelemetryExporter } from "./plugin-sources";
 
 const id = "exporter:opentelemetry";
 const HEADER = "Bearer s3cret-value";
 const NOW = 30_000_000 * 60_000;
-const OFF = { metrics: false, alerts: false, items: false, traces: false };
+const OFF = { metrics: false, alerts: false, items: false, journal: false, traces: false };
 type Preset = {
   id: string;
   values: {
@@ -112,7 +113,11 @@ async function sendAll({ received, telemetry }: Site) {
       ...{ count: 1, sum: 7, max: 7, buckets: null, gauge: 7 },
     },
   ]);
-  telemetry.sendLogs([{ ...log, event: "paws.item.transition", body: "item moved" }]);
+  itemTransitionLogs(telemetry)({
+    ...{ issue: "PAS-1", itemId: "PAS-1", from: "queued", event: "dispatched", to: "running" },
+    ...{ version: 1, repository: null, runnerId: null },
+  });
+  journal("slow db call", "warning");
   await telemetry.sendAlerts([{ ...log, event: "paws.alert.raised", body: "alert raised" }]);
   await telemetry.sendTrace({
     traceId: "a".repeat(32),
@@ -124,7 +129,8 @@ async function sendAll({ received, telemetry }: Site) {
   return {
     metrics: got.includes("jobs.queue_depth"),
     alerts: got.includes("alert raised"),
-    items: got.includes("item moved"),
+    items: got.includes("paws.item.transition"),
+    journal: got.includes("slow db call"),
     traces: got.includes("paws.run"),
   };
 }
@@ -139,6 +145,7 @@ test("saved settings take effect at once, and each kind of data goes out only wh
     metrics: { enabled: true, intervalMinutes: 1, durations: "histogram" },
     alerts: { enabled: true, minSeverity: "warning", sendCleared: true },
     items: { enabled: true, scope: "all", includeRepositoryAndRunner: true },
+    journal: { enabled: false, minLevel: "warning" },
     traces: { enabled: false, which: "all", detail: "stages_and_checks", slowHours: 4 },
     connection: { protocol: "http/protobuf", headerName: "Authorization", temporality: "delta" },
   });
@@ -156,7 +163,7 @@ test("saved settings take effect at once, and each kind of data goes out only wh
 
   expect((await site.save({ ...values, ...only("metrics") })).status).toBe(200);
   expect(await sendAll(site)).toEqual(OFF);
-  for (const kind of ["metrics", "alerts", "items", "traces"] as const) {
+  for (const kind of ["metrics", "alerts", "items", "journal", "traces"] as const) {
     expect((await site.save({ ...values, enabled: true, ...only(kind) })).status).toBe(200);
     expect(await sendAll(site)).toEqual({ ...OFF, [kind]: true });
     expect(site.received.map(({ auth }) => auth)).toEqual([null]);
