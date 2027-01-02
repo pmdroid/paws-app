@@ -15,6 +15,7 @@ export {
   runCloseoutGate,
   snapshotRetryBaseline,
   storedReviewFindings,
+  taskReviewRecords,
 } from "./run";
 export { bugClass } from "./rounds";
 export type { ReviewRounds } from "./rounds";

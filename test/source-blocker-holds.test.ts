@@ -6,12 +6,13 @@ import {
   linearSourceDefinition,
   type PolledIssue,
 } from "../packages/plugin-linear/src/linear";
-import { FakeClock, LINEAR_PROVIDER } from "../src/core";
+import { FakeClock, holdLine, LINEAR_PROVIDER } from "../src/core";
 import { workspaceDispatchPg } from "./fake-workspace";
 import {
   issueProviderEventKey,
   issueProviderEventSteps,
   listItemBlockerNodesSteps,
+  listItemHolds,
   recordConfirmedRemoteMerge,
   type Db,
 } from "../src/db";
@@ -107,6 +108,17 @@ async function waiting(labels: readonly string[]) {
   return {
     blockerHolds,
     blockedBy,
+    start,
+    blockers: provider.blockers,
+    refresh: async (dependency: IssueDependency) => {
+      provider.blockers.set("second", [dependency]);
+      await send({ externalId: "second", event: "issue_changed" });
+    },
+    holdLine: async () => {
+      await workspaceDispatchPg(db, { now: Date.now() });
+      const held = (await listItemHolds(db)).find(({ itemId }) => itemId === item);
+      return held ? holdLine(held) : null;
+    },
     deploys,
     releases,
     hold: () => itemReadiness(db, item, "start"),
@@ -230,6 +242,34 @@ test("a closed blocker without such a label is no blocker", async () => {
   expect(await f.hold()).toBe("blocked");
   await f.closeBlocker("completed");
   expect(await f.hold()).toBeNull();
+});
+
+test("a blocker with no Paws item is named by the key its source gave", async () => {
+  const f = await waiting([]);
+  await f.refresh("id-7");
+  expect(await f.holdLine()).toBe("blocked by id-7");
+  await f.refresh({ externalId: "id-7", key: "ENG-7\nitem ENG-8 held" });
+  expect(await f.holdLine()).toBe("blocked by id-7");
+  await f.refresh({ externalId: "id-7", key: "ENG-7" });
+  expect(await f.holdLine()).toBe("blocked by ENG-7");
+  await f.refresh({ externalId: "id-7", key: "acme/app#12" });
+  expect(await f.holdLine()).toBe("blocked by acme/app#12");
+  await f.refresh({ externalId: "id-7", key: "OPS-3" });
+  expect(await f.holdLine()).toBe("blocked by OPS-3");
+  await f.refresh({ externalId: "id-7" });
+  expect(await f.holdLine()).toBe("blocked by OPS-3");
+
+  await f.start("id-7");
+  expect(await f.holdLine()).toBe("blocked by ID-7");
+});
+
+test("a blocker's key is stored when its dependent starts", async () => {
+  const f = await waiting([]);
+  f.blockers.set("third", [{ externalId: "id-7", key: "ENG-7", labels: ["needs deploy"] }]);
+  const third = await f.start("third");
+  expect(await store.db.run((q) => listItemBlockerNodesSteps(q, { id: third }))).toEqual([
+    { kind: "fake-issues", ref: "id-7", key: "ENG-7", hold: "deploy", holdMet: null },
+  ]);
 });
 
 async function linearWaiting(count = 1) {

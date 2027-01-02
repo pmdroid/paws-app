@@ -118,16 +118,12 @@ export default {
           memberUserId: userId,
           itemId,
           now,
-          providers: enabledIssueVmProviders(
-            drivers,
-            home,
-            off ? { offProviders: ["exe-dev"] } : {},
-          ),
+          providers: off ? [] : enabledIssueVmProviders(drivers, home),
           repository: {
             kind: "repository",
             source: {
               name: REPOSITORY,
-              read: () => ({ resources: { cpus, disk_gb }, packages }),
+              read: () => ({ providers: ["exe-dev"], resources: { cpus, disk_gb }, packages }),
             },
           },
         });
@@ -329,7 +325,10 @@ export default {
           providers: [provider],
           repository: {
             kind: "repository",
-            source: { name: REPOSITORY, read: () => ({ packages: [...packages] }) },
+            source: {
+              name: REPOSITORY,
+              read: () => ({ providers: ["boat"], packages: [...packages] }),
+            },
           },
         }),
       );

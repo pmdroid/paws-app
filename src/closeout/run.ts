@@ -65,6 +65,7 @@ import {
   type CiSource,
   type CiProvenance,
   type EvidenceRecord,
+  type ReviewRecord,
   type TurnPass,
   type CarriedPass,
   type CloseoutRoute,
@@ -748,12 +749,21 @@ export async function reviewRecordsAt(
 export async function taskReviewRecords(
   taskId: string,
   pawsHome?: string,
-): Promise<Array<{ itemId: string; head: string; attempt: number; findings: Finding[] }>> {
+): Promise<
+  Array<
+    Pick<ReviewRecord, "itemId" | "base" | "head" | "policyDigest" | "attempt" | "findings"> & {
+      carried: boolean;
+    }
+  >
+> {
   const records = await reviewRecordsSince(evidencePath(taskId, pawsHome), []);
   return records.map((record) => ({
     itemId: record.itemId,
+    base: record.base,
     head: record.head,
+    policyDigest: record.policyDigest,
     attempt: record.attempt,
+    carried: record.carried !== undefined,
     findings: record.findings.map((finding) => ({
       severity: finding.severity,
       location: scrub(finding.location),

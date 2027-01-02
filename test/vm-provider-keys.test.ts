@@ -1,12 +1,7 @@
 import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import { mkdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import {
-  pawsPaths,
-  readVmProviderToken,
-  useSettingsStore,
-  writeMemberVmProviderOff,
-} from "../src/config";
+import { pawsPaths, readVmProviderToken, useSettingsStore } from "../src/config";
 import { useDatabaseSecrets } from "../src/credentials";
 import { claimIssueVmCreateSteps, deletePluginPackageSteps, type Db } from "../src/db";
 import {
@@ -141,7 +136,6 @@ describe.each(Object.keys(PROVIDERS) as Provider[])("the key of %s", (provider) 
     expect(world.steps.calls.at(-1)?.step).toBe("startRunner");
     expect([...world.api.keys]).toEqual(["Bearer page-key"]);
 
-    await writeMemberVmProviderOff(world.home, provider, true);
     expect((await page.bind(id, "second-key")).status).toBe(200);
     await driver.sleep(vm, call());
     expect(await driver.reconcile(vm, call())).toBe("asleep");

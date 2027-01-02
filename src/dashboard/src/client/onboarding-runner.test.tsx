@@ -46,7 +46,6 @@ test("skipping, canceling and checking host settings are read-only; approval rec
           host: { checks: [], problem: null, version: "1.2.3" },
         });
       }
-      if (path.endsWith("provider-order")) return Response.json([]);
       return Response.json({ plugins: [], hosts: [], allowance: { limit: 0, inUse: 0 } });
     };
     const shows = (what: string) => waitFor(() => !!root.textContent?.includes(what), { what });

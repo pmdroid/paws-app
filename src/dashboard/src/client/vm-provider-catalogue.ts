@@ -8,7 +8,6 @@ export type VmProviderCheck = {
 
 export type VmProviderEntry = {
   set: boolean;
-  off?: boolean;
   check: VmProviderCheck | null;
 };
 
@@ -18,8 +17,6 @@ export type VmPluginStatus = {
   label: string;
   canPlace?: boolean;
   note?: string;
-  // Why: Such a provider is turned on and off on its own page.
-  managed?: true;
   status: VmProviderEntry;
 };
 

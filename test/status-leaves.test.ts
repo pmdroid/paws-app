@@ -25,7 +25,8 @@ const FILE = `${flowFile("ask-first")}  after: { use: test/after, takes: { merge
     "implement: { use: paws/implement, title: Build for Vault,",
   );
 /* Security: What the people of the workspace see of this work, and nobody in Linear may. */
-const PRIVATE = /\bada\b|\bbo\b|vault-7|403|refused the key|colour|Sort A-1|example\.test|href/i;
+const PRIVATE =
+  /\bada\b|\bbo\b|vault-7|\b403\b|refused the key|colour|Sort A-1|example\.test|href/i;
 const closers: (() => Promise<unknown>)[] = [];
 afterEach(async () => {
   for (const close of closers.splice(0).reverse()) await close();

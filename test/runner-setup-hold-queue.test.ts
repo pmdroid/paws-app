@@ -4,7 +4,7 @@ import { bindFixtureAccounts, bindFixtureRepository, withInstalledAgents } from 
 import { inferenceModels, TEST_INFERENCE, testInferenceProviders } from "./inference-catalogue";
 import { helpers } from "../packages/plugin-openrouter/src/helpers";
 import { ownAgents } from "./plugin-sources";
-import { TEST_VMS } from "./vm-providers";
+import { listing, TEST_VMS } from "./vm-providers";
 import { waitFor } from "./wait-for";
 import type { AgentProfile } from "../src/config";
 import { expect, test } from "bun:test";
@@ -389,7 +389,7 @@ for (const scenario of ["unconfigured", "refused", "available", "full"]) {
               providers,
               itemId,
               now,
-              repository: { kind: "none" },
+              repository: listing("boat"),
               create: opts?.create,
             })
           : syncSteps(() => null),

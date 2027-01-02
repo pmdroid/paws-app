@@ -23,7 +23,6 @@ export type Responses = [
     { grant: IssueVmGrantView },
     z.infer<Routes["create"]["responses"][201]> | Body<Routes["revoke"]>
   >,
-  Fits<string[], Body<Routes["order" | "saveOrder"]>>,
   Fits<VmSpend, Body<Routes["ownSpend"]>>,
   Fits<Spend, Body<Routes["spend" | "saveSpend"]>>,
   Fits<IssueVmSettings, Body<Routes["limits" | "saveLimits"]>>,

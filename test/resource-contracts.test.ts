@@ -48,14 +48,13 @@ const network = {
   reach: null,
   preview: null,
 };
-const status = { set: true, off: false, check: null };
+const status = { set: true, check: null };
 const plugin = {
   id: "vm",
   label: "VM",
   canPlace: true,
   note: "ready",
   installed: true,
-  managed: true,
   status,
 };
 const providers = { plugins: [plugin], network };

@@ -437,7 +437,7 @@ Open the work item while the preview is live, follow **Open live preview**, then
 
 ## Configure a repository in `.agents/paws.yaml`
 
-Every repository needs a valid `.agents/paws.yaml` on `origin/main` before Paws starts work. Paws holds new work in that repository until the file is present and valid. It names the [agents](configuration.md#choose-the-agents-in-pawsyaml) that work there, and this is the smallest file that code work can start with.
+Every repository needs a valid `.agents/paws.yaml` on `origin/main` before Paws starts work. Paws holds new work in that repository until the file is present and valid. It names the [agents](configuration.md#choose-the-agents-in-pawsyaml) that work there and [where their VMs run](create-vm.md#choose-providers-for-a-repository), and this is the smallest file that code work can start with.
 
 ```yaml
 version: 1
@@ -446,6 +446,8 @@ agents:
     agent: claude
   reviewer:
     agent: codex
+vm:
+  providers: [host]
 ```
 
 You can add settings for agent presets, VM requirements, Rulecheck mode and retry limits. Changes to the file in a pull request take effect after they merge.
@@ -476,11 +478,11 @@ limits:
 - `description` is optional and accepts 1 to 2,000 characters after trimming. It takes precedence over saved and generated descriptions. To change it, edit the file on `main`.
 - `commits.session_line` is optional and defaults to `true`. Set it to `false` to leave the [session line](configuration.md#the-session-line-in-commits) out of commits.
 - `closeout.check_results` defaults to `poll`. Set it to `notify` to deliver finished checks to the implementer after all runners for the repository support notifications.
-- `vm` is optional. Omit it to use the default VM settings.
+- `vm` holds the VM settings. Everything in it except `vm.providers` is optional.
 - `vm.resources` is optional. Each resource is an optional positive number with its own maximum. `cpus` allows up to 64, `memory_gb` up to 256 and `disk_gb` up to 1000. On exe.dev and VM hosts, `disk_gb` sets the VM's disk size, rounded up to a whole GB. The minimum sizes are 25 GB on exe.dev and 10 GB on VM hosts. VM hosts support up to 500 GB and use 30 GB when `disk_gb` is omitted. Boat picks the smallest type that meets the resource request, with fixed disks of 51, 111 or 251 GB.
 - `vm.max` caps the requested issue VM size and `vm.pinned` sets the requested size before applying caps. Both accept optional `cpus` and `memory_gb` with the same ranges as `vm.resources`. A pin above the corresponding cap in the file invalidates the file. Omitted values leave the corresponding resource uncapped or unpinned. Workspace limits still apply.
 - `vm.packages` is optional and accepts up to 100 Debian or Ubuntu package names. Each name must match `^[a-z0-9][a-z0-9+.-]{0,99}$`. Paws installs these packages on issue VMs.
-- `vm.providers` is optional and lists where Paws may create issue VMs for this repository, in the order to try them. Use `host` for your VM hosts, `exe-dev`, `boat` or `hetzner`, or the id of another installed VM provider plugin. It accepts 1 to 20 different ids, and each must match `^[a-z][a-z0-9-]{0,63}$`. Paws uses no provider outside the list. Omit it to use the [workspace's order](create-vm.md#choose-providers-for-a-repository).
+- `vm.providers` is required for work that needs a VM. It lists where Paws may create issue VMs for this repository, in the order to try them. Use `host` for your VM hosts, `exe-dev`, `boat` or `hetzner`, or the id of another installed VM provider plugin. It accepts 1 to 20 different ids, and each must match `^[a-z][a-z0-9-]{0,63}$`. Paws uses no provider outside the list. Without it the rest of the file still counts, and [new VMs wait](create-vm.md#choose-providers-for-a-repository).
 
 Unknown keys, out-of-range values, invalid package names, an empty or repeated `vm.providers` entry and malformed YAML invalidate the whole file. Paws reports the reason and holds new work until the file on `main` is valid.
 

@@ -10,6 +10,7 @@ import {
   createLinearIssueProvider,
 } from "../packages/plugin-linear/src/linear";
 import type { EpicSnapshot } from "../src/core";
+import { issueBlockers } from "../src/issue-intake";
 import {
   createFakeIssueProvider,
   createFakeIssueSource,
@@ -119,6 +120,19 @@ describe("the issue provider contract", () => {
     expect(await failing({}, [{ externalId: "issue-2", labels: [long] }])).toEqual([
       "a label is over 200 characters",
     ]);
+    for (const [key, problem] of [
+      ["acme/app#12", null],
+      [" ", "a blocker key is empty"],
+      [long, "a blocker key is over 200 characters"],
+      ["ENG-7\nENG-8", "a blocker key has control or invisible characters"],
+      ["ENG-7\u202e", "a blocker key has control or invisible characters"],
+    ] as const) {
+      const blocker = { externalId: "issue-2", key };
+      expect(await failing({}, [blocker])).toEqual(problem ? [problem] : []);
+      expect(issueBlockers([blocker])).toEqual([
+        problem ? { externalId: "issue-2", hold: null } : { ...blocker, hold: null },
+      ]);
+    }
   });
 
   test("issue contract / linear", async () => {

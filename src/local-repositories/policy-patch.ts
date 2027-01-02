@@ -26,6 +26,8 @@ function addition(path: string, content: string) {
 export function previewPolicyPatch(
   proposal: PolicyProposal,
   missing: { config: boolean; checks: boolean },
+  /* Why: The file must name them, and the person reads them in the patch before approving it. */
+  vmProviders: readonly string[],
 ) {
   let patch = "";
   const files = new Map<string, Uint8Array>();
@@ -38,7 +40,9 @@ export function previewPolicyPatch(
       "\n" +
       (model ? "    model: " + JSON.stringify(model) + "\n" : "");
     const text =
-      "version: 1\nagents:\n  implementer:\n" +
+      "version: 1\nvm:\n  providers: [" +
+      vmProviders.join(", ") +
+      "]\nagents:\n  implementer:\n" +
       profile(implementer) +
       "  reviewer:\n" +
       profile(reviewer);

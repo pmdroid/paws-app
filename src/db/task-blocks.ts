@@ -39,6 +39,7 @@ export const ITEM_DEPENDENCY = "item";
 export type DependencyNode = { kind: string; ref: string };
 
 export type DependencyBlocker = DependencyNode & {
+  key?: string;
   hold?: BlockerHold;
   holdMet?: string | null;
   releasedAt?: number;
@@ -58,6 +59,7 @@ export function* listItemBlockerNodesSteps(
       .select({
         kind: workDependency.blockerKind,
         ref: workDependency.blockerRef,
+        key: workDependency.blockerKey,
         hold: workDependency.hold,
         holdMet: workDependency.holdMet,
         releasedAt: workDependency.releasedAt,
@@ -77,15 +79,19 @@ export function* listItemBlockerNodesSteps(
       .orderBy(asc(workDependency.blockerKind), asc(workDependency.blockerRef)),
   );
   const found = new Map<string, DependencyBlocker>();
-  for (const { kind, ref, hold, holdMet, releasedAt } of rows) {
-    const key = `${kind}\u0000${ref}`;
-    if (!found.has(key) || (hold !== null && !found.get(key)!.hold))
-      found.set(key, {
+  for (const { kind, ref, key, hold, holdMet, releasedAt } of rows) {
+    const id = `${kind}\u0000${ref}`;
+    const known = found.get(id);
+    const blockerKey = key ?? known?.key;
+    if (!known || (hold !== null && !known.hold))
+      found.set(id, {
         kind,
         ref,
+        ...(blockerKey ? { key: blockerKey } : {}),
         ...(releasedAt === null ? {} : { releasedAt }),
         ...(hold ? { hold: hold as BlockerHold, holdMet } : {}),
       });
+    else if (blockerKey) known.key ??= blockerKey;
   }
   return [...found.values()];
 }
@@ -183,6 +189,7 @@ export function* saveItemDependenciesSteps(
     const values = {
       hold: blocker.hold ?? null,
       holdMet: (blocker.hold && blocker.holdMet) ?? null,
+      ...(blocker.key ? { blockerKey: blocker.key } : {}),
     };
     yield* q.exec(
       q.orm

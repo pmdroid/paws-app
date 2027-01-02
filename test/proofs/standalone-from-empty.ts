@@ -21,6 +21,7 @@ import { connectRepository } from "./fixtures/standalone-workspace";
 import { widgetAgent } from "./fixtures/widget-agent";
 import type { Proof } from "./harness";
 import merged from "./native-work-merged";
+import { listing } from "../vm-providers";
 
 const repository = "acme/widgets";
 const driver = createFakeIssueVmDriver();
@@ -47,7 +48,7 @@ export default {
         memberUserId: scope.ownerUserId,
         itemId,
         now,
-        repository: { kind: "none" },
+        repository: listing("exe-dev"),
         providers: ["exe-dev"],
         create: options?.create,
       });

@@ -24,7 +24,6 @@ const setupSchema = z.object({
   primaryIpv4HourlyUsdMicros: positive,
   runnerVersion: z.string().regex(/^[0-9]+\.[0-9]+\.[0-9]+$/),
   runnerSha256: digest,
-  placement: z.boolean(),
   tokenPending: z.literal(true).optional(),
 });
 
@@ -81,13 +80,12 @@ function formValues(saved: HetznerUiSetup | null): FormValues {
     location: saved?.location ?? null,
     serverType: saved?.serverType ?? null,
     firewallId: saved?.firewallId === undefined ? "" : String(saved.firewallId),
-    placement: saved?.placement ?? false,
     // Why: The form has no such field. A new token changes it, so a page opened before that can't replace the token.
     installationId: saved?.installationId ?? null,
   };
 }
 
-// Why: Cleanup needs no address of Paws; placement stays off without one.
+// Why: Cleanup needs no address of Paws. Without one it makes no new VM.
 const NO_ADDRESS = "https://paws.invalid";
 
 function runtimeConfig(
@@ -97,8 +95,7 @@ function runtimeConfig(
 ): HetznerConfig {
   const { serverType, location, serverHourlyUsdMicros, primaryIpv4HourlyUsdMicros } = setup;
   return {
-    placement:
-      setup.placement && !setup.tokenPending && endpoints !== null && accepts(setup.runnerVersion),
+    placement: !setup.tokenPending && endpoints !== null && accepts(setup.runnerVersion),
     serverType,
     image: IMAGE,
     location,
@@ -143,6 +140,7 @@ const EARLIER_VM =
   "A Hetzner VM from earlier settings is still open, so Paws makes no new ones. Once Paws has deleted it, save the settings and restart Paws.";
 const OPEN_VM =
   "A Hetzner VM is still open. Wait until Paws has deleted it before changing the token, location, server type or firewall.";
+const TOKEN_PENDING = "The token change was interrupted. Enter the Hetzner Cloud API token again.";
 const UNREADABLE = "Paws could not load the saved Hetzner settings.";
 const UNREADABLE_OPEN = `${UNREADABLE} A Hetzner VM is still open and costs money. Paws can't delete it or take new settings until it can read the old ones, for example with the plugin version that saved them. You can delete the server in the Hetzner console, but Paws keeps counting its cost.`;
 
@@ -222,13 +220,8 @@ export async function openHetznerSetup(
           : Number(firewallText);
     if (firewallId !== undefined && !(Number.isSafeInteger(firewallId) && firewallId > 0))
       throw new HetznerSetupRefused("Enter the firewall ID as a number, or leave it empty.");
-    const placement =
-      typeof input.placement === "boolean" ? input.placement : (current?.placement ?? false);
     const newToken = text("token");
-    if (current?.tokenPending && !newToken)
-      throw new HetznerSetupRefused(
-        "The token change was interrupted. Enter the Hetzner Cloud API token again.",
-      );
+    if (current?.tokenPending && !newToken) throw new HetznerSetupRefused(TOKEN_PENDING);
     const savedToken = await deps.readToken();
     const token = newToken ?? savedToken;
     if (!token) throw new HetznerSetupRefused("Enter the Hetzner Cloud API token.");
@@ -247,7 +240,7 @@ export async function openHetznerSetup(
      */
     const openVm = raw !== null && current === null ? UNREADABLE_OPEN : OPEN_VM;
     if (moved && (await host.openVms()).length > 0) throw new HetznerSetupRefused(openVm);
-    if (placement && typeof endpoints === "string") throw new HetznerSetupRefused(endpoints);
+    if (typeof endpoints === "string") throw new HetznerSetupRefused(endpoints);
     const refused = (error: unknown) => {
       const code = (error as { code?: unknown }).code;
       return new HetznerSetupRefused(
@@ -268,15 +261,11 @@ export async function openHetznerSetup(
         throw refused(error);
       }
     }
-    let prices: Awaited<ReturnType<HetznerSetupDeps["prices"]>>;
-    try {
-      prices = await deps.prices(token, serverType, location);
-    } catch (error) {
-      // Why: Turning new VMs off must work while Hetzner can't be reached. No VM is made at the old price.
-      if (!current || moved || placement) throw refused(error);
-      prices = current;
-    }
-    const { serverHourlyUsdMicros, primaryIpv4HourlyUsdMicros } = prices;
+    const { serverHourlyUsdMicros, primaryIpv4HourlyUsdMicros } = await deps
+      .prices(token, serverType, location)
+      .catch((error: unknown) => {
+        throw refused(error);
+      });
     let runner =
       current && !moved && current.architecture === shape.architecture
         ? { version: current.runnerVersion, sha256: current.runnerSha256 }
@@ -290,7 +279,7 @@ export async function openHetznerSetup(
       throw new HetznerSetupRefused(
         "Paws could not read the runner release that Hetzner VMs install. Try again.",
       );
-    if (placement && !accepts(runner.version))
+    if (!accepts(runner.version))
       throw new HetznerSetupRefused(
         "Paws could not find a current runner release for Hetzner VMs. Try again.",
       );
@@ -309,14 +298,10 @@ export async function openHetznerSetup(
       primaryIpv4HourlyUsdMicros,
       runnerVersion: runner.version,
       runnerSha256: runner.sha256,
-      placement,
     } satisfies HetznerUiSetup);
     const value = JSON.stringify(next);
-    /* Invariant: The settings change before the token does, with placement off, so an interrupted save never leaves a VM that the saved token can't delete. */
-    const first =
-      changedToken === null
-        ? value
-        : JSON.stringify({ ...next, placement: false, tokenPending: true });
+    /* Invariant: The settings change before the token does, marked as pending, so an interrupted save never leaves a VM that the saved token can't delete. */
+    const first = changedToken === null ? value : JSON.stringify({ ...next, tokenPending: true });
     const written = await host.replace(SETUP, raw, first, { onlyWithoutVms: moved });
     if (written !== "saved")
       throw new HetznerSetupRefused(written === "open_vm" ? openVm : CHANGED);
@@ -352,15 +337,17 @@ export async function openHetznerSetup(
             const saved = text === null ? null : parseSetup(text);
             return saved !== null && sameTarget(saved, setup);
           },
-    problem: !setup?.placement
-      ? raw !== null && !setup
+    problem: !setup
+      ? raw !== null
         ? await unreadableProblem(host)
         : null
-      : typeof endpoints === "string"
-        ? endpoints
-        : !accepts(setup.runnerVersion)
-          ? "The saved runner release is too old. Save the Hetzner settings again to use the current one."
-          : null,
+      : setup.tokenPending
+        ? TOKEN_PENDING
+        : typeof endpoints === "string"
+          ? endpoints
+          : !accepts(setup.runnerVersion)
+            ? "The saved runner release is too old. Save the Hetzner settings again to use the current one."
+            : null,
     values,
     save,
   };

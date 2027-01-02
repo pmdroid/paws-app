@@ -223,7 +223,7 @@ sudo apt-get install paws-runner
 
 ### Add a workspace VM host
 
-A workspace admin can enroll a machine directly as a workspace VM host. `POST /api/runners/enrollments` takes `"kind": "vm_host"` and a name. Each repository asks for the size of its issue VMs under `vm` in `.agents/paws.yaml`. Paws places a VM on the host while its CPUs and memory have room for it, and keeps 4 vCPUs and 8 GB free for the host itself. Run the command it gives on the host as for any runner. When the host enrolls, Paws creates the runner, owned by you and paused, and makes it a VM host. Paws doesn't bind your agent accounts to it, neither when you resume it nor when you sign in an account later. Members receive a 403 response and Paws records the attempt in the workspace audit log. The API rejects a request without `"kind": "vm_host"`.
+A workspace admin can enroll a machine directly as a workspace VM host. `POST /api/runners/enrollments` takes `"kind": "vm_host"` and a name. Each repository asks for the size of its issue VMs under `vm` in `.agents/paws.yaml`, and its `vm.providers` must list `host`. Paws places a VM on the host while its CPUs and memory have room for it, and keeps 4 vCPUs and 8 GB free for the host itself. Run the command it gives on the host as for any runner. When the host enrolls, Paws creates the runner, owned by you and paused, and makes it a VM host. Paws doesn't bind your agent accounts to it, neither when you resume it nor when you sign in an account later. Members receive a 403 response and Paws records the attempt in the workspace audit log. The API rejects a request without `"kind": "vm_host"`.
 
 ## Start the daemon and check health
 

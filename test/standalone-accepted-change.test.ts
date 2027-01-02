@@ -41,7 +41,12 @@ let root = "";
 let store: Db;
 let close: () => Promise<void>;
 let folders: ReturnType<typeof createLocalRepositories>;
-const opened = (db: Db) => createLocalRepositories({ store: db, root: join(root, "copies") });
+const opened = (db: Db) =>
+  createLocalRepositories({
+    store: db,
+    root: join(root, "copies"),
+    vmProviders: async () => ["host"],
+  });
 beforeAll(async () => {
   root = realpathSync(mkdtempSync(join(tmpdir(), "paws-accepted-")));
   ({ db: store, close } = await tempStore());

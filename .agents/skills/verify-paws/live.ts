@@ -75,7 +75,9 @@ async function drive(
     ...fixture,
     ".agents/paws.yaml":
       agentsYaml({ reviewer: { agent: "codex", provider: "openai", model: reviewerModel } }) +
-      (image || boatKey ? "vm:\n  resources: {cpus: 2, memory_gb: 4}\n" : ""),
+      (image || boatKey
+        ? `vm:\n  providers: [${boatKey ? "boat" : "host"}]\n  resources: {cpus: 2, memory_gb: 4}\n`
+        : ""),
   });
   const state = async () => [
     await gitIn(path, "rev-parse", "HEAD"),

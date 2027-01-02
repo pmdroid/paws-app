@@ -89,10 +89,6 @@ export const SETTINGS_ROUTES: RouteEntry[] = [
     member: 403,
   }),
   api("POST", "/api/settings/issue-vm/debug", "canonical", "src/server"),
-  api("GET PUT", "/api/settings/issue-vm/provider-order", "canonical", "src/issue-vm", {
-    sample: "/api/settings/issue-vm/provider-order",
-    member: 403,
-  }),
   api("GET", "/api/settings/issue-vm/own-spend", "canonical", "src/issue-vm", {
     sample: "/api/settings/issue-vm/own-spend",
     member: 200,

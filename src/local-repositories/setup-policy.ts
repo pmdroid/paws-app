@@ -20,6 +20,7 @@ export async function inspectProjectPolicy(
   head: string,
   branch: string,
   target: string,
+  vmProviders: readonly string[],
   proposal?: PolicyProposal,
 ): Promise<PolicyResult> {
   if (!/^[0-9a-f]{40}$/.test(head) || (proposal && proposal.head !== head))
@@ -29,10 +30,11 @@ export async function inspectProjectPolicy(
     checkoutPolicyFiles(folder, head),
   ]);
   const diff = proposal
-    ? previewPolicyPatch(proposal, {
-        config: config.missing === true,
-        checks: checks.ok && checks.absent,
-      })
+    ? previewPolicyPatch(
+        proposal,
+        { config: config.missing === true, checks: checks.ok && checks.absent },
+        vmProviders,
+      )
     : undefined;
   if (diff?.error) return { error: diff.error };
   const policy = checks.ok && !checks.absent ? loadMemoryPolicy(checks.files) : null;

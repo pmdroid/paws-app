@@ -223,6 +223,7 @@ export default [
         codeHost: true,
         agent: true,
         issueVmAllowance: true,
+        vmProviders: ["host"],
         issueVms: true,
         delegated: true,
       },

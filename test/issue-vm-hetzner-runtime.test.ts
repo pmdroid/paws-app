@@ -58,7 +58,6 @@ const form = {
   location: "fsn1",
   serverType: "cpx31",
   firewallId: "",
-  placement: true,
 };
 
 function setupDeps(overrides: Partial<HetznerSetupDeps> = {}) {
@@ -101,7 +100,12 @@ test("an admin sets up Hetzner from the dashboard with nothing else configured",
   try {
     const empty = await openHetznerUiSetup(db, endpoints);
     expect(empty.config).toBeNull();
-    expect(await empty.values()).toMatchObject({ location: null, placement: false });
+    expect(await empty.values()).toEqual({
+      location: null,
+      serverType: null,
+      firewallId: "",
+      installationId: null,
+    });
     const { deps, calls } = setupDeps();
     await expect(empty.save({ ...form, token: "" }, deps)).rejects.toThrow(HetznerSetupRefused);
     const unpriced = setupDeps({
@@ -144,16 +148,13 @@ test("an admin sets up Hetzner from the dashboard with nothing else configured",
       location: "fsn1",
       serverType: "cpx31",
       firewallId: "",
-      placement: true,
       installationId: saved.config!.installationId,
     });
 
     const unreachable = await openHetznerUiSetup(db, "Needs a public address.");
     expect(unreachable.config?.placement).toBe(false);
     expect(unreachable.problem).toBe("Needs a public address.");
-    await expect(unreachable.save({ placement: true }, deps)).rejects.toThrow(
-      "Needs a public address.",
-    );
+    await expect(unreachable.save({}, deps)).rejects.toThrow("Needs a public address.");
 
     calls.length = 0;
     const raised = setupDeps({
@@ -163,7 +164,7 @@ test("an admin sets up Hetzner from the dashboard with nothing else configured",
         return { serverHourlyUsdMicros: 50_000, primaryIpv4HourlyUsdMicros: 2_000 };
       },
     });
-    await saved.save({ placement: true }, raised.deps);
+    await saved.save({}, raised.deps);
     expect(calls).toEqual(["prices fixture-token cpx31 fsn1"]);
     const again = await openHetznerUiSetup(db, endpoints);
     expect(again.config).toMatchObject({
@@ -172,19 +173,17 @@ test("an admin sets up Hetzner from the dashboard with nothing else configured",
       quote: { serverHourlyUsdMicros: 50_000, hourlyCeilingUsdMicros: 52_000 },
     });
 
-    // Why: Hetzner being unreachable can't stop an admin from turning new VMs off.
     const down = setupDeps({
       readToken: () => "fixture-token",
       prices: async () => {
         throw Object.assign(new Error("Could not reach Hetzner Cloud."), { code: "unreachable" });
       },
     });
-    await expect(again.save({ placement: true }, down.deps)).rejects.toThrow(
+    await expect(again.save({}, down.deps)).rejects.toThrow(
       "Paws could not reach Hetzner to check these settings. Try again.",
     );
-    await again.save({ placement: false }, down.deps);
     expect((await openHetznerUiSetup(db, endpoints)).config).toMatchObject({
-      placement: false,
+      placement: true,
       quote: { serverHourlyUsdMicros: 50_000 },
     });
   } finally {
@@ -515,8 +514,7 @@ test("the default-off Hetzner runtime bills only after preflight and holds until
     });
     await expect(active.save({ location: "nbg1" }, deps)).rejects.toThrow("still open");
     await expect(active.save({ token: "other-project" }, deps)).rejects.toThrow("still open");
-    await active.save({ placement: false }, deps);
-    const restarted = await openHetznerUiSetup(db, endpoints);
+    const restarted = await openHetznerUiSetup(db, "Needs a public address.");
     const paused = plugin({ ...restarted.config!, serverType: "cpx41" });
     const other = plugin({ ...restarted.config!, installationId: "another-account" });
     expect(paused.canPlace()).toBe(false);

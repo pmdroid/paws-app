@@ -218,6 +218,6 @@ export function sorted(findings: readonly OpenFinding[]): OpenFinding[] {
   );
 }
 
-function meets(severity: Finding["severity"], failOn: Finding["severity"]): boolean {
+export function meets(severity: Finding["severity"], failOn: Finding["severity"]): boolean {
   return SEVERITIES.indexOf(severity) <= SEVERITIES.indexOf(failOn);
 }

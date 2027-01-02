@@ -101,7 +101,6 @@ const spend = ownSpend.extend({
     limits: z.record(text, size.array()),
   }),
 });
-const order = text.array();
 const denied = { 403: errorBody, 405: errorBody };
 const invalid = { ...denied, 400: errorBody };
 const jsonObject = "Expected a JSON object";
@@ -164,19 +163,6 @@ export const issueVmContracts = {
     path: "/api/settings/issue-vm/grants/:id",
     summary: "Revoke a temporary VM allowance",
     responses: { 200: grantView, ...denied, 404: errorBody },
-  }),
-  order: route({
-    method: "GET",
-    path: "/api/settings/issue-vm/provider-order",
-    summary: "Read cloud VM provider order",
-    responses: { 200: order, ...denied },
-  }),
-  saveOrder: route({
-    method: "PUT",
-    path: "/api/settings/issue-vm/provider-order",
-    summary: "Set cloud VM provider order",
-    request: order,
-    responses: { 200: order, ...invalid },
   }),
   ownSpend: route({
     method: "GET",

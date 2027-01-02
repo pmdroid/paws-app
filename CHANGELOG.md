@@ -2,6 +2,16 @@
 
 Changes that need action on upgrade come first in each entry. Settings are in the [configuration reference](docs/configuration.md).
 
+## 2027-01-02: Each repository says where its VMs run
+
+### Changed
+
+- **Add `vm.providers` to `.agents/paws.yaml` in every repository, right after the update.** It lists where Paws may create issue VMs, in the order to try them, for example `providers: [host, boat]`. Without it the repository gets no new VM: its work waits, and the issue page shows the lines to add. VMs that already exist keep running. Update Paws first, because an older version refuses the whole file when it has the key ([Choose providers for a repository](docs/create-vm.md#choose-providers-for-a-repository)).
+
+### Removed
+
+- **The provider order and the Make new VMs here switches under Workspace › Virtual machines**, and **Allow new Hetzner issue VMs** on the Hetzner page. Paws ignores what was saved there. Keys, VM hosts, pauses after a provider error and the monthly limits work as before.
+
 ## 2026-12-30: Start works on proposals from Sentry and CI
 
 ### Fixed

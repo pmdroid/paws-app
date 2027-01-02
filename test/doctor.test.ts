@@ -240,7 +240,8 @@ test("doctor checks Paws config on origin/main and leaves the Closeout prerequis
       detail: "policy loads from each repository's origin/main on the runner",
       fix: null,
     });
-    const fix = "Add a valid .agents/paws.yaml on origin/main (at least `version: 1`)";
+    const fix =
+      "Add a valid .agents/paws.yaml on origin/main with `version: 1` and `vm.providers`, such as `vm: {providers: [host]}`";
     const pawsConfig = (result: DoctorProbe) =>
       doctorChecks(result).find((item) => item.name === "paws-config");
     const path = ".agents/paws.yaml";
@@ -270,6 +271,13 @@ test("doctor checks Paws config on origin/main and leaves the Closeout prerequis
     });
 
     git.readError = undefined;
+    expect(pawsConfig(await realProbe(env, db, git, running))).toMatchObject({
+      ok: false,
+      detail: expect.stringContaining("has no vm.providers, so it gets no new VM"),
+      fix,
+    });
+
+    git.put(path, "version: 1\nvm: { providers: [host] }\n");
     expect(pawsConfig(await realProbe(env, db, git, running))).toEqual({
       name: "paws-config",
       ok: true,
