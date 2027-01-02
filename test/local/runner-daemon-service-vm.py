@@ -3,12 +3,15 @@ import json
 import os
 import pathlib
 import pwd
+import shutil
 import subprocess
 import time
 
 
 ASSETS = pathlib.Path("/opt/paws-runner/deploy/linux")
 UNIT = pathlib.Path("/etc/systemd/system/paws-runner.service")
+TMPFILES = pathlib.Path("/usr/lib/tmpfiles.d/paws-runner.conf")
+AGENT = pathlib.Path("/run/paws-runner/agent")
 HOME = pathlib.Path("/var/lib/paws-runner")
 
 
@@ -32,7 +35,8 @@ def wait(predicate):
 def main():
     assert os.getuid() == 0 and pathlib.Path("/proc/1/comm").read_text().strip() == "systemd"
     run("/usr/bin/systemd-sysusers", str(ASSETS / "paws-runner.sysusers"))
-    run("/usr/bin/systemd-tmpfiles", "--create", str(ASSETS / "paws-runner.tmpfiles"))
+    TMPFILES.write_bytes((ASSETS / "paws-runner.tmpfiles").read_bytes())
+    run("/usr/bin/systemd-tmpfiles", "--create", str(TMPFILES))
     runner = pwd.getpwnam("paws-runner")
     fixture = pathlib.Path("/opt/paws-daemon-service-fixture.py")
     fixture.write_text('''import os,pathlib,signal,subprocess,sys
@@ -44,6 +48,7 @@ def stop(signum,frame):
     (root/'joined.json').write_text(str(child.pid))
     raise SystemExit(130)
 signal.signal(signal.SIGTERM,stop)
+pathlib.Path('/run/paws-runner/agent/proof.env').write_text('')
 (root/'ready.json').write_text(str(os.getuid()))
 while True:
     signal.pause()
@@ -59,10 +64,12 @@ while True:
     def start():
         for name in ("ready.json", "joined.json"):
             (HOME / name).unlink(missing_ok=True)
+        shutil.rmtree(AGENT.parent, ignore_errors=True)
         run("/usr/bin/systemctl", "start", UNIT.name)
         wait(lambda: (HOME / "ready.json").exists())
         assert int((HOME / "ready.json").read_text()) == runner.pw_uid
         assert properties()["ActiveState"] == "active"
+        assert (AGENT.owner(), AGENT.stat().st_mode & 0o777) == ("paws-runner", 0o700)
 
     def stop():
         run("/usr/bin/systemctl", "stop", UNIT.name)
