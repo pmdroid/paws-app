@@ -85,6 +85,8 @@ export function ruleRequirement(rule: ResolvedRule): RuleRequirement {
 
 type Judged = ResolvedItem | RuleRequirement;
 
+const BEHIND_SETUP = { state: "skipped", message: "setup failed", unrun: true } as const;
+
 export function evaluate(
   policy: ResolvedPolicy,
   records: readonly EvidenceRecord[],
@@ -140,7 +142,7 @@ export function evaluate(
     let result = judgeItem(step, policy, records, request, trust);
     if (result.message === "changed paths are unavailable") pathsUnreadable = true;
     if (setupFailed && result.state === "missing") {
-      result = { id: result.id, kind: result.kind, state: "skipped", message: "setup failed" };
+      result = { id: result.id, kind: result.kind, ...BEHIND_SETUP };
     }
     if (result.state === "failed" || result.state === "exhausted") setupFailed = true;
     items.push(result);
@@ -155,7 +157,7 @@ export function evaluate(
       !isUnsupported(item) &&
       result.state === "missing"
     ) {
-      result = { id: result.id, kind: result.kind, state: "skipped", message: "setup failed" };
+      result = { id: result.id, kind: result.kind, ...BEHIND_SETUP };
     }
     items.push(result);
   }
@@ -208,7 +210,11 @@ function judgeItem(
   trust: EvaluateTrust | undefined,
 ): DecisionItem {
   const skipped = "optional" in item || "skipped" in item ? skipReason(item) : undefined;
-  if (skipped !== undefined) return row(item, "skipped", skipped);
+  if (skipped !== undefined)
+    return {
+      ...row(item, "skipped", skipped),
+      ...("skippedBy" in item && item.skippedBy ? { skippedBy: item.skippedBy } : {}),
+    };
   const paths = item.paths;
   if (paths !== undefined && paths.length > 0) {
     if (request.changedPaths == null) {
@@ -541,13 +547,15 @@ function judgeCommand(
     return row(item, "invalid", "command evidence does not match the policy argv", attempt);
   }
   const judged = applyExec(item, record.exec, allowDirty, attempt);
-  if (judged.state !== "passed" && record.ci)
-    return row(item, judged.state, ciMessage(record.ci), attempt);
+  if (record.ci) return { ...judged, message: ciMessage(record.ci), ci: record.ci };
   if (judged.state !== "passed") return judged;
-  if (record.ci) return row(item, "passed", ciMessage(record.ci), attempt);
-  if (record.turn) return row(item, "passed", turnMessage(record.turn.at), attempt);
-  if (record.carried) return row(item, "passed", carriedMessage(record.carried.head), attempt);
+  if (record.turn) return reused(judged, turnMessage(record.turn.at));
+  if (record.carried) return reused(judged, carriedMessage(record.carried.head));
   return judged;
+}
+
+function reused(item: DecisionItem, message: string): DecisionItem {
+  return { ...item, message, withoutReuse: item.message };
 }
 
 export const CARRIED_PREFIX = "carried from ";
@@ -586,8 +594,7 @@ function judgeRule(
     return row(item, "invalid", "rule result does not match the policy probe hash", attempt);
   }
   const judged = applyExec(item, record.exec, false, attempt);
-  if (judged.state === "passed" && record.turn)
-    return row(item, "passed", turnMessage(record.turn.at), attempt);
+  if (judged.state === "passed" && record.turn) return reused(judged, turnMessage(record.turn.at));
   if (judged.state !== "failed") return judged;
   const message = judged.message.replace(/^command /, "probe ");
   // Why: A probe that never finished judged nothing, so its failure is not a finding.
@@ -650,10 +657,13 @@ function judgeReview(
   const through = requestedThrough
     ? `. Reviewed with ${model}, requested through ${requestedThrough}.`
     : "";
-  const passed = record.carried
-    ? carriedMessage(record.carried.head)
-    : `review findings satisfy the policy${preExisting}`;
-  return row(item, "passed", passed + through, attempt);
+  const passed = row(
+    item,
+    "passed",
+    `review findings satisfy the policy${preExisting}${through}`,
+    attempt,
+  );
+  return record.carried ? reused(passed, carriedMessage(record.carried.head) + through) : passed;
 }
 
 function blockingFindings(record: ReviewRecord, request: EvaluateRequest): readonly Finding[] {

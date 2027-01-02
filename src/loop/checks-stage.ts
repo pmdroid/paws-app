@@ -82,6 +82,7 @@ export async function runChecksStage(
             base,
             head,
             summary,
+            error: summary,
             fixAttempts: 0,
             evaluations: 0,
             exitCode: null,

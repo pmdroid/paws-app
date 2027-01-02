@@ -11,6 +11,7 @@ import {
   RunnerCommandRejectedError,
   VERIFY_STAGE_PREFIX,
 } from "../core";
+import { lastOutput } from "./check-record";
 import { applyBypasses, bypassSummary, type CloseoutBypass } from "./bypass";
 import { appendDecisionHistory, writeVerdictReport, type VerdictRecorder } from "./report";
 import type { Reviewer } from "./reviewer";
@@ -512,7 +513,10 @@ async function evaluateUnsealed(input: EvaluateInput): Promise<Evaluation> {
     if (uncheckedJudged) return uncheckedJudged;
     for (const item of judged.items) {
       const detail = reuseRejections.get(item.id);
-      if (detail && item.state !== "skipped") item.message += ` ${detail}`;
+      if (detail && item.state !== "skipped") {
+        item.withoutReuse ??= item.message;
+        item.message += ` ${detail}`;
+      }
     }
     current = withUnsaved(withoutEmptyChangeReviews(judged), unsaved);
   }
@@ -803,6 +807,45 @@ async function ruleApprovals(
   return approvals;
 }
 
+/* Why: The message of a failed check may only say how it ended. What it printed is in the log or the CI run of its newest attempt. */
+async function withOutput(
+  input: GateInput,
+  decision: DecisionDocument,
+  item: CloseoutItem,
+): Promise<CloseoutItem> {
+  if (item.state !== "failed" && item.state !== "exhausted") return item;
+  if (!["command", "rule", "setup"].includes(item.kind)) return item;
+  const root = evidencePath(input.taskId, input.pawsHome);
+  const digest = decision.policy.digest;
+  try {
+    const last = (await createEvidenceStore({ root }).load()).records
+      .flatMap((record) => (record.recordType === "command" ? [record] : []))
+      .filter((record) => record.itemId === item.id && record.policyDigest === digest)
+      .filter((record) => record.head === decision.head && record.base === decision.base)
+      .toSorted((a, b) => b.attempt - a.attempt)[0];
+    if (!last) return item;
+    if (last.ci) {
+      const output = last.ci.log ?? (await input.ciFailureDetails?.(last.ci))?.join("\n");
+      return output ? { ...item, output: scrub(output) } : item;
+    }
+    const folder = path.join(root, "logs", digest?.replace(/^sha256:/, "") ?? "", decision.head);
+    const file = path.join(folder, ...item.id.split("/"), `${last.attempt}.log`);
+    return { ...item, output: lastOfBoth(scrub(await readFile(file, "utf8"))) };
+  } catch (error) {
+    journalCaught(error, "run.withOutput.read", input.taskId, "the check may not have run here");
+    return item;
+  }
+}
+
+/* Why: The log has all of stdout before stderr, so its end alone can miss a failure that stdout explains. */
+function lastOfBoth(log: string): string {
+  const split = log.lastIndexOf("\nSTDERR\n");
+  const parts = [log.slice(0, split), log.slice(split + 1)].filter((part) => /\n\s*\S/.test(part));
+  return parts
+    .map((part) => lastOutput(part.trim(), 40 / parts.length, 4094 / parts.length))
+    .join("\n");
+}
+
 async function repairFeedback(
   input: GateInput,
   evaluation: Evaluation,
@@ -878,6 +921,7 @@ async function repairFeedback(
 type ReviewMetrics = Map<string, { durationMs: number; tokens: number | null }>;
 
 const DEFERRED_DETAIL = "Runs after the reviews and fast checks pass";
+const DEFERRED = { state: "skipped", message: DEFERRED_DETAIL, unrun: true } as const;
 const BEHIND_DETAIL = "Runs after the checks it waits for";
 const ANSWERED_DETAIL = "Answered, and counts once the other reviews have answered too";
 
@@ -944,7 +988,7 @@ function withDeferred(
     (deferred(item) &&
       (item.state === "missing" || item.state === "stale") &&
       item.stage?.visualReview !== true)
-      ? { id: item.id, kind: item.kind, state: "skipped" as const, message: DEFERRED_DETAIL }
+      ? { id: item.id, kind: item.kind, ...DEFERRED }
       : item,
   );
   const decision = decisionOf(items);
@@ -1722,6 +1766,7 @@ async function finalResult(
   error?: string,
 ): Promise<GateResult> {
   const decision = evaluation?.decision ?? null;
+  const reason = error ?? evaluation?.error;
   const summaryParts = [
     formatEvidenceSummary({
       outcome,
@@ -1761,8 +1806,12 @@ async function finalResult(
     fixAttempts,
     evaluations,
     exitCode: evaluation?.exitCode ?? null,
-    decision,
+    decision: decision && {
+      ...decision,
+      items: await Promise.all(decision.items.map((item) => withOutput(input, decision, item))),
+    },
     summary: summaryParts.join("\n"),
+    ...(reason ? { error: reason } : {}),
     ...(evaluation?.bypasses ? { bypasses: evaluation.bypasses } : {}),
     ...(approvals.length > 0 ? { ruleApprovals: approvals } : {}),
     ...(outcome === "blocked" && evaluation?.reviewerFault

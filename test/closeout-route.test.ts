@@ -9,8 +9,9 @@ import {
   createCloseoutGate,
   formatPullRequestCloseout,
   formatEvidenceSummary,
-  formatStoredPullRequestCloseout,
+  buildCheckRecord,
   runCloseoutGate,
+  type CheckRecord,
 } from "../src/closeout";
 import {
   createCloseoutSession,
@@ -53,6 +54,8 @@ function review(id: string): string[] {
     "    failOn: P1",
   ];
 }
+
+const shown = (record: CheckRecord) => formatPullRequestCloseout(record, null, "Risk: normal", "/");
 
 async function seed(options: {
   change: Record<string, string>;
@@ -179,7 +182,7 @@ test("a profile skips its checks on a fitting change and the summary says so", a
     route: LIGHT,
   });
   expect(decided.decision).toBe("accepted");
-  const text = formatStoredPullRequestCloseout(decided.summary, "Risk: normal");
+  const text = shown(buildCheckRecord(decided.result!));
   expect(text).toContain(line);
   expect(text).toContain("Optional, no profile added it: extra");
 });
@@ -217,7 +220,7 @@ for (const [name, change, reason] of [
     expect(notes).toHaveLength(1);
     expect(notes[0]).toStartWith("Profile thorough of route config-only skipped no check. ");
     expect(notes[0]).toContain(reason);
-    const stored = formatStoredPullRequestCloseout(formatEvidenceSummary(result), "Risk: normal");
+    const stored = shown(buildCheckRecord(result));
     expect(stored).toContain(notes[0]!);
   });
 }
@@ -322,29 +325,18 @@ test("the test checks a run waits for follow the profile, and a VM fits every op
 });
 
 test("the pull request summary states the profile's skips above the other skipped checks", () => {
-  const skip = (id: string, kind: string, message: string) => ({
-    id,
-    kind,
-    state: "skipped",
-    message,
+  const skip = (id: string, kind: string, note: string) => ({
+    ...{ id, name: id, kind, note, result: "not_needed" as const },
+    ...(note === BY ? { skippedBy: { profile: "light", route: "config-only" } } : {}),
   });
-  const text = formatPullRequestCloseout(
-    {
-      outcome: "accepted",
-      base: "b",
-      head: "h",
-      fixAttempts: 0,
-      evaluations: 1,
-      decision: {
-        items: [
-          skip("independent-review", "review", BY),
-          skip("e2e", "verify", BY),
-          skip("web", "command", "no changed path matches"),
-        ],
-      },
-    },
-    "Risk: normal",
-  );
+  const text = shown({
+    ...{ commit: "h", base: "b", result: "accepted", notes: [] },
+    checks: [
+      skip("independent-review", "review", BY),
+      skip("e2e", "verify", BY),
+      skip("web", "command", "no changed path matches"),
+    ],
+  });
   const line = "Skipped by profile `light` of route `config-only`: `independent-review`, `e2e`.";
   expect(text).toContain(`${line}\n\n<details><summary>1 skipped</summary>`);
 });

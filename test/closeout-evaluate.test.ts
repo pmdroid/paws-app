@@ -44,6 +44,7 @@ type ItemExpect = {
   state: DecisionItem["state"];
   message: string;
   attempt?: number;
+  unrun?: true;
 };
 
 const paws = { name: PAWS_CLOSEOUT_NAME, version: PAWS_CLOSEOUT_VERSION };
@@ -293,7 +294,7 @@ describe("closeout evaluate", () => {
       decision: "rejected",
       items: [
         { id: "install", kind: "setup", state: "failed", message: "command exited 1", attempt: 1 },
-        { id: "check", kind: "command", state: "skipped", message: "setup failed" },
+        { id: "check", kind: "command", state: "skipped", message: "setup failed", unrun: true },
       ],
     },
     {
@@ -312,7 +313,7 @@ describe("closeout evaluate", () => {
       decision: "rejected",
       items: [
         { id: "install", kind: "setup", state: "failed", message: "command exited 1", attempt: 1 },
-        { id: "build", kind: "setup", state: "skipped", message: "setup failed" },
+        { id: "build", kind: "setup", state: "skipped", message: "setup failed", unrun: true },
       ],
     },
     {
@@ -441,7 +442,7 @@ describe("closeout evaluate", () => {
       decision: "rejected",
       items: [
         { id: "install", kind: "setup", state: "failed", message: "command exited 1", attempt: 1 },
-        { id: "check", kind: "command", state: "skipped", message: "setup failed" },
+        { id: "check", kind: "command", state: "skipped", message: "setup failed", unrun: true },
       ],
     },
     {

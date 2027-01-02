@@ -29,6 +29,7 @@ import {
   OutboxDispatcher,
   getWorkItem,
   listJobs,
+  getCheckRecordSteps,
   listCloseoutRecoveries,
   listRuns,
   submitCommand,
@@ -1173,6 +1174,10 @@ for (const recovery of [
       for (let tick = 0; tick < 5; tick += 1) {
         if ((await tickWithRestarts(runtime.jobs, runtime.orchestrator, db)) === null) break;
       }
+      if (recovery === "guidance")
+        expect(
+          await db.run((q) => getCheckRecordSteps(q, question.itemId, context.head)),
+        ).toMatchObject({ result: "exhausted", checks: [{ id: "test", result: "failed" }] });
       if (recovery === "stale bypass") {
         expect(await stateOf(db, "ENG-8"), await debug(layout, db)).toBe("awaiting_input");
         expect(github.merged).toHaveLength(0);
@@ -1189,6 +1194,12 @@ for (const recovery of [
         if (recovery === "guidance") expect(prompts.at(-1)).toContain(answer);
         if (recovery === "bypass") {
           expect(github.opened[0]?.body).toContain("Bypassed checks:");
+          const record = await db.run((q) => getCheckRecordSteps(q, question.itemId, context.head));
+          expect(record?.result).toBe("accepted");
+          expect(record?.checks.find(({ id }) => id === "test")).toMatchObject({
+            result: "waived",
+            waiver: { by: "Ada", reason, at: expect.any(Number) },
+          });
           expect(github.opened[0]?.body).toContain(`- test: ${reason} — approved by Ada in Paws`);
         }
       }

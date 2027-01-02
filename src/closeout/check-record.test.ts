@@ -1,0 +1,119 @@
+import { expect, test } from "bun:test";
+import type { DecisionItem } from "../closeout-spec";
+import { buildCheckRecord, formatPullRequestCloseout, type CloseoutBypass } from "./index";
+import type { GateResult } from "./types";
+
+const HEAD = "a".repeat(40);
+const BASE = "b".repeat(40);
+
+const check = (state: DecisionItem["state"], message: string, more = {}): DecisionItem => ({
+  ...{ id: "test", kind: "command", state, message },
+  ...more,
+});
+
+const approval: CloseoutBypass = {
+  ...{ questionId: "q1", taskId: "t", base: BASE, head: HEAD, policyDigest: "sha256:p" },
+  ...{ checkIds: ["test"], actor: "paws:u1", actorName: "Ada", reason: "Flaky server", at: 42 },
+};
+
+function build(items: DecisionItem[], more: Partial<GateResult> = {}) {
+  return buildCheckRecord({
+    ...{ outcome: "accepted", base: BASE, head: HEAD },
+    decision: { items, warnings: [] } as unknown as GateResult["decision"],
+    ...more,
+  });
+}
+
+const shown = (record: ReturnType<typeof build>) =>
+  formatPullRequestCloseout(
+    record,
+    { fixAttempts: 2, evaluations: 3 },
+    "Risk: normal",
+    "https://paws.example/item",
+  );
+
+test("a passed check keeps its message, whatever words and lines it has", () => {
+  const message =
+    "Done.\n\nItems:\n- lint (command): failed — not a row\n\nBypassed checks:\n- none";
+  const record = build([check("passed", message)]);
+  expect(record).toEqual({
+    ...{ commit: HEAD, base: BASE, result: "accepted", notes: [] },
+    checks: [{ id: "test", name: "test", kind: "command", result: "passed", note: message }],
+  });
+  expect(shown(record)).toBe(
+    `**Closeout: accepted** at \`${HEAD}\` (base \`${BASE}\`) · 2 fix attempts · 3 evaluations · normal\n\n<details><summary>1 checks passed</summary>\n\n| Check | Result |\n| --- | --- |\n| test | ${message.replaceAll("\n", "<br>")} |\n\n</details>`,
+  );
+});
+
+test("a failed check keeps the last lines of its output within both limits", () => {
+  const lines = Array.from({ length: 60 }, (_, index) => `line ${index}`);
+  const failed = (output: string) =>
+    build([check("failed", `command exited 1\n${output}`)], { outcome: "exhausted" }).checks[0]!;
+  expect(failed("one\n\ntwo")).toMatchObject({
+    ...{ result: "failed", note: "command exited 1", output: "one\n\ntwo" },
+  });
+  expect(failed(lines.join("\n")).output).toBe(lines.slice(-40).join("\n"));
+  expect(failed(Array(10).fill("x".repeat(1000)).join("\n")).output).toBe(
+    Array(4).fill("x".repeat(1000)).join("\n"),
+  );
+  // Why: 3-byte characters don't fill 4096 bytes exactly, so the cut falls inside one.
+  expect(failed("€".repeat(3000)).output).toBe("€".repeat(1365));
+  expect(build([check("exhausted", "exited 1")]).checks[0]).not.toHaveProperty("output");
+});
+
+test("text that Postgres refuses in jsonb is replaced", () => {
+  expect(build([check("passed", "a\0b\uD83D")]).checks[0]!.note).toBe("a\uFFFDb\uFFFD");
+});
+
+test("a waived check has the person, the reason and the time", () => {
+  const failed = check("failed", "command exited 1\nboom", { attempt: 2 });
+  const record = build([failed], { bypasses: [approval] });
+  expect(record.checks[0]).toMatchObject({
+    result: "waived",
+    waiver: { by: "Ada", reason: "Flaky server", at: 42, state: "failed", attempt: 2 },
+  });
+  expect(shown(record)).toContain(
+    `- test (command): failed attempt 2 — command exited 1\n  boom\n\nBypassed checks:\n- test: Flaky server — approved by Ada in Paws for head ${HEAD} and policy sha256:p (question q1).`,
+  );
+  expect(build([check("passed", "exited 0")], { bypasses: [approval] }).checks[0]!.result).toBe(
+    "passed",
+  );
+});
+
+test("a check that is left out says why, and one behind a broken setup is not left out", () => {
+  const skippedBy = { profile: "light", route: "docs" };
+  const note = "skipped by profile light of route docs";
+  const record = build([check("skipped", note, { skippedBy })]);
+  expect(record.checks[0]).toMatchObject({ result: "not_needed", note, skippedBy });
+  expect(shown(record)).toContain("Skipped by profile `light` of route `docs`: `test`.");
+  expect(build([check("skipped", "reworded", { unrun: true })]).checks[0]!.result).toBe("failed");
+});
+
+test("a note about a reused result stays out of the record and the pull request", () => {
+  const record = build([check("passed", "carried from abc", { withoutReuse: "exited 0" })]);
+  expect(record.checks[0]!.note).toBe("exited 0");
+  expect(shown(record)).not.toContain("carried");
+});
+
+test("the CI run of a check is shown from data, whatever its note says", () => {
+  const run = "https://github.com/acme/app/actions/runs/77/job/1";
+  const job = { name: "a, `b` c", conclusion: "success", url: null };
+  const linked = build([check("passed", "reworded", { ci: { run, checks: [job, job] } })]);
+  expect(linked.checks[0]!.ci).toEqual({ run, jobs: 2 });
+  expect(shown(linked)).toContain(`| test | from CI run [77](${run}) (2 jobs) |`);
+});
+
+test("rulecheck findings are kept as data and shown as before", () => {
+  const finding = { ruleId: "no-x", path: "src/a.ts", line: 3, column: 1, remediation: "Use <y>" };
+  const item = { ...check("passed", "rulecheck: 2 findings (monitor)"), id: "rulecheck" };
+  const record = build([{ ...item, kind: "rulecheck" }], {
+    rulecheck: {
+      ...{ mode: "shadow", outcome: "findings", findings: [finding], findingsOmitted: 1 },
+      ...{ version: null, stderrTail: "" },
+    },
+  });
+  expect(record.checks[0]).toMatchObject({ findings: [finding], findingsOmitted: 1 });
+  expect(shown(record)).toContain(
+    "rulecheck: 2 findings (monitor)  \n[no-x] src/a.ts:3 — Use &lt;y>  \n…and 1 more on the item page: https://paws.example/item",
+  );
+});

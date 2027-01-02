@@ -7,6 +7,7 @@ import { promisify } from "node:util";
 import type { CiResult } from "../src/closeout-spec";
 import { setJournalSink } from "../src/journal";
 import { ciFailureDetails } from "../src/loop/item-ci";
+import { buildCheckRecord } from "../src/closeout";
 import { decideCloseoutGate, evidencePath, runCloseoutGate } from "../src/closeout/run";
 import { createCiHost } from "./ci-host";
 
@@ -95,6 +96,7 @@ test("a check taken from CI is recorded with its run; the rest and the review ru
         state: "passed",
         attempt: 1,
         message: `from CI run ${RUN}: \`test (0/2)\` success, \`test (1/2)\` success`,
+        ci: { run: RUN, checks: [expect.anything(), expect.anything()] },
       },
       { id: "links", kind: "command", state: "passed", attempt: 1, message: "exited 0" },
       expect.objectContaining({ id: "review", state: "passed" }),
@@ -126,9 +128,18 @@ test("a check taken from CI is recorded with its run; the rest and the review ru
       ciFailureDetails: (ci) => ciFailureDetails(host, "pmdroid/paws-app", head, ci),
     });
     expect(failed.handoff).toContain(`See the CI run: ${run}\n\n- test (1/2): payment retries`);
+    expect(buildCheckRecord(failed).checks[0]?.output).toBe("- test (1/2): payment retries");
     const fallback = await decideCloseoutGate(input);
     expect(fallback.handoff).toEndWith(`See the CI run: ${run}`);
     expect(journal.join("\n")).not.toContain("operation=run.repairFeedback.push");
+
+    const strict = await seed(path.join(root, "strict"), POLICY.replace("Item: 3", "Item: 1"));
+    const spent = await runCloseoutGate({
+      ...{ ...input, worktree: strict.dir, base: strict.base, pawsHome: strict.pawsHome },
+      fromCi: [{ id: "test", run, checks: [red], log: "lint broke" }],
+    });
+    expect(spent.decision?.items[0]?.state).toBe("exhausted");
+    expect(buildCheckRecord(spent).checks[0]?.output).toBe("lint broke");
 
     const links = '    exec: ["bun", "-e", "process.exit(0)"]\n    timeoutSeconds: 30\n';
     const mapped = `${links.replace("exit(0)", "exit(1)")}    ci: "test (*)"\n`;

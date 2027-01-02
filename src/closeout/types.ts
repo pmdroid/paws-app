@@ -45,6 +45,7 @@ export type GateResult = {
   exitCode: number | null;
   decision: DecisionDocument | null;
   summary: string;
+  error?: string;
   handoff?: string;
   fixesLeft?: number;
   reportPath?: string;

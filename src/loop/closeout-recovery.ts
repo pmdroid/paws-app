@@ -71,10 +71,12 @@ export async function recoveryOptions(
     )
       for (const key of recovery.retryBaseline) retryBaseline.add(key);
     if (linkAsk.decision !== "approve") continue;
+    const answeredAt = (await store.run((q) => getQuestionSteps(q, recovery.questionId)))
+      ?.answeredAt;
     for (const check of await store.run((q) =>
       listCloseoutBypassChecksSteps(q, recovery.questionId),
     ))
-      if (check.approvedBy !== null && check.reason !== null) {
+      if (check.approvedBy !== null && check.reason !== null && check.approvedAt !== null) {
         // Why: A check that was saved without its kind can be a rule.
         if (check.kind === "rule" || check.kind === "") rulesAllowedAt.add(recovery.head);
         bypasses.push({
@@ -87,6 +89,7 @@ export async function recoveryOptions(
           actor: check.approvedBy,
           ...(check.approvedByName ? { actorName: check.approvedByName } : {}),
           reason: check.reason,
+          at: answeredAt ?? check.approvedAt,
         });
       }
   }

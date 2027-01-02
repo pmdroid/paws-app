@@ -330,6 +330,24 @@ export const candidateRisk = pgTable(
   ],
 );
 
+export const checkRecord = pgTable(
+  "check_record",
+  {
+    itemId: text("item_id")
+      .notNull()
+      .references(() => workItem.id, { onDelete: "cascade" }),
+    commitSha: text("commit_sha").notNull(),
+    record: jsonb().notNull(),
+    recordedAt: bigint("recorded_at", { mode: "number" }).notNull(),
+  },
+  (table) => [
+    primaryKey({
+      columns: [table.itemId, table.commitSha],
+      name: "check_record_item_id_commit_sha_pk",
+    }),
+  ],
+);
+
 export const closeoutBypassCheck = pgTable(
   "closeout_bypass_check",
   {
