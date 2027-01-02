@@ -1,9 +1,9 @@
 specVersion: "0.1"
 description: Lint, format, typecheck, affected tests, the dashboard build, documentation, dead-code and dependency checks, covering proof scenarios, screenshots of changed screens, an independent review and a security review of high-risk paths must pass before a pull request. After a conflict fix only lint, format, typecheck and the affected tests run, with no reviews. After a failed CI check only the checks that CI check maps to run. GitHub CI always runs the full suite before a merge.
 retry:
-  maxFailedAttemptsPerItem: 3
+  maxFailedAttemptsPerItem: 4
   scope: task
-  maxFailedReviewAttempts: 4
+  maxFailedReviewAttempts: 6
 rerun:
   conflict:
     run: [lint, format, typecheck, test]
