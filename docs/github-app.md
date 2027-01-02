@@ -91,6 +91,12 @@ The dashboard's evidence list shows the state of each file under **Pull request*
 
 Until the uploads have settled, the pull request shows up to 20 of the latest images from `refs/paws/evidence`. Do not delete that ref: images without an upload rely on it.
 
+## Paws in the checks list
+
+Paws never counts its own `Paws` check as CI, so it doesn't wait for it, even if a rule on GitHub requires it. GitHub still enforces that rule. A check called `Paws` from another App counts like any other check.
+
+Don't make `Paws` a required check in a repository with a GitHub merge queue. The queue tests a commit of its own, and Paws reports nothing for that commit, so the queue would wait forever.
+
 ## Webhook deliveries
 
 GitHub deliveries let Paws react to CI results and reviews promptly. The GitHub plugin's page shows the last delivery. If delivery stops, check the App's webhook configuration and the Paws service's reachability.

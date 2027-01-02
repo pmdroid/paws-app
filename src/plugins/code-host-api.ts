@@ -161,7 +161,7 @@ export interface CodeHost extends RepositoryAccess {
   repositories(call?: HostCall): Promise<HostAnswer<readonly HostRepository[]>>;
   files: HostFiles;
   changes: HostChanges;
-  /* Invariant: Works for any commit, also on the main branch. Known only after a complete read. */
+  /* Invariant: Works for any commit, also on the main branch. Known only after a complete read. Like every list of checks here, it never has the report that Paws itself put on the commit: Paws would wait for itself. */
   checks(
     repository: RepositoryId,
     commit: string,
@@ -360,13 +360,13 @@ export type OpenThread = Readonly<{
 export type HostRules = Readonly<{
   upToDate: boolean;
   queue: boolean;
-  /* Invariant: The names of all required checks, also of those that never reported. */
+  /* Invariant: The names of all required checks, also of those that never reported. Paws' own report isn't one of them, also when the host requires it. */
   requiredChecks: readonly string[];
 }>;
 
 export type ChangeState = Readonly<{
   change: Change;
-  /* Invariant: One entry without a name, one missing page or one error makes the whole list unknown. */
+  /* Invariant: One entry without a name, one missing page or one error makes the whole list unknown. Neither this list nor `baseChecks` has Paws' own report. */
   checks: Known<readonly HostCheck[]>;
   /* Invariant: Workflows that run for pull requests, but not for this commit yet. */
   missingRuns: Known<readonly string[]>;
@@ -413,7 +413,7 @@ export type MergeChangeResult =
   | Readonly<{
       outcome: "refused";
       why: "queue_required" | "checks" | "behind" | "not_allowed" | "other";
-      /* Why: The host names a required check that hasn't finished, so Paws waits for it instead of asking a person. */
+      /* Why: The host names a required check that hasn't finished, so Paws waits for it instead of asking a person. Never set for Paws' own report. */
       checkPending?: true;
       message: string;
     }>

@@ -27,7 +27,7 @@ export type FakeCheckContext = {
   databaseId?: number | null;
   summary?: string | null;
   checkSuite?: {
-    app: { slug: string } | null;
+    app: { slug: string; databaseId?: number } | null;
     workflowRun?: { event: string; url: string; file: { path: string } | null } | null;
   } | null;
   context?: string;
@@ -176,9 +176,16 @@ export function createFakeReviewThreads(
   return fake;
 }
 
+/* Why: A rule names a check, and can name the App that must report it. */
+type FakeRequiredCheck = string | { context: string; app: number };
+export type FakeRequired = { protection?: FakeRequiredCheck[]; rulesets?: FakeRequiredCheck[] };
+
+const ruleOf = (check: FakeRequiredCheck) =>
+  typeof check === "string" ? { context: check, app: null } : check;
+
 export function fakeRequiredChecks(
   request: { method: string; path: string },
-  required: { protection?: string[]; rulesets?: string[] } = {},
+  required: FakeRequired = {},
 ): GitHubResponse | null {
   if (request.method !== "GET") return null;
   if (/\/rules\/branches\/[^?]+/.test(request.path)) {
@@ -192,14 +199,18 @@ export function fakeRequiredChecks(
               {
                 type: "required_status_checks",
                 parameters: {
-                  required_status_checks: checks.map((context) => ({ context })),
+                  required_status_checks: checks.map(ruleOf).map(({ context, app }) => ({
+                    context,
+                    ...(app === null ? {} : { integration_id: app }),
+                  })),
                 },
               },
             ],
     };
   }
   if (/\/branches\/[^/?]+$/.test(request.path)) {
-    const contexts = required.protection ?? [];
+    const checks = (required.protection ?? []).map(ruleOf);
+    const contexts = checks.map(({ context }) => context);
     return {
       status: 200,
       body: {
@@ -210,7 +221,7 @@ export function fakeRequiredChecks(
           required_status_checks: {
             enforcement_level: contexts.length > 0 ? "non_admins" : "off",
             contexts,
-            checks: contexts.map((context) => ({ context, app_id: null })),
+            checks: checks.map(({ context, app }) => ({ context, app_id: app })),
           },
         },
       },
@@ -484,6 +495,7 @@ export function createFakeMergeQueue(
 export type FakeCheckRun = {
   name: string;
   app: string | null;
+  appId?: number;
   status: "queued" | "in_progress" | "completed";
 };
 
@@ -523,7 +535,7 @@ export function createFakeCheckRuns(runs: Record<string, FakeCheckRun[]> = {}): 
           check_runs: list.map((run) => ({
             name: run.name,
             status: run.status,
-            app: run.app === null ? null : { slug: run.app },
+            app: run.app === null ? null : { slug: run.app, id: run.appId },
           })),
         },
       };

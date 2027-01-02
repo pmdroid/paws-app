@@ -11,14 +11,12 @@ test("only complete, successful jobs pass a CI command", () => {
   for (const checks of [
     [],
     [hostCheck("Unit A", "passed", { workflowEvent: "push" })],
-    [hostCheck("Paws", "passed")],
     [passed, hostCheck("Unit B", "skipped")],
     [hostCheck("Unit A", "failed", { cancelled: true })],
     [hostCheck("Unit A", "running")],
   ]) {
     expect(draftResult(mapping, checks)).toBeNull();
   }
-  expect(draftResult({ ...mapping, ci: "*" }, [hostCheck("Paws", "passed")])).toBeNull();
   expect(draftResult(mapping, [passed])).toMatchObject({
     id: "test",
     checks: [{ conclusion: "success" }],

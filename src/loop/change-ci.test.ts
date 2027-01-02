@@ -7,6 +7,19 @@ import {
   type FakeHostCheck,
 } from "../plugins";
 import { createCiHost, hostCheck } from "../../test/ci-host";
+import {
+  head as HEAD,
+  readMergeReadiness,
+  stateLane,
+  withChecks,
+} from "../../test/merge/read-readiness";
+import {
+  createFakeCheckRuns,
+  fakeRequiredChecks,
+  readHeadCheckRuns,
+  type FakeRequired,
+  type GitHubClient,
+} from "../../test/github-fixture";
 import { judgeChangeCi, readChangeCi } from "./change-ci";
 
 const NOW = Date.UTC(2026, 0, 2);
@@ -217,4 +230,134 @@ test("checks of the main branch are read without a pull request", async () => {
       NOW,
     ),
   ).toMatchObject({ state: "failed", onBase: new Set(["test"]) });
+});
+
+const OWN_APP = 7;
+const ACTIONS = { slug: "github-actions", databaseId: 15368 };
+const OTHER = { slug: "other", databaseId: 8 };
+const row = (name: string, conclusion: string | null, app = ACTIONS) => ({
+  name,
+  conclusion,
+  status: conclusion ? "COMPLETED" : "IN_PROGRESS",
+  checkSuite: { app },
+});
+const ownRow = (conclusion: string | null) =>
+  row("Paws", conclusion, { slug: "paws", databaseId: OWN_APP });
+type Row = ReturnType<typeof row>;
+
+/* Why: Both places that judge CI, each through the GitHub plugin: while the pull request is open, and before the merge. */
+async function judged(
+  rows: Row[],
+  {
+    base = [],
+    required = {},
+    ago = MINUTE,
+  }: { base?: Row[]; required?: FakeRequired; ago?: number } = {},
+) {
+  const runs = createFakeCheckRuns();
+  runs.pushedAt[HEAD] = NOW - ago;
+  const client: GitHubClient = {
+    request: async (request) =>
+      request.path === "/graphql"
+        ? withChecks(rows, base)
+        : (fakeRequiredChecks(request, required) ??
+          runs.respond(request) ?? { status: 404, body: {} }),
+  };
+  const input = {
+    client,
+    appId: String(OWN_APP),
+    now: () => NOW,
+    publishedAt: async () => NOW - ago,
+  };
+  const lane = stateLane(input);
+  const open = (await readChangeCi(lane.host, lane.change, HEAD, NOW)).ci;
+  return { open, merge: await readMergeReadiness(input) };
+}
+
+const green = row("test", "SUCCESS");
+const red = row("test", "FAILURE");
+const running = row("test", null);
+
+test.each(["SUCCESS", "FAILURE", null])(
+  "Paws' own row with the result %p changes no CI decision",
+  async (result) => {
+    const own = ownRow(result);
+    for (const rows of [[green], [red], [running], [green, row("review", "FAILURE", OTHER)], []])
+      for (const base of [[], [green], [red]])
+        expect(await judged([own, ...rows], { base: [own, ...base] })).toEqual(
+          await judged(rows, { base }),
+        );
+  },
+);
+
+test("a repository whose only check is Paws' own waits and merges like one without CI", async () => {
+  const own = [ownRow("FAILURE")];
+  const required = { protection: ["Paws"] };
+  const fresh = await judged(own, { base: own, required });
+  expect(fresh).toMatchObject({ open: { state: "pending" }, merge: { outcome: "pending" } });
+  expect(fresh).toEqual(await judged([]));
+  const waited = await judged(own, { base: own, required, ago: 6 * MINUTE });
+  expect(waited).toMatchObject({ open: { state: "green" }, merge: { outcome: "ready" } });
+  expect(waited).toEqual(await judged([], { ago: 6 * MINUTE }));
+});
+
+test.each<[string, FakeRequired]>([
+  ["any App, in branch protection", { protection: ["test", "Paws"] }],
+  ["any App, in a ruleset", { rulesets: ["test", "Paws"] }],
+  ["Paws' App, in branch protection", { protection: ["test", { context: "Paws", app: OWN_APP }] }],
+  ["Paws' App, in a ruleset", { rulesets: ["test", { context: "Paws", app: OWN_APP }] }],
+])("a rule that requires Paws from %s isn't waited for", async (_, required) => {
+  for (const rows of [[green], [green, ownRow(null)], [green, ownRow("FAILURE")]])
+    expect(await judged(rows, { required })).toMatchObject({
+      open: { state: "green" },
+      merge: { outcome: "ready" },
+    });
+});
+
+test("a check called Paws from another App counts like any other check", async () => {
+  const other = (result: string | null) => row("Paws", result, OTHER);
+  const own = ownRow("SUCCESS");
+  const failed = { open: { state: "failed" }, merge: { outcome: "ci_failed" } };
+  const waiting = { open: { state: "pending" }, merge: { outcome: "pending" } };
+  expect(await judged([own, other("FAILURE")])).toMatchObject(failed);
+  const any = { protection: ["test", "Paws"] };
+  expect(await judged([own, green, other("FAILURE")], { required: any })).toMatchObject(failed);
+  expect(await judged([own, green, other(null)], { required: any })).toMatchObject(waiting);
+  expect(await judged([own, green], { base: [other("SUCCESS")], required: any })).toMatchObject(
+    waiting,
+  );
+  const both = {
+    protection: ["test", { context: "Paws", app: OWN_APP }],
+    rulesets: ["Paws"],
+  };
+  expect(await judged([own, green, other("FAILURE")], { required: both })).toMatchObject(failed);
+  expect(await judged([own, green, other(null)], { required: both })).toMatchObject(waiting);
+  const named = { rulesets: ["test", { context: "Paws", app: OTHER.databaseId }] };
+  expect(await judged([own, green], { required: named })).toMatchObject(waiting);
+});
+
+test("the checks of a head leave out Paws' own row and keep the time of its suite", async () => {
+  const runs = createFakeCheckRuns({
+    [HEAD]: [
+      { name: "Paws", app: "paws", appId: OWN_APP, status: "in_progress" },
+      { name: "Paws", app: "other", appId: 8, status: "queued" },
+      { name: "test", app: "github-actions", status: "completed" },
+    ],
+  });
+  runs.pushedAt[HEAD] = NOW;
+  const read = await readHeadCheckRuns({
+    client: { request: async (request) => runs.respond(request)! },
+    appId: String(OWN_APP),
+    owner: "owner",
+    repo: "repo",
+    head: HEAD,
+    tokenProvider: { mode: "token", tokenFor: async () => "token" },
+  });
+  expect(read).toEqual({
+    runs: [
+      { name: "Paws", app: "other", status: "queued" },
+      { name: "test", app: "github-actions", status: "completed" },
+    ],
+    pushedAt: NOW,
+  });
 });

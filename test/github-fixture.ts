@@ -19,6 +19,7 @@ export {
   storeEvidenceFiles,
   type FakeCheckRun,
   type FakeGitData,
+  type FakeRequired,
   type FakeReviewThread,
   type GitHubBinding,
   type GitHubClient,

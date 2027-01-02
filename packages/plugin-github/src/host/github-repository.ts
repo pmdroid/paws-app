@@ -87,7 +87,8 @@ function repositoryCalls(
     client,
     owner,
     repo,
-    ...(tokenProvider ? { tokenProvider } : { appId, installationId, privateKeyPem }),
+    appId,
+    ...(tokenProvider ? { tokenProvider } : { installationId, privateKeyPem }),
   };
   const checkout = { ...at, remoteUrl, ...(gitExec ? { gitExec } : {}) };
   return {
@@ -218,20 +219,27 @@ export function guardedGitHub(
       owner: repository.owner,
       repo: repository.repo,
     });
+  const guarded =
+    <T>(read: (purpose: TokenPurpose, signal: AbortSignal) => Promise<T>) =>
+    async (purpose: TokenPurpose, signal?: AbortSignal) => {
+      await guard.check(purpose);
+      await guard.current();
+      const result = await read(purpose, guard.within(signal));
+      await guard.check(purpose, false, true);
+      await guard.current();
+      return result;
+    };
+  const { signIn } = provider;
   return {
     ...github,
     client,
     gitExec: guard.gitExec,
     tokenProvider: {
       mode: provider.mode,
-      async tokenFor(purpose, signal) {
-        await guard.check(purpose);
-        await guard.current();
-        const token = await provider.tokenFor(purpose, guard.within(signal));
-        await guard.check(purpose, false, true);
-        await guard.current();
-        return token;
-      },
+      tokenFor: guarded((purpose, signal) => provider.tokenFor(purpose, signal)),
+      ...(signIn
+        ? { signIn: guarded((purpose, signal) => signIn.call(provider, purpose, signal)) }
+        : {}),
     },
   };
 }

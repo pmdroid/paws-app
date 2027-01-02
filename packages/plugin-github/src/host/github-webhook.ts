@@ -1,11 +1,13 @@
 import { z } from "zod";
 import { checkGitHubSignature, hasGitHubSignatureFormat, GITHUB_APP_EVENTS } from "../github";
 import { gitHubDelivery } from "./github-delivery";
+import { detailsSchema, settingsSchema } from "./github-api";
 import { journalCaught } from "../runtime";
 import type {
   CodeHostContext,
   CodeHostEvent,
   CodeHostWebhookResult,
+  HostConnection,
   IssueWebhookRequest,
 } from "../../../../src/plugins/api";
 
@@ -20,6 +22,7 @@ const supported = new Set<string>([
 const payloadSchema = z.object({
   installation: z.object({ id: z.number() }).nullish().catch(null),
 });
+const senderSchema = z.object({ app: z.object({ id: z.number() }) });
 
 export async function gitHubWebhook(
   context: CodeHostContext,
@@ -48,9 +51,13 @@ export async function gitHubWebhook(
     return { verified: false, reason: "bad_payload" };
   }
   const installation = payloadSchema.safeParse(payload).data?.installation;
-  const connection = installation ? await connectionOf(context, String(installation.id)) : null;
+  const connected = installation ? await connectionOf(context, String(installation.id)) : null;
+  const connection = connected?.id ?? null;
   // Why: A signed ping attests to the receiver even though it has no events to dispatch.
   if (!event || !supported.has(event))
+    return { verified: true, ignored: true, deliveryId, connection, events: [] };
+  // Invariant: Paws' own report is no news. Passing it on would wake the work that wrote it.
+  if (await isOwnReport(context, connected, event, payload))
     return { verified: true, ignored: true, deliveryId, connection, events: [] };
   const delivery = gitHubDelivery(event, payload);
   return {
@@ -66,7 +73,22 @@ export async function gitHubWebhook(
 async function connectionOf(context: CodeHostContext, installationId: string) {
   const details = z.object({ installationId: z.literal(installationId) });
   const connections = await context.connections.list();
-  return connections.find((found) => details.safeParse(found.details).success)?.id ?? null;
+  return connections.find((found) => details.safeParse(found.details).success) ?? null;
+}
+
+async function isOwnReport(
+  context: CodeHostContext,
+  connection: HostConnection | null,
+  event: string,
+  payload: unknown,
+): Promise<boolean> {
+  if (event !== "check_run" && event !== "check_suite") return false;
+  const report = z.object({ [event]: senderSchema }).safeParse(payload).data?.[event];
+  if (!report) return false;
+  const own =
+    detailsSchema.safeParse(connection?.details).data?.appId ??
+    settingsSchema.safeParse(await context.shared.settings()).data?.appId;
+  return String(report.app.id) === own;
 }
 
 /* Invariant: Names what to read again. Nothing in it says what the change or its checks are now. */

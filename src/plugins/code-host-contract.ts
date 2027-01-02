@@ -24,6 +24,8 @@ export type CodeHostFixture = Readonly<{
   repository: RepositoryId;
   /* Invariant: A host's own signed, completed suite, for the fixture connection. */
   completedSuite?: Readonly<{ request: IssueWebhookRequest; deliveryId: string; commit: string }>;
+  /* Invariant: Puts a failed report from Paws itself on the head and the base of every change. `request` is the host's signed webhook about it. */
+  ownReport?: Readonly<{ put(): void | Promise<void>; request: IssueWebhookRequest }>;
   /* Why: Moves the head behind Paws' back, to prove that nothing old is merged. */
   pushSomethingElse(change: ChangeRef): Promise<void>;
 }>;
@@ -208,6 +210,30 @@ export const runCodeHostContract: RunCodeHostContract = async (fixture) => {
       ? null
       : `an old head gave ${old.outcome}`;
   });
+
+  if (fixture.ownReport) {
+    const { put, request } = fixture.ownReport;
+    await check("it never shows Paws' own report among the checks", async () => {
+      const { change } = await openChange();
+      const read = async () => {
+        const { commit } = change.head;
+        const state = await stateOf(change.ref, commit);
+        const listed = await host.checks(repository, commit);
+        if (!state.checks.known || !state.baseChecks.known || !listed.known)
+          throw new Error("the checks are unknown");
+        return JSON.stringify([state.checks.value, state.baseChecks.value, listed.value]);
+      };
+      const before = await read();
+      await put();
+      const after = await read();
+      return after === before ? null : `${before} became ${after}`;
+    });
+    await check("a webhook about Paws' own report wakes nothing", async () => {
+      const result = await plugin.webhook?.(context, request);
+      if (!result?.verified) return "the webhook was refused";
+      return result.ignored && result.events.length === 0 ? null : "it gave an event";
+    });
+  }
 
   await check("a closed change isn't opened again at the same head", async () => {
     const { change } = await openChange();

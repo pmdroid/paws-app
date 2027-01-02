@@ -1,7 +1,7 @@
 import { GitHubTokenError } from "../../host-fault";
 import { createGitHubApp, mintInstallationToken, type TokenAccess } from "../token";
 import { type GitHubClient } from "../types";
-import type { GitHubTokenProvider, TokenPurpose, TokenSignIn } from "./types";
+import type { AppSignIn, GitHubTokenProvider, TokenPurpose } from "./types";
 
 export type AppTokenProviderOptions = {
   access?: "read" | "write";
@@ -22,7 +22,7 @@ function ownAccess(purpose: TokenPurpose): TokenAccess | undefined {
 }
 
 export function createAppTokenProvider(options: AppTokenProviderOptions): GitHubTokenProvider & {
-  signIn(purpose: TokenPurpose, signal?: AbortSignal): Promise<TokenSignIn>;
+  signIn(purpose: TokenPurpose, signal?: AbortSignal): Promise<AppSignIn>;
 } {
   const app = createGitHubApp({
     client: options.client,
@@ -31,14 +31,15 @@ export function createAppTokenProvider(options: AppTokenProviderOptions): GitHub
     ...(options.now ? { now: options.now } : {}),
   });
   const repository = `${options.owner}/${options.repo}`;
-  const signIn = (purpose: TokenPurpose, signal?: AbortSignal) => {
+  const signIn = async (purpose: TokenPurpose, signal?: AbortSignal) => {
     const access = ownAccess(purpose) ?? options.access;
-    return app.mintInstallationToken({
+    const minted = await app.mintInstallationToken({
       installationId: options.installationId,
       repository,
       signal,
       ...(access ? { access } : {}),
     });
+    return { ...minted, appId: options.appId };
   };
   return {
     mode: "app",
@@ -47,18 +48,31 @@ export function createAppTokenProvider(options: AppTokenProviderOptions): GitHub
   };
 }
 
+type OperationInput = {
+  tokenProvider?: GitHubTokenProvider | undefined;
+  client?: GitHubClient | undefined;
+  appId?: string | undefined;
+  installationId?: string | undefined;
+  privateKeyPem?: string | undefined;
+  owner: string;
+  repo: string;
+  now?: Date | undefined;
+  signal?: AbortSignal;
+};
+
+/* Invariant: `appId` is the App that the token belongs to. A binding can leave its own one empty. */
+export async function acquireOperationSignIn(
+  input: OperationInput,
+  purpose: TokenPurpose,
+): Promise<{ token: string; appId?: string }> {
+  const signedIn = await input.tokenProvider?.signIn?.(purpose, input.signal);
+  if (signedIn) return { token: signedIn.token, appId: signedIn.appId };
+  const token = await acquireOperationToken(input, purpose);
+  return { token, ...(input.appId ? { appId: input.appId } : {}) };
+}
+
 export async function acquireOperationToken(
-  input: {
-    tokenProvider?: GitHubTokenProvider | undefined;
-    client?: GitHubClient | undefined;
-    appId?: string | undefined;
-    installationId?: string | undefined;
-    privateKeyPem?: string | undefined;
-    owner: string;
-    repo: string;
-    now?: Date | undefined;
-    signal?: AbortSignal;
-  },
+  input: OperationInput,
   purpose: TokenPurpose,
 ): Promise<string> {
   if (input.tokenProvider) return input.tokenProvider.tokenFor(purpose, input.signal);

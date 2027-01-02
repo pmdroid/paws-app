@@ -13,6 +13,7 @@ export {
 } from "./fake";
 export type {
   FakeCheckContext,
+  FakeRequired,
   FakeCheckRun,
   FakeGitData,
   FakeGitHub,
@@ -84,16 +85,17 @@ export {
 export { rerunFailedCi, CI_ALREADY_RERUN, CI_RERUN_PERMISSION_MISSING } from "./ci-rerun";
 
 export { classifyCiFailure, failedRunJobs } from "./ci-result";
-export { readinessClient } from "./readiness";
+export { OWN_CHECK, readinessClient } from "./readiness";
 export type { GitHubCheck, PullCi, PullReads } from "./readiness";
 export {
+  acquireOperationSignIn,
   acquireOperationToken,
   createAppTokenProvider,
   createGitHubRepositoryAccess,
   failedAnswer,
   gitHubAppBot,
 } from "./auth";
-export type { GitHubTokenProvider, TokenPurpose, TokenSignIn } from "./auth";
+export type { AppSignIn, GitHubTokenProvider, TokenPurpose, TokenSignIn } from "./auth";
 export { INSTALLATION_PERMISSIONS, missingPermissions } from "./types";
 export type { GitHubClient } from "./types";
 export type { GitHubBinding } from "./binding";

@@ -5,19 +5,18 @@ import { gitHubHost } from "./github-host";
 
 export type GitHubFixture = { deliveryId: string; event: string; payload: string };
 
-export async function verifiedFixture({
-  deliveryId,
-  event,
-  payload,
-}: GitHubFixture): Promise<CodeHostDelivery> {
+export const gitHubHeaders = (secret: string, { deliveryId, event, payload }: GitHubFixture) => ({
+  "x-github-event": event,
+  "x-github-delivery": deliveryId,
+  "x-hub-signature-256": "sha256=" + createHmac("sha256", secret).update(payload).digest("hex"),
+});
+
+export async function verifiedFixture(fixture: GitHubFixture): Promise<CodeHostDelivery> {
+  const { event, payload } = fixture;
   const secret = "synthetic-delivery";
   const { plugin, context } = gitHubHost(secret);
   const result = await plugin.webhook!(context, {
-    headers: {
-      "x-github-event": event,
-      "x-github-delivery": deliveryId,
-      "x-hub-signature-256": "sha256=" + createHmac("sha256", secret).update(payload).digest("hex"),
-    },
+    headers: gitHubHeaders(secret, fixture),
     body: Buffer.from(payload),
     receivedAtMs: 1,
   });

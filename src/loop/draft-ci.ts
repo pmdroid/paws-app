@@ -7,7 +7,6 @@ export function draftResult(mapping: CiMapping, checks: readonly HostCheck[]): C
   const pattern = ciPattern(mapping.ci);
   const jobs = checks.filter(
     (job) =>
-      job.name !== "Paws" &&
       (!job.workflowEvent ||
         job.workflowEvent === "pull_request" ||
         job.workflowEvent === "pull_request_target") &&

@@ -35,7 +35,7 @@ function secretContext(secrets: Secrets): CodeHostContext {
   };
   return {
     shared: {
-      settings: none,
+      settings: async () => ({ appId: "99", clientId: "Iv1.fake-app" }),
       saveSettings: none,
       saveSecret: none,
       secret: async (name) =>

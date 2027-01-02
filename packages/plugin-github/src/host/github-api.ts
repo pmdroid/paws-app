@@ -7,6 +7,7 @@ import {
 import { journalCaught } from "../runtime";
 import { z } from "zod";
 import {
+  acquireOperationSignIn,
   createAppTokenProvider,
   failedAnswer,
   gitHubAppBot,
@@ -26,8 +27,8 @@ import type {
   RepositoryId,
 } from "../../../../src/plugins/api";
 
-const settingsSchema = z.object({ appId: z.string().regex(/^\d+$/) });
-const detailsSchema = z.object({
+export const settingsSchema = z.object({ appId: z.string().regex(/^\d+$/) });
+export const detailsSchema = z.object({
   installationId: z.string().regex(/^\d+$/),
   /* Why: Set when the connection was made with another app than the one of today. */
   appId: z.string().regex(/^\d+$/).optional(),
@@ -41,6 +42,7 @@ type Method = Parameters<GitHubClient["request"]>[0]["method"];
 /* Invariant: One repository, signed in once for one call. */
 export type SignedIn = {
   client: GitHubClient;
+  appId: string;
   owner: string;
   repo: string;
   token: string;
@@ -131,8 +133,12 @@ function signedInAccount({
     async signIn(repository, { signal } = {}) {
       signal?.throwIfAborted();
       const { owner, repo } = splitRepository(repository);
-      const { client } = await app();
-      const token = await (await provider({ owner, repo })).tokenFor("merge", signal);
+      const { client, appId: boundAppId } = await app();
+      const tokenProvider = await provider({ owner, repo });
+      const { token, appId = "" } = await acquireOperationSignIn(
+        { tokenProvider, appId: boundAppId, owner, repo, ...(signal ? { signal } : {}) },
+        "merge",
+      );
       const send: SignedIn["send"] = (method, suffix, body, as = token) =>
         client.request({
           method,
@@ -145,6 +151,7 @@ function signedInAccount({
         parsed(await send("GET", suffix), schema, suffix);
       return {
         client,
+        appId,
         owner,
         repo,
         token,

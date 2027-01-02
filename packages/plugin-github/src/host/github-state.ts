@@ -6,6 +6,7 @@ import {
   denialReason,
   hasMergeQueue,
   latestPerName,
+  OWN_CHECK,
   readBranchTip,
   readHeadCheckRuns,
   readPullMergeable,
@@ -319,7 +320,29 @@ async function merge(
 
 /* Why: GitHub tells only in its text which rule refused a merge. */
 const QUEUE_ONLY = /must be made through (?:a|the) merge queue/i;
-const CHECK_PENDING = /required status check "[^"]*" is (?:queued|in progress|expected)/i;
+const CHECK_PENDING = /required status check "([^"]*)" is (?:queued|in progress|expected)/gi;
+const WAITS: ReadonlySet<HostCheck["state"]> = new Set(["queued", "running", "unknown"]);
+
+/* Why: GitHub names a check without its App, so only the counted checks tell whether "Paws" is another App's check. */
+async function waitsForCheck(
+  repo: SignedIn,
+  { change, head }: MergeChange["ready"],
+  message: string,
+): Promise<boolean> {
+  const names = [...message.matchAll(CHECK_PENDING)].map(([, name]) => name);
+  if (names.some((name) => name !== OWN_CHECK)) return true;
+  if (names.length === 0) return false;
+  const reads = await readPullReads({
+    ...repo,
+    prNumber: change.number,
+    head,
+    token: async () => repo.token,
+  });
+  if (!reads || reads === "moved" || !reads.required) return true;
+  if (!reads.required.includes(OWN_CHECK)) return false;
+  const other = hostChecks(reads.checks).find(({ name }) => name === OWN_CHECK);
+  return !other || WAITS.has(other.state);
+}
 
 async function refusal(
   repo: SignedIn,
@@ -328,12 +351,12 @@ async function refusal(
   base: string,
 ): Promise<MergeChangeResult> {
   const message = denialReason(body) ?? `GitHub answered ${status}.`;
-  const refused = (
+  const refused = async (
     why: Extract<MergeChangeResult, { outcome: "refused" }>["why"],
-  ): MergeChangeResult => ({
+  ): Promise<MergeChangeResult> => ({
     outcome: "refused",
     why,
-    ...(CHECK_PENDING.test(message) ? { checkPending: true } : {}),
+    ...((await waitsForCheck(repo, ready, message)) ? { checkPending: true } : {}),
     message,
   });
   if (status === 409) {

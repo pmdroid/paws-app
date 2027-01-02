@@ -621,7 +621,7 @@ export type ProofContext = {
 };
 
 export type Proof = {
-  githubApp?: Pick<GitHubBinding, "appId" | "installationId" | "privateKeyPem">;
+  githubApp?: Omit<GitHubBinding, "client">;
   covers: string[];
   summary: string;
   ciPending?: boolean;

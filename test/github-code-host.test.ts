@@ -21,6 +21,7 @@ import {
   fakePull,
   fakeRequiredChecks,
   fakeWorkflowReads,
+  type FakeRequired,
   type FakeWorkflows,
   type GitHubClient,
 } from "../packages/plugin-github/src/github";
@@ -66,6 +67,9 @@ type Pull = {
   base: { ref: string; sha: string };
 };
 type Extra = {
+  rules?: FakeRequired;
+  /* Why: A check of App 8, which also calls itself "Paws". */
+  otherPaws?: string;
   workflows?: FakeWorkflows;
   /* Why: Where a check comes from, for the rule that a pull request needs its own run. */
   workflowRun?: (check: number) => { event: string; url: string; file: { path: string } };
@@ -74,6 +78,8 @@ type Extra = {
   >["data"]["repository"]["pullRequest"]["reviewThreads"]["nodes"];
   answer?: (request: Request) => GitHubResponse | null;
 };
+
+const named = (app: number): FakeRequired => ({ protection: [{ context: "Paws", app }] });
 
 const ok = (body: unknown, status = 200): GitHubResponse => ({ status, body });
 const refuse = (status: number, message: string) => ok({ message }, status);
@@ -89,12 +95,15 @@ function createFakeGitHubRemote(scenario: HostScenario, extra: Extra) {
   const pulls: Pull[] = [];
   const comments: { id: number; issue: number; body: string }[] = [];
   const requests: Request[] = [];
-  const rules = { protection: [...(scenario.required ?? [])] };
+  const rules: FakeRequired = extra.rules ?? { protection: [...(scenario.required ?? [])] };
   const queue = createFakeMergeQueue({
     branches: scenario.refuses === "queue" ? ["main"] : [],
     headOf: () => branches.get("paws/contract")!,
   });
   const runs = createFakeCheckRuns();
+  const own = { reported: false };
+  /* Why: What GitHub says when it refuses a merge for a check that hasn't finished. */
+  const refusal = { text: "" };
 
   const show = (pull: Pull) => ({
     ...pull,
@@ -121,21 +130,46 @@ function createFakeGitHubRemote(scenario: HostScenario, extra: Extra) {
     html_url: `https://github.com/acme/widgets/pull/${issue}#issuecomment-${id}`,
     created_at: "2026-01-01T00:00:00Z",
   });
+  const ownReport = () =>
+    own.reported
+      ? [
+          {
+            name: "Paws",
+            status: "COMPLETED",
+            conclusion: "FAILURE",
+            databaseId: 71,
+            checkSuite: { app: { slug: "paws", databaseId: 7 }, workflowRun: null },
+          },
+        ]
+      : [];
   const contexts = () => ({
     pageInfo: { hasNextPage: scenario.fault === "page", endCursor: null },
-    nodes: (scenario.checks ?? []).map(
-      (check, index) =>
-        check && {
-          ...(check.name === null ? {} : { name: check.name }),
-          ...(STATES[check.state] ?? { status: "COMPLETED", conclusion: check.state }),
-          detailsUrl: "https://github.com/acme/widgets/actions/runs/7/job/70",
-          databaseId: 70,
-          checkSuite: {
-            app: { slug: "github-actions" },
-            workflowRun: extra.workflowRun?.(index) ?? null,
+    nodes: [
+      ...ownReport(),
+      ...(extra.otherPaws
+        ? [
+            {
+              name: "Paws",
+              ...STATES[extra.otherPaws]!,
+              databaseId: 72,
+              checkSuite: { app: { slug: "other", databaseId: 8 }, workflowRun: null },
+            },
+          ]
+        : []),
+      ...(scenario.checks ?? []).map(
+        (check, index) =>
+          check && {
+            ...(check.name === null ? {} : { name: check.name }),
+            ...(STATES[check.state] ?? { status: "COMPLETED", conclusion: check.state }),
+            detailsUrl: "https://github.com/acme/widgets/actions/runs/7/job/70",
+            databaseId: 70,
+            checkSuite: {
+              app: { slug: "github-actions" },
+              workflowRun: extra.workflowRun?.(index) ?? null,
+            },
           },
-        },
-    ),
+      ),
+    ],
   });
 
   const graphql = ({ body }: Request): GitHubResponse => {
@@ -155,6 +189,7 @@ function createFakeGitHubRemote(scenario: HostScenario, extra: Extra) {
     const answer = fakeMergeReadiness(variables.head!);
     const { object, pullRequest } = answer.data.repository;
     pullRequest.baseRef.target.oid = branches.get("main")!;
+    pullRequest.baseRef.target.statusCheckRollup.contexts.nodes = ownReport();
     pullRequest.reviewThreads.nodes = extra.threads ?? [];
     return ok({
       data: {
@@ -167,6 +202,7 @@ function createFakeGitHubRemote(scenario: HostScenario, extra: Extra) {
   };
 
   const merge = (pull: Pull): GitHubResponse => {
+    if (refusal.text) return refuse(405, refusal.text);
     if (scenario.conflict) return refuse(405, "Merge conflict between base and head");
     if (scenario.fault === "merge") return refuse(405, "Squash merges are not allowed here.");
     if (scenario.refuses === "not_allowed")
@@ -313,6 +349,9 @@ function createFakeGitHubRemote(scenario: HostScenario, extra: Extra) {
     pulls,
     requests,
     queue,
+    runs,
+    own,
+    refusal,
     push: (branch: string) => branches.set(branch, commit()),
   };
 }
@@ -329,29 +368,36 @@ function gitHubFixture(scenario: HostScenario = {}, extra: Extra = {}) {
   };
   const commit = "b".repeat(40);
   const secret = "contract-secret";
-  const body = Buffer.from(
-    JSON.stringify({
-      installation: { id: 5 },
-      repository: { full_name: "acme/widgets" },
-      action: "completed",
-      check_suite: { id: 9, head_sha: commit },
-    }),
-  );
+  const signed = (event: string, deliveryId: string, report: object) => {
+    const body = Buffer.from(
+      JSON.stringify({
+        installation: { id: 5 },
+        repository: { full_name: "acme/widgets" },
+        action: "completed",
+        [event]: { id: 9, head_sha: commit, ...report },
+      }),
+    );
+    return {
+      receivedAtMs: 1,
+      body,
+      headers: {
+        "x-github-event": event,
+        "x-github-delivery": deliveryId,
+        "x-hub-signature-256": "sha256=" + createHmac("sha256", secret).update(body).digest("hex"),
+      },
+    };
+  };
   return {
     remote,
+    signed,
+    ownReport: {
+      put: () => void (remote.own.reported = true),
+      request: signed("check_run", "contract-own", { conclusion: "failure", app: { id: 7 } }),
+    },
     completedSuite: {
       deliveryId: "contract-suite",
       commit,
-      request: {
-        receivedAtMs: 1,
-        body,
-        headers: {
-          "x-github-event": "check_suite",
-          "x-github-delivery": "contract-suite",
-          "x-hub-signature-256":
-            "sha256=" + createHmac("sha256", secret).update(body).digest("hex"),
-        },
-      },
+      request: signed("check_suite", "contract-suite", {}),
     },
     plugin: createGitHubCodeHost({ client: remote.client, sleep: async () => {} }),
     context: fakeCodeHostContext([connection], {
@@ -363,7 +409,7 @@ function gitHubFixture(scenario: HostScenario = {}, extra: Extra = {}) {
     async pushSomethingElse({ number }: ChangeRef) {
       remote.push(remote.pulls[number - 1]!.head.ref);
     },
-  } satisfies CodeHostFixture & { remote: typeof remote };
+  } satisfies CodeHostFixture & { remote: typeof remote; signed: typeof signed };
 }
 
 async function opened(scenario: HostScenario = {}, extra: Extra = {}, member?: string) {
@@ -419,6 +465,42 @@ describe("GitHub as a code host", () => {
       { name: "cancelled", state: "failed", cancelled: true },
       { name: "running", state: "running", app: "github-actions", thirdParty: false },
     ]);
+  });
+
+  test.each([
+    ["check_run", 7, {}, true],
+    ["check_suite", 7, {}, true],
+    ["check_run", 8, {}, false],
+    ["check_suite", 15368, {}, false],
+    ["check_run", 7, { appId: "8" }, false],
+    ["check_run", 8, { appId: "8" }, true],
+  ] as const)("a %s of App %i, connected with %p, is ignored: %p", async (event, id, app, own) => {
+    const { plugin, context, connection, signed } = gitHubFixture();
+    const details = { installationId: "5", ...app };
+    const connections = { ...context.connections, list: async () => [{ ...connection, details }] };
+    const result = await plugin.webhook!(
+      { ...context, connections },
+      signed(event, "d", { name: "Paws", app: { id } }),
+    );
+    expect(result).toMatchObject({ verified: true, connection: connection.id });
+    expect(result.verified && result.ignored === true).toBe(own);
+    expect(result.verified && result.events.length).toBe(own ? 0 : 1);
+  });
+
+  const queued = (name: string) => `Required status check "${name}" is queued.`;
+  test.each<[string, string, Extra, true | undefined]>([
+    ["Paws' own report", queued("Paws"), {}, undefined],
+    ["Paws' own report, beside a passed one", queued("Paws"), { otherPaws: "success" }, undefined],
+    ["another App's Paws", queued("Paws"), { otherPaws: "queued" }, true],
+    ["an unreported Paws of another App", queued("Paws"), { rules: named(8) }, true],
+    ["Paws' own report and a test", `${queued("Paws")} ${queued("test")}`, {}, true],
+  ])("a merge refused for %s waits for it: %p", async (_, text, extra, pending) => {
+    const { merge, remote } = await opened({ required: ["Paws"] }, extra);
+    remote.own.reported = true;
+    remote.refusal.text = text;
+    const refused = await merge();
+    expect(refused).toMatchObject({ outcome: "refused", why: "checks" });
+    expect(refused.outcome === "refused" && refused.checkPending).toBe(pending as true);
   });
 
   test("a state read asks GitHub again only for what can change", async () => {
@@ -1183,7 +1265,7 @@ test("the installed GitHub package opens a pull request, reads its checks and re
   const fixture = gitHubFixture();
   const { default: create } = await packagedPlugin("github");
   const parts = codeHostEngineOf((create as () => object)())!;
-  parts.connect({
+  const github = parts.connect({
     host: codeHostRuntime,
     resolve: async () => ({
       appId: "7",
@@ -1193,6 +1275,7 @@ test("the installed GitHub package opens a pull request, reads its checks and re
     }),
   });
   const previous = globalThis.fetch;
+  let now = 0;
   try {
     globalThis.fetch = (async (url, init) => {
       const parsed = new URL(String(url));
@@ -1202,12 +1285,43 @@ test("the installed GitHub package opens a pull request, reads its checks and re
         token: new Headers(init?.headers).get("Authorization")?.slice(7) ?? "",
         body: init?.body ? JSON.parse(String(init.body)) : undefined,
       });
-      return Response.json(reply.body, { status: reply.status });
+      const body =
+        now && parsed.pathname.endsWith("/access_tokens")
+          ? { ...(reply.body as object), expires_at: new Date(now + 60 * 60_000).toISOString() }
+          : reply.body;
+      return Response.json(body, { status: reply.status });
     }) as typeof fetch;
     const checks = await runCodeHostContract({ ...fixture, plugin: parts.plugin({}) });
     expect(checks.filter((check) => !check.ok)).toEqual([]);
-    expect(checks).toHaveLength(13);
+    expect(checks).toHaveLength(15);
     expect(fixture.remote.pulls.some((pull) => pull.merged_at !== null)).toBe(true);
+    // Why: Paws' loop uses these two, and their binding holds no App ID of its own.
+    const at = { owner: "acme", repo: "widgets", remoteUrl: "https://github.com/acme/widgets.git" };
+    const head = fixture.remote.branches.get("paws/contract")!;
+    fixture.remote.runs.runs[head] = [
+      { name: "Paws", app: "paws", appId: 7, status: "in_progress" },
+      { name: "Paws", app: "other", appId: 8, status: "queued" },
+    ];
+    expect(fixture.remote.own.reported).toBe(true);
+    now = Date.now();
+    const host = github.host(at, "write");
+    expect(await host.checks("acme/widgets", head)).toEqual({ known: true, value: [] });
+    const signal = new AbortController().signal;
+    const guard = {
+      current: async () => {},
+      check: async () => {},
+      within: (asked?: AbortSignal) => asked ?? signal,
+      gitExec: async () => ({ stdout: "", stderr: "" }),
+    };
+    const repository = github.repository(at);
+    for (const each of [repository, repository.guarded(guard)]) {
+      expect((await each.headChecks({ head }))?.runs).toEqual([
+        { name: "Paws", app: "other", status: "queued" },
+      ]);
+      expect(await each.host.checks("acme/widgets", head)).toEqual({ known: true, value: [] });
+      const ci = await each.pullCi({ number: 1, head });
+      expect(ci.state).not.toBe("failed");
+    }
   } finally {
     globalThis.fetch = previous;
   }

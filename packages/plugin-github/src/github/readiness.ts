@@ -5,7 +5,7 @@ import { gitFailureReason, redact } from "../git";
 import { parse } from "yaml";
 import { z } from "zod";
 import {
-  acquireOperationToken,
+  acquireOperationSignIn,
   type GitHubCredentialInput,
   type GitHubTokenProvider,
 } from "./auth";
@@ -33,7 +33,10 @@ const contextsSchema = z.object({
         summary: z.string().nullable().optional(),
         checkSuite: z
           .object({
-            app: z.object({ slug: z.string() }).nullable().optional(),
+            app: z
+              .object({ slug: z.string(), databaseId: z.number().nullable().optional() })
+              .nullable()
+              .optional(),
             workflowRun: z
               .object({
                 event: z.string(),
@@ -112,7 +115,7 @@ const responseSchema = z.object({
 const contextsFragment = `fragment Contexts on StatusCheckRollupContextConnection {
   pageInfo { hasNextPage endCursor }
   nodes {
-    ... on CheckRun { name status conclusion detailsUrl startedAt completedAt databaseId summary checkSuite { app { slug } workflowRun { event url file { path } } } }
+    ... on CheckRun { name status conclusion detailsUrl startedAt completedAt databaseId summary checkSuite { app { databaseId slug } workflowRun { event url file { path } } } }
     ... on StatusContext { context state targetUrl createdAt description }
   }
 }`;
@@ -245,8 +248,10 @@ export function readinessClient(
 
 type ReadinessInput = {
   client: GitHubClient;
+  appId?: string;
   ownComment?: OwnComment;
-  token: () => Promise<string>;
+  /* Why: An App that comes with the token replaces `appId`, which a binding can leave empty. */
+  token: () => Promise<string | { token: string; appId?: string }>;
   owner: string;
   repo: string;
   prNumber: number;
@@ -292,7 +297,7 @@ type PullPages = {
 };
 
 async function readPullPages(
-  input: Pick<ReadinessInput, "client" | "owner" | "repo" | "prNumber" | "head">,
+  input: Pick<ReadinessInput, "client" | "appId" | "owner" | "repo" | "prNumber" | "head">,
   token: string,
 ): Promise<PullPages | { stopped: Readiness }> {
   const allChecks: GitHubCheck[] = [];
@@ -395,7 +400,7 @@ async function readPullPages(
         continue;
       }
       if (!rollup.contexts) return { stopped: unreadable() };
-      const checks = toChecks(rollup.contexts.nodes);
+      const checks = toChecks(rollup.contexts.nodes, input.appId);
       if (checks === null) return { stopped: unreadable() };
       (key === "checks" ? allChecks : baseChecks).push(...checks);
       if (!advance(key, rollup.contexts.pageInfo)) return { stopped: unreadable() };
@@ -409,10 +414,13 @@ async function readPullPages(
   return { allChecks, baseChecks, baseBranch, baseSha, draft, pullCreatedAt, threads };
 }
 
-async function readReadiness(input: ReadinessInput): Promise<Readiness> {
+async function readReadiness(asked: ReadinessInput): Promise<Readiness> {
+  let input = asked;
   let token = "";
   try {
-    token = await input.token();
+    const signedIn = await asked.token();
+    token = typeof signedIn === "string" ? signedIn : signedIn.token;
+    if (typeof signedIn !== "string") input = { ...asked, appId: signedIn.appId };
     const pages = await readPullPages(input, token);
     if ("stopped" in pages) return pages.stopped;
     const { allChecks, baseChecks, baseBranch, baseSha, pullCreatedAt } = pages;
@@ -421,7 +429,7 @@ async function readReadiness(input: ReadinessInput): Promise<Readiness> {
     );
     const unresolved = open.length;
     const threadUrls = open.flatMap((thread) => thread.comments?.nodes[0]?.url ?? []);
-    const required = await cachedRequiredChecks(input, token, baseBranch, baseSha);
+    const required = await countedRequiredChecks(input, token, pages);
     if (required === null) return unreadable();
     const publishedAt = (await input.publishedAt?.(input.head)) ?? null;
     const pullRuns = await pullChecks(input, token, baseBranch, baseSha, required, allChecks);
@@ -491,12 +499,31 @@ async function readReadiness(input: ReadinessInput): Promise<Readiness> {
   }
 }
 
+export const OWN_CHECK = "Paws";
+
+/* Invariant: Paws never waits for its own report. GitHub still enforces a rule that requires it. */
+async function countedRequiredChecks(
+  input: ReadinessInput,
+  token: string,
+  { allChecks, baseChecks, baseBranch, baseSha }: PullPages,
+): Promise<Set<string> | null> {
+  const rules = await cachedRequiredChecks(input, token, baseBranch, baseSha);
+  if (!rules) return null;
+  const reported = [...allChecks, ...baseChecks].some(({ name }) => name === OWN_CHECK);
+  // Why: Two rules can require the same name from different Apps, so each one is judged before the names are merged.
+  const counted = rules.filter(
+    ({ name, appId }) =>
+      name !== OWN_CHECK || (appId === null ? reported : !isOwnApp(appId, input.appId)),
+  );
+  return new Set(counted.map(({ name }) => name));
+}
+
 function cachedRequiredChecks(
   input: ReadinessInput,
   token: string,
   branch: string,
   commit: string | undefined,
-): Promise<Set<string> | null> {
+): Promise<RequiredCheck[] | null> {
   const cacheKey = commit && JSON.stringify([input.owner, input.repo, branch, commit]);
   return requiredChecksCache(input.client, cacheKey, () =>
     readRequiredChecks(input, token, branch, rulesPages(input, token, branch, cacheKey)),
@@ -555,11 +582,20 @@ function appHiddenByAllowList(error: unknown): boolean {
   return parsed.success && parsed.data.path.slice(-2).join(".") === "checkSuite.app";
 }
 
-function toChecks(nodes: z.infer<typeof contextsSchema>["nodes"]): GitHubCheck[] | null {
+/* Why: Any App can call its check "Paws", so only the App's ID tells which one is Paws' own. */
+const isOwnApp = (id: number | null | undefined, appId: string | undefined) =>
+  id != null && String(id) === appId;
+
+/* Invariant: Leaves out Paws' own report, so nothing that reads CI can count it. */
+function toChecks(
+  nodes: z.infer<typeof contextsSchema>["nodes"],
+  appId: string | undefined,
+): GitHubCheck[] | null {
   const checks: GitHubCheck[] = [];
   for (const node of nodes) {
     const name = node?.name ?? node?.context;
     if (!node || !name) return null;
+    if (isOwnApp(node.checkSuite?.app?.databaseId, appId)) continue;
     checks.push({
       name,
       app: node.checkSuite?.app?.slug ?? null,
@@ -645,7 +681,7 @@ function readinessCache<T>() {
   };
 }
 
-const requiredChecksCache = readinessCache<Set<string> | null>();
+const requiredChecksCache = readinessCache<RequiredCheck[] | null>();
 const containsCache = readinessCache<boolean>();
 const upToDateCache = readinessCache<boolean | null>();
 const rulesPageCache = readinessCache<unknown>();
@@ -1024,7 +1060,9 @@ const protectionSchema = z.object({
         .object({
           enforcement_level: z.string().optional(),
           contexts: z.array(z.string()).optional(),
-          checks: z.array(z.object({ context: z.string() })).optional(),
+          checks: z
+            .array(z.object({ context: z.string(), app_id: z.number().nullable().optional() }))
+            .optional(),
         })
         .optional(),
     })
@@ -1036,12 +1074,19 @@ const rulesSchema = z.array(
     type: z.string(),
     parameters: z
       .object({
-        required_status_checks: z.array(z.object({ context: z.string() })).optional(),
+        required_status_checks: z
+          .array(
+            z.object({ context: z.string(), integration_id: z.number().nullable().optional() }),
+          )
+          .optional(),
       })
       .passthrough()
       .optional(),
   }),
 );
+
+/* Invariant: `appId` is null when the rule takes the check from any App. */
+type RequiredCheck = { name: string; appId: number | null };
 
 type RulesPage = { status: number; body: unknown };
 
@@ -1077,9 +1122,9 @@ async function readRequiredChecks(
   token: string,
   branch: string,
   rulesPage: (page: number) => Promise<RulesPage>,
-): Promise<Set<string> | null> {
+): Promise<RequiredCheck[] | null> {
   const encoded = branch.split("/").map(encodeURIComponent).join("/");
-  const required = new Set<string>();
+  const required: RequiredCheck[] = [];
   const branchResponse = await input.client.request({
     method: "GET",
     path: repoApiPath(input.owner, input.repo, `/branches/${encoded}`),
@@ -1092,8 +1137,12 @@ async function readRequiredChecks(
   }
   const status = protection.data.protection?.required_status_checks;
   if (status && status.enforcement_level !== "off") {
-    for (const name of status.contexts ?? []) required.add(name);
-    for (const check of status.checks ?? []) required.add(check.context);
+    const checks = status.checks ?? [];
+    for (const { context, app_id } of checks)
+      required.push({ name: context, appId: app_id ?? null });
+    // Why: `contexts` repeats the names of `checks`, without their App.
+    for (const name of status.contexts ?? [])
+      if (!checks.some(({ context }) => context === name)) required.push({ name, appId: null });
   }
   for (let page = 1; ; page++) {
     const response = await rulesPage(page);
@@ -1105,7 +1154,7 @@ async function readRequiredChecks(
     for (const rule of rules.data) {
       if (rule.type !== "required_status_checks") continue;
       for (const check of rule.parameters?.required_status_checks ?? [])
-        required.add(check.context);
+        required.push({ name: check.context, appId: check.integration_id ?? null });
     }
     if (rules.data.length < 100) return required;
   }
@@ -1141,7 +1190,7 @@ export async function readPullCi(input: {
     repo: input.repo,
     prNumber: input.prNumber,
     head: input.head,
-    token: () => acquireOperationToken(input, "merge"),
+    token: () => acquireOperationSignIn(input, "merge"),
     ...(input.propagateError ? { propagateError: input.propagateError } : {}),
   });
   if (read.passed !== undefined)
@@ -1172,7 +1221,7 @@ const checkRunsSchema = z.object({
     z.object({
       name: z.string(),
       status: z.string(),
-      app: z.object({ slug: z.string() }).nullable().optional(),
+      app: z.object({ id: z.number().optional(), slug: z.string() }).nullable().optional(),
     }),
   ),
 });
@@ -1192,7 +1241,8 @@ export async function readHeadCheckRuns(
 ): Promise<HeadChecks | null> {
   let token = "";
   try {
-    token = await acquireOperationToken(input, "merge");
+    const signedIn = await acquireOperationSignIn(input, "merge");
+    token = signedIn.token;
     const get = (suffix: string) =>
       input.client.request({
         method: "GET",
@@ -1201,14 +1251,18 @@ export async function readHeadCheckRuns(
         ...(input.signal ? { signal: input.signal } : {}),
       });
     const runs: HeadCheckRun[] = [];
+    let seen = 0;
     for (let page = 1; page <= 10; page++) {
       const response = await get(`check-runs?per_page=100&page=${page}`);
       const parsed = checkRunsSchema.safeParse(response.body);
       if (response.status !== 200 || !parsed.success) return null;
       for (const run of parsed.data.check_runs)
-        runs.push({ name: run.name, app: run.app?.slug ?? null, status: run.status });
-      if (parsed.data.check_runs.length < 100 || runs.length >= parsed.data.total_count) break;
+        if (!isOwnApp(run.app?.id, signedIn.appId))
+          runs.push({ name: run.name, app: run.app?.slug ?? null, status: run.status });
+      seen += parsed.data.check_runs.length;
+      if (parsed.data.check_runs.length < 100 || seen >= parsed.data.total_count) break;
     }
+    // Why: GitHub creates a suite for Paws' own App at the push too, so its time counts.
     const suites = await get("check-suites?per_page=100");
     const parsed = checkSuitesSchema.safeParse(suites.body);
     if (suites.status !== 200 || !parsed.success) return null;
@@ -1237,7 +1291,9 @@ export type PullReads = {
 };
 
 export function readPullReads(
-  input: Pick<ReadinessInput, "client" | "owner" | "repo" | "prNumber" | "head" | "token">,
+  input: Pick<ReadinessInput, "client" | "appId" | "owner" | "repo" | "prNumber" | "head"> & {
+    token: () => Promise<string>;
+  },
 ): Promise<PullReads | "moved" | null> {
   return githubCaller("checks", async () => {
     const token = await input.token();
@@ -1245,7 +1301,7 @@ export function readPullReads(
     if ("stopped" in pages) return pages.stopped.outcome === "sha_moved" ? "moved" : null;
     const { allChecks, baseBranch, baseSha } = pages;
     const [required, upToDate] = await Promise.all([
-      cachedRequiredChecks(input, token, baseBranch, baseSha),
+      countedRequiredChecks(input, token, pages),
       cachedUpToDateRule(input, token, baseBranch, baseSha),
     ]);
     const gated =
@@ -1267,6 +1323,7 @@ export function readPullReads(
 /* Invariant: Every check of one commit, or null when GitHub left something out. */
 export function readCommitChecks(input: {
   client: GitHubClient;
+  appId?: string;
   owner: string;
   repo: string;
   commit: string;
@@ -1294,7 +1351,7 @@ export function readCommitChecks(input: {
       if (oid !== commit) return null;
       if (statusCheckRollup === null) return all;
       const { nodes, pageInfo } = statusCheckRollup.contexts;
-      const checks = toChecks(nodes);
+      const checks = toChecks(nodes, input.appId);
       if (checks === null) return null;
       all.push(...checks);
       if (!pageInfo.hasNextPage) return all;

@@ -14,11 +14,12 @@ type Comment = { author: { login: string }; body: string; url?: string };
 
 export type ReadinessInput = {
   client: GitHubClient;
+  appId?: string;
   token?: () => Promise<string>;
   sleep?: (ms: number) => Promise<void>;
   createdAt?: string;
   main?: string;
-} & Pick<Partial<StateLane>, "ownComment" | "publishedAt" | "isCancelled">;
+} & Pick<Partial<StateLane>, "ownComment" | "publishedAt" | "isCancelled" | "now">;
 
 export const openThread = (id: string, comments?: { totalCount: number; nodes: Comment[] }) => {
   const url = `https://github.com/owner/repo/pull/12#discussion_${id}`;
@@ -73,12 +74,17 @@ function pullClient(input: ReadinessInput): GitHubClient {
 
 /* Why: Reads CI and the threads as a merge does, through the GitHub host. */
 export async function readMergeReadiness(input: ReadinessInput): Promise<Readiness> {
+  const lane = stateLane(input);
+  return withLogs(lane, await readState(lane, head));
+}
+
+export function stateLane(input: ReadinessInput): StateLane {
   const { token = async () => "synthetic-token", sleep = async () => {} } = input;
   const repository = { owner: "owner", repo: "repo", remoteUrl: "https://github.com/owner/repo" };
-  const lane: StateLane = {
+  return {
     host: gitHubRepository(
       {
-        appId: "",
+        appId: input.appId ?? "",
         installationId: "",
         privateKeyPem: "",
         client: pullClient(input),
@@ -89,13 +95,12 @@ export async function readMergeReadiness(input: ReadinessInput): Promise<Readine
     ).host,
     change: { repository: "owner/repo", number: 12 },
     signal: new AbortController().signal,
-    now: () => Date.now(),
+    now: input.now ?? (() => Date.now()),
     sleep,
     isCancelled: input.isCancelled ?? (async () => false),
     ...(input.publishedAt ? { publishedAt: input.publishedAt } : {}),
     ...(input.ownComment ? { ownComment: input.ownComment } : {}),
   };
-  return withLogs(lane, await readState(lane, head));
 }
 
 export function withChecks(checks: FakeCheckContext[], baseChecks: FakeCheckContext[] = []) {

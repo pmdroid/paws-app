@@ -1,4 +1,6 @@
-import { deliverGitHub } from "../../test/github-delivery";
+import { deliverGitHub, gitHubHeaders } from "../../test/github-delivery";
+import { postGitHubWebhook } from "../../test/github-host";
+import { githubDeliveryRows } from "../../test/pglite-fixtures";
 import { afterEach, describe, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import { FakeClock, JOB_KIND } from "../core";
@@ -32,6 +34,7 @@ import {
 } from "../merge";
 import {
   CI_WAKE_CHECK_MS,
+  acceptCodeHostDelivery,
   armCiWake,
   askAboutSlowCi,
   retryMergeLater,
@@ -537,6 +540,41 @@ describe("GitHub deliveries", () => {
         check_suite: { head_sha: head, head_branch: "elsewhere", pull_requests: [] },
       }),
     ).toBe(true);
+    expect((await getJob(db, id))?.runAt).toBe(clock.now());
+  });
+
+  test("Paws' own row wakes no merge job and isn't stored, and the same row of another App is", async () => {
+    const { db, clock, id } = await parked();
+    const parkedAt = (await getJob(db, id))?.runAt;
+    const accepted: string[] = [];
+    const send = async (event: string, app: number) => {
+      const deliveryId = `${event}-${app}`;
+      const row = { name: "Paws", head_sha: head, conclusion: "failure", app: { id: app } };
+      const payload = JSON.stringify({ action: "completed", [event]: row });
+      const response = await postGitHubWebhook(
+        new Request("https://paws.example/webhooks/github", {
+          method: "POST",
+          body: payload,
+          headers: gitHubHeaders("secret", { deliveryId, event, payload }),
+        }),
+        "secret",
+        {
+          accept: async (delivery) => {
+            accepted.push(delivery.deliveryId);
+            await acceptCodeHostDelivery(db, delivery, clock.now());
+          },
+        },
+      );
+      expect(response.status).toBe(200);
+    };
+    await send("check_run", 99);
+    await send("check_suite", 99);
+    expect(accepted).toEqual([]);
+    expect(await githubDeliveryRows(db)).toEqual([]);
+    expect((await getJob(db, id))?.runAt).toBe(parkedAt);
+    await send("check_run", 7);
+    expect(accepted).toEqual(["check_run-7"]);
+    expect(await githubDeliveryRows(db)).toHaveLength(1);
     expect((await getJob(db, id))?.runAt).toBe(clock.now());
   });
 
