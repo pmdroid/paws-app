@@ -102,6 +102,12 @@ function currentFix(item: Pick<StatusItem, "timeline">): string | null {
   return restart > turnEnded && FIXES[reason] ? reason : null;
 }
 
+export function activeMergeRepair(item: Pick<StatusItem, "state" | "timeline">) {
+  if (item.state !== "running") return null;
+  const reason = currentFix(item);
+  return reason === "ci" || reason === "conflict" ? reason : null;
+}
+
 function fixRounds(item: Pick<StatusItem, "timeline">): number {
   return (item.timeline ?? []).filter(
     (event) => event.kind === "restart" && FIXES[event.reason ?? ""] !== undefined,

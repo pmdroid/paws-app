@@ -221,8 +221,15 @@
 
 /* Mock breakpoint 850px: headings wrap; the rail stacks below the main column. */
 @media (max-width: 850px) {
-  .issue-layout :is(.issue-outcome, .issue-checks) h2 {
+  .issue-layout .issue-outcome h2 {
+    display: grid;
+    grid-template-columns: 16px minmax(0, 1fr);
+  }
+  .issue-layout .issue-checks h2 {
     flex-wrap: wrap;
+  }
+  .issue-layout .issue-outcome[data-outcome="conflict"] .issue-outcome-row small {
+    display: none;
   }
   .issue-layout .issue-outcome-row {
     flex-wrap: wrap;

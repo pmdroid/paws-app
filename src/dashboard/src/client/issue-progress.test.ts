@@ -520,6 +520,31 @@ test("the issue page states the verified revision in the outcome and keeps PR an
   expect(html).not.toMatch(/>Merge now<|>Request changes</);
 });
 
+test("merge repairs show the affected files or failed check before the brief", () => {
+  for (const reason of ["conflict", "ci"]) {
+    const html = page("ENG-102", (item, data) => {
+      item.timeline = [
+        event({ kind: "restart", event: "restart", from: "merge_queue", to: "running", reason }),
+      ];
+      data.issue!.request = { description: "Export the report.", acceptanceCriteria: "" };
+      if (reason === "conflict") {
+        item.held = { reason: "overlap", blockers: ["ENG-8"], files: ["report.ts"] };
+      } else {
+        const round = ciRound({ itemId: item.id });
+        round.checks[0]!.logTail = "expected <header>";
+        data.issue!.ciRounds = [round];
+      }
+    });
+    const marker = reason === "ci" ? "Fix 1 of 3" : "<code>report.ts</code>";
+    expect(html).toContain(marker);
+    expect(html.indexOf(marker)).toBeLessThan(html.indexOf("Export the report."));
+    if (reason === "ci") {
+      expect(html).toContain('<details class="github-ci-log"');
+      expect(html).toContain("expected &lt;header&gt;");
+    } else expect(html.match(/id="issue-outcome"/g)).toHaveLength(1);
+  }
+});
+
 test("a merged issue renders no live controls", () => {
   const html = page("ENG-99", (item) => {
     item.state = "merged" as ItemState;

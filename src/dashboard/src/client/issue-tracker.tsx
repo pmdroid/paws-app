@@ -1,3 +1,4 @@
+import { activeMergeRepair } from "./journey";
 import { itemLabel } from "./format";
 import { routeHref } from "./route";
 import type { ReactNode } from "react";
@@ -258,6 +259,14 @@ function progressFor(
       metric: checks.length ? passed + " of " + checks.length + " passed" : undefined,
     };
   }
+  const repair = activeMergeRepair(item);
+  if (repair)
+    return {
+      at: "agent",
+      tone: "active",
+      icon: repair === "ci" ? ListChecks : GitMerge,
+      title: agent + (repair === "ci" ? " is fixing CI" : " is resolving merge conflicts"),
+    };
   return { at: "agent", tone: "active", icon: Bot, title: agent + " is working" };
 }
 

@@ -1,3 +1,4 @@
+import { activeMergeRepair } from "./journey";
 import { mobileDetails } from "./issue-details";
 import type { IssueDetailResponse, StatusAgentCheck } from "../contract";
 import { ChevronDown, FileText, X } from "lucide-react";
@@ -41,6 +42,7 @@ export function phaseTab(data?: IssueDetailResponse | null): IssueTab {
     data.agentChecks?.some((c) => c.state === "running")
   )
     return "checks";
+  if (activeMergeRepair(item)) return "issue";
   if (item.state === "running" || item.state === "planning") return run ? "transcript" : "issue";
   if (
     item.state === "needs_human" &&

@@ -884,6 +884,7 @@ function issuePage(
       panels.history = `<div id="issue-history">${runSummary}${events || '<p class="issue-meta">No run history yet.</p>'}${diagnostics}${steer ? session : ""}</div>`;
     }
     const secondary = selected ? panels[selected] : "";
+    const conflict = outcome?.kind === "conflict" ? outcome : null;
 
     return `${pageHeading("issues")}${issueLayout({
       tab: selected,
@@ -915,6 +916,7 @@ function issuePage(
             (outcome || layoutStatus.kind === "failed" ? "" : next) +
             setup +
             (pending ? `<div class="issue-pending">${pending}</div>` : "") +
+            outcomeSection(conflict) +
             (request ? `<div class="work-evidence">${request}</div>` : "")
           : request + (outcome ? "" : next),
       controls: settled || run?.usagePause ? "" : executionControls(item),
@@ -922,7 +924,7 @@ function issuePage(
         ? secondary
         : splitParked
           ? asks
-          : `${subIssueSections(snapshot)}${mcpStartRequestSlot(item)}${item.state === "merge_queue" && outcome?.kind === "queue" ? "" : outcomeSection(outcome)}${hostDiskFullNotice(item)}${usageWaitLine(item)}
+          : `${subIssueSections(snapshot)}${mcpStartRequestSlot(item)}${conflict || (item.state === "merge_queue" && outcome?.kind === "queue") ? "" : outcomeSection(outcome)}${hostDiskFullNotice(item)}${usageWaitLine(item)}
         ${issueMatchSection(verdict?.issueMatch)}
         ${untrustedFeedbackSection(snapshot.untrustedFeedback, snapshot.generatedAt)}
         <div id="issue-visual-review">${visualReviewSection(snapshot, item, engineUrl, run?.itemId)}</div>

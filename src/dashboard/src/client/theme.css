@@ -4779,9 +4779,17 @@ div:has(> #content .notebooks-page) {
   border-top: 1px solid var(--g3);
 }
 .github-ci-log {
+  margin: 0;
   padding: var(--s-3) var(--s-4) var(--s-3) calc(var(--s-4) + 18px + var(--s-3));
 }
+.github-ci-log summary {
+  color: var(--g8);
+  font-size: var(--t-meta);
+  cursor: pointer;
+}
 .github-ci-log pre {
+  max-height: min(36vh, 22rem);
+  overflow: auto;
   margin-top: var(--s-1);
   border: 0;
   border-radius: var(--radius-m);
@@ -4823,7 +4831,18 @@ div:has(> #content .notebooks-page) {
     padding-inline: var(--s-2);
   }
   .github-ci-row {
-    grid-template-columns: 18px minmax(0, 1fr) 48px minmax(48px, 85px) auto;
+    grid-template-columns: 18px minmax(0, 1fr) auto auto;
+    row-gap: var(--s-1);
+  }
+  .github-ci-row > .issue-meta {
+    grid-area: 2 / 2;
+    text-align: start;
+  }
+  .github-ci-row > .issue-meta:empty {
+    display: none;
+  }
+  .github-ci-log {
+    padding: var(--s-2);
   }
 }
 

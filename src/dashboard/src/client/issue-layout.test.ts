@@ -24,6 +24,49 @@ test("the automatic tab follows active work without hiding questions or VM prepa
   data.evidence = [];
   expect(phaseTab(data)).toBe("issue");
 });
+test("a merge repair opens on the issue until the agent finishes the repair turn", () => {
+  for (const reason of ["conflict", "ci"]) {
+    const data = issueResource(fullStatusFixture(), "ENG-102");
+    data.questions = [];
+    data.agentChecks = [];
+    const at = data.generatedAt;
+    data.issue.timeline = [
+      {
+        at,
+        kind: "restart",
+        event: "restart",
+        from: "merge_queue",
+        to: "queued",
+        reason,
+        actor: null,
+      },
+      {
+        at,
+        kind: "transition",
+        event: "dispatched",
+        from: "queued",
+        to: "running",
+        reason: null,
+        actor: null,
+      },
+    ];
+    expect(phaseTab(data)).toBe("issue");
+    expect(runMilestones(data, data.runs[0])).toContain(
+      reason === "ci" ? "CI failed" : "Merge conflict",
+    );
+    data.issue.timeline.push({
+      at,
+      kind: "transition",
+      event: "turn_ended",
+      from: "running",
+      to: "verifying",
+      reason: null,
+      actor: null,
+    });
+    expect(phaseTab(data)).toBe("transcript");
+  }
+});
+
 test("consecutive review retries share a milestone without losing an activity or its round", () => {
   const data = issueResource(fullStatusFixture(), "ENG-101");
   const timeline = data.issue.timeline!;

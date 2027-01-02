@@ -251,7 +251,11 @@ function steps(snapshot: IssueDetailResponse, run?: StatusRun) {
         reason?.replaceAll("_", " ") ?? "",
       );
     } else if (event === "restart" && reason !== "follow_up" && e.from !== "awaiting_input") {
-      current = add("update", at, "Returned to the agent", reason?.replaceAll("_", " ") ?? "");
+      if (reason === "ci" || reason === "conflict") {
+        text = reason === "ci" ? "CI failed" : "Merge conflict";
+        current = add("update", at, text, "Returned to the agent");
+      } else
+        current = add("update", at, "Returned to the agent", reason?.replaceAll("_", " ") ?? "");
     }
     current.rows.push({ at, text });
   }
