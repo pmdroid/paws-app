@@ -337,12 +337,18 @@ describe("a plugin that isn't set up", () => {
     await setUp();
     const drained = planes(steps);
     await waitFor(() => working() === 4);
-    expect((await w.look()).steps.watch4).toBe("ready");
+    /* Why: Any of the five can be the one that waits for a place. */
+    const ready = async () => {
+      const now = (await w.look()).steps;
+      return steps.filter((id) => now[id] === "ready");
+    };
+    await waitFor(async () => (await ready()).length === 1);
+    const [last] = await ready();
     w.clock.advance(50_000);
     goes.resolve(live);
     await drained;
     expect((await w.look()).state).toBe("done");
-    expect((await execution("watch4"))!.endsBy).toBe(w.clock.now() + MINUTE);
+    expect((await execution(last!))!.endsBy).toBe(w.clock.now() + MINUTE);
   });
 
   test("a wait for a place between two looks doesn't shorten the step either", async () => {
