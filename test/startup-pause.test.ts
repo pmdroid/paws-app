@@ -162,6 +162,22 @@ test("an item already running when the pause began doesn't lift it with its firs
   expect(await pauses(db)).toHaveLength(1);
 });
 
+test("failures of the items' own VMs leave no trace, and one of a probe gives it back", async () => {
+  const db = await database();
+  const vmFault = (itemId: string, at: number) =>
+    db.transaction((q) => startupFailedSteps(q, { itemId, message: ACP, at, vmFault: true }));
+  for (const id of ["a1", "a2", "a3"]) await vmFault(id, NOW);
+  expect(await pauses(db)).toEqual([]);
+  await fail(db, ["a1", "a2"]);
+  expect(await pauses(db)).toEqual([]);
+  await fail(db, ["a3"], { at: NOW + 2 * MIN });
+  expect(await start(db, "a1", DUE)).toBeNull();
+  await vmFault("a1", DUE + MIN);
+  expect(await pauses(db)).toMatchObject([
+    { probeItemId: null, probeAt: DUE + MIN + STARTUP_PROBE_EVERY_MS },
+  ]);
+});
+
 test("the probe keeps its claim while its run lasts, past 30 minutes, and releases it when the run ends", async () => {
   const db = await database();
   await fail(db, ["a1", "a2", "a3"]);

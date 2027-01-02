@@ -177,6 +177,14 @@ export class RunnerBlockedError extends Error {
   override readonly name = "RunnerBlockedError";
 }
 
+// Why: The runner did not prepare the agent in time. It is temporary, so the item retries.
+export class RemotePreparationTimeout extends Error {
+  override readonly name = "TimeoutError";
+  constructor(readonly runnerId: string) {
+    super("Remote agent preparation timed out");
+  }
+}
+
 export class RunnerCapacityWait extends Error {
   override readonly name = "RunnerCapacityWait";
   readonly runnerIds: readonly string[];

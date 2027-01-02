@@ -329,6 +329,18 @@ export function* latestItemIssueVmSteps(q: Q, itemId: string): Steps<IssueVmPhas
   return row ? vmOf(row) : null;
 }
 
+/* Why: A failure can arrive after its VM was deleted, so this finds a VM in any state. */
+export function* itemRunnerIssueVmSteps(q: Q, itemId: string, runnerId: string) {
+  const { issueVm: v } = q.t;
+  const row = yield* q.one(
+    q.orm
+      .select()
+      .from(v)
+      .where(and(eq(v.itemId, itemId), eq(v.runnerId, runnerId))),
+  );
+  return row ? vmOf(row) : null;
+}
+
 /* Invariant: The same VM of each item that `latestItemIssueVmSteps` gives. */
 export function* latestItemIssueVmsSteps(
   q: Q,

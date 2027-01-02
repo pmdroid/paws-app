@@ -11,12 +11,15 @@ import {
   JOB_KIND,
   MAX_STARTUP_RETRIES,
   MAX_TRANSIENT_RETRIES,
+  RemotePreparationTimeout,
   normalizeFailure,
   systemClock,
 } from "../src/core";
 import {
   JobLoop,
   OutboxDispatcher,
+  getRunnerSetupHold,
+  latestItemIssueVmSteps,
   listCloseoutRecoveries,
   listItemHolds,
   listJobs,
@@ -31,7 +34,8 @@ import {
 } from "../src/db";
 import { NoRunnerError } from "../src/executions";
 import { startupPauseLine } from "../src/intake";
-import { RemotePreparationTimeout } from "../src/runner-backend";
+import { deleteIssueVm, placeIssueVms, seedVmAccounts } from "./issue-vm-place";
+import { withInstalledAgents } from "./pglite-fixtures";
 import { rejectedResult } from "./commit-rejection";
 import { emptyReview, repoLayout, stateOfPg, tickWithRestartsPg, writeOk } from "./e2e-harness";
 import { workspaceAdmission, workspaceDispatchPg } from "./fake-workspace";
@@ -128,14 +132,8 @@ test("a third item's startup failure in a repository pauses it", async () => {
   const result = await runPreflight({
     startup: {},
     times: Infinity,
-    pause: seeded({
-      failures: ["x1", "x2"].map((itemId) => ({
-        itemId,
-        signature: normalizeFailure(INSTALL_FAILED),
-        at: Date.now(),
-      })),
-    }),
-    until: async (db) => (await db.run((q) => listStartupPausesSteps(q))).length > 0,
+    pause: twoFailed(INSTALL_FAILED),
+    until: hasPause,
   });
   expect(result.retries, result.detail).toEqual([1]);
   expect(result.pauses).toEqual([
@@ -154,6 +152,84 @@ function seeded(row: Partial<StartupPause>) {
 function paused(probeAt: number) {
   return seeded({ line: startupPauseLine(INSTALL_FAILED), since: 0, probeAt });
 }
+
+const TIMED_OUT = "implementer preparation failed: Remote agent preparation timed out";
+
+const twoFailed = (message: string) =>
+  seeded({
+    failures: ["x1", "x2"].map((itemId) => ({
+      itemId,
+      signature: normalizeFailure(message),
+      at: Date.now(),
+    })),
+  });
+
+const hasPause = async (db: Db) => (await db.run((q) => listStartupPausesSteps(q))).length > 0;
+
+for (const gone of [false, true])
+  test(`a third item that times out on its own issue VM${gone ? ", deleted by then," : ""} pauses nothing`, async () => {
+    const result = await runPreflight({
+      preparation: true,
+      times: 1,
+      vm: { provider: "boat", gone },
+      pause: twoFailed(TIMED_OUT),
+    });
+    expect(result.implemented, result.detail).toBe(true);
+    expect(result.retries, result.detail).toEqual([1]);
+    expect(result.pauses).toEqual([]);
+    expect(result.setupHold).toBeNull();
+    // Why: The failed try, then the implementer's and the reviewer's preparation of the next one.
+    expect(result.preparedOn).toHaveLength(3);
+    expect(result.preparedOn).not.toContain(PERSONAL_RUNNER);
+    expect(new Set(result.preparedOn).size).toBe(gone ? 2 : 1);
+  }, 90_000);
+
+for (const [where, vm] of [
+  ["a personal runner", undefined],
+  ["a VM host's VM", { provider: "host" }],
+] as const)
+  test(`a third item that times out on ${where} pauses its repository`, async () => {
+    const result = await runPreflight({
+      preparation: true,
+      times: Infinity,
+      vm,
+      pause: twoFailed(TIMED_OUT),
+      until: hasPause,
+    });
+    expect(result.pauses, result.detail).toEqual([
+      expect.objectContaining({ line: startupPauseLine(TIMED_OUT) }),
+    ]);
+  }, 90_000);
+
+test("a third item whose tool install fails on its issue VM pauses its repository", async () => {
+  const result = await runPreflight({
+    startup: {},
+    times: Infinity,
+    vm: { provider: "boat" },
+    pause: twoFailed(INSTALL_FAILED),
+    until: hasPause,
+  });
+  expect(result.pauses, result.detail).toEqual([
+    expect.objectContaining({ line: startupPauseLine(INSTALL_FAILED) }),
+  ]);
+}, 90_000);
+
+test("a probe that times out on its issue VM gives the probe back and the pause stays", async () => {
+  const result = await runPreflight({
+    preparation: true,
+    times: 1,
+    vm: { provider: "boat" },
+    pause: paused(0),
+    until: async (db) => {
+      const [pause] = await db.run((q) => listStartupPausesSteps(q));
+      return !pause || (pause.probeItemId === null && pause.probeAt > 0);
+    },
+  });
+  expect(result.preparedOn, result.detail).toHaveLength(1);
+  expect(result.pauses, result.detail).toEqual([
+    expect.objectContaining({ line: startupPauseLine(INSTALL_FAILED), probeItemId: null }),
+  ]);
+}, 90_000);
 
 test("a start in a paused repository goes back to the queue with the paused hold", async () => {
   const result = await runPreflight({
@@ -338,7 +414,10 @@ test("a unique violation in a running turn still fails the item with run_error",
   expect(result.failures, result.detail).toEqual(["run_error"]);
 }, 90_000);
 
+const PERSONAL_RUNNER = "personal-runner";
+
 async function runPreflight(fault: {
+  vm?: { provider: string; gone?: boolean };
   policy?: string;
   mirror?: number;
   preparation?: true | (() => Error);
@@ -357,6 +436,8 @@ async function runPreflight(fault: {
   until?: (db: Db) => Promise<boolean>;
 }): Promise<{
   pauses: StartupPause[];
+  setupHold: Awaited<ReturnType<typeof getRunnerSetupHold>>;
+  preparedOn: string[];
   holds: Awaited<ReturnType<typeof listItemHolds>>;
   state: string | null;
   implemented: boolean;
@@ -398,7 +479,10 @@ async function runPreflight(fault: {
   }));
   const db = installed
     ? postgresDb(stored.orm, TEST_AGENTS, undefined, undefined, () => installed)
-    : stored;
+    : fault.vm
+      ? withInstalledAgents(stored)
+      : stored;
+  const preparedOn: string[] = [];
   const issues: TestIssue[] = [
     {
       id: "issue",
@@ -427,6 +511,7 @@ async function runPreflight(fault: {
     repositories: [{ owner: "acme", repo: "widgets", remoteUrl: mirror?.remoteUrl ?? layout.bare }],
     ...(mirror ? { repositoryToken: async () => "acme-token" } : {}),
     retryBaseMs: 10,
+    ...(fault.vm ? { issueVm: placeIssueVms(fault.vm.provider) } : {}),
     async reviewRequirements(...args) {
       if (fault.policy !== undefined && remaining > 0) {
         remaining -= 1;
@@ -437,12 +522,16 @@ async function runPreflight(fault: {
     ...(fault.preparation || fault.startup || mirror
       ? {
           remoteExecution: {
-            agentForItem() {
+            agentForItem(itemId: string) {
               return async (options: RunAgentOptions) => {
+                const vm = await db.run((q) => latestItemIssueVmSteps(q, itemId));
+                const runnerId = vm?.runnerId ?? PERSONAL_RUNNER;
+                if (options.prepareOnly) preparedOn.push(runnerId);
                 if (fault.preparation && options.prepareOnly && remaining > 0) {
                   remaining -= 1;
+                  if (fault.vm?.gone) await deleteIssueVm(db, itemId, Date.now());
                   throw fault.preparation === true
-                    ? new RemotePreparationTimeout()
+                    ? new RemotePreparationTimeout(runnerId)
                     : fault.preparation();
                 }
                 if (options.prepareOnly) {
@@ -506,6 +595,7 @@ async function runPreflight(fault: {
   });
   let ticking: Promise<unknown> | undefined;
   try {
+    if (fault.vm) await seedVmAccounts(db);
     await fault.pause?.(db);
     await orchestrator.startIssue();
     const deadline = Date.now() + 60_000;
@@ -565,6 +655,8 @@ async function runPreflight(fault: {
         .flat()
         .map(({ cause }) => cause),
       pauses: await db.run((q) => listStartupPausesSteps(q)),
+      setupHold: await getRunnerSetupHold(db, items[0]!.id),
+      preparedOn,
       holds: await listItemHolds(db),
       detail: JSON.stringify({
         items: items.map((item) => ({

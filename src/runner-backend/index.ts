@@ -173,6 +173,7 @@ import {
   checkpointStart,
   isLocalRepository,
   PawsShutdown,
+  RemotePreparationTimeout,
   RunnerCapacityWait,
   StaleQuestionOwner,
   assertQuestionOwner,
@@ -197,16 +198,6 @@ import {
   type PlacementRefusal,
   type RunnerPlacement,
 } from "../runner-placement";
-
-/* Why: The runner did not finish preparing the agent in time. It is temporary, so the item
- * retries.
- */
-export class RemotePreparationTimeout extends Error {
-  override readonly name = "TimeoutError";
-  constructor() {
-    super("Remote agent preparation timed out");
-  }
-}
 
 const FENCED = Symbol("fenced");
 
@@ -828,7 +819,7 @@ export function createRemoteAgentRunner(options: {
               )
                 deadline += at - checked;
               checked = at;
-              if (at >= deadline) throw new RemotePreparationTimeout();
+              if (at >= deadline) throw new RemotePreparationTimeout(selected.id);
               if (at >= issuedAt + PREPARATION_QUEUE_MS)
                 throw new RunnerSlotsBusyError(HELPER_LANE_BUSY);
               signal.throwIfAborted();

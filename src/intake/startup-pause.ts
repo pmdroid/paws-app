@@ -56,9 +56,10 @@ export function recordRepeatedFailure(
   return { signature, failures, count: items.size };
 }
 
+/* Why: With `vmFault`, the item's own VM caused the failure. It says nothing about the repository, so it never counts toward a pause. */
 export function* startupFailedSteps(
   q: Q,
-  input: { itemId: string; message: string; at: number },
+  input: { itemId: string; message: string; at: number; vmFault?: boolean },
 ): Steps<void> {
   const repository = yield* repositoryOf(q, input.itemId);
   if (repository === null) return;
@@ -72,6 +73,7 @@ export function* startupFailedSteps(
       });
     return;
   }
+  if (input.vmFault) return;
   const { signature, failures, count } = recordRepeatedFailure(
     pause.failures,
     input,

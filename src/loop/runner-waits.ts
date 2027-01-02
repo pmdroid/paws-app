@@ -5,6 +5,7 @@ import { runDir } from "../acp";
 import {
   JOB_KIND,
   RUNNER_CAPACITY_WAIT_MS,
+  RemotePreparationTimeout,
   RunnerCapacityWait,
   placementWaitMs,
   resumeRetrySpreadMs,
@@ -153,6 +154,14 @@ export function readString(payload: unknown, key: string): string | null {
 export function capacityWaitIn(error: unknown): RunnerCapacityWait | null {
   for (let current = error, depth = 0; current instanceof Error && depth < 5; depth++) {
     if (current instanceof RunnerCapacityWait) return current;
+    current = current.cause;
+  }
+  return null;
+}
+
+export function failedRunnerIn(error: unknown): string | null {
+  for (let current = error, depth = 0; current instanceof Error && depth < 5; depth++) {
+    if (current instanceof RemotePreparationTimeout) return current.runnerId;
     current = current.cause;
   }
   return null;

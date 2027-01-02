@@ -583,6 +583,7 @@ import {
   ownerHasSignedInAgentAccountSteps,
   workAccountPolicySteps,
   hasLiveIssueVm,
+  itemRunnerIssueVmSteps,
   latestItemIssueVmSteps,
   type RunnerExecutionResult,
   workspaceKeyWaitLine,
@@ -759,6 +760,7 @@ import { conflictCarried, conflictChecksFor, type ConflictChecks } from "./confl
 import { ciCarried, ciChecksFor, type CiChecks, type CiSince } from "./ci-checks";
 import {
   capacityWaitIn,
+  failedRunnerIn,
   nextRunnerWait,
   readString,
   runnerWaitMs,
@@ -2416,7 +2418,12 @@ export class Orchestrator {
       const startup = this.preparationFailures.has(error as object);
       if (startup) {
         const failure = { itemId: item.id, message, at: this.now() };
-        await this.store.transaction((q) => startupFailedSteps(q, failure));
+        const runnerId = failedRunnerIn(error);
+        await this.store.transaction(function* (q) {
+          const vm = runnerId && (yield* itemRunnerIssueVmSteps(q, failure.itemId, runnerId));
+          // Why: A VM host serves many items, so a timeout on one of its VMs still counts.
+          yield* startupFailedSteps(q, { ...failure, vmFault: !!vm && vm.provider !== "host" });
+        });
       }
       if (!startup && isTransientDatabaseError(error)) {
         const now = this.now();
