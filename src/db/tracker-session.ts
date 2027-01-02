@@ -1,6 +1,6 @@
 import type { Q, Steps } from "./db";
 
-export const SESSION_DONE = ["pull_request", "ci_green", "settled"] as const;
+export const SESSION_DONE = ["flow", "pull_request", "ci_green", "settled"] as const;
 export type SessionDone = (typeof SESSION_DONE)[number];
 export type SessionDoneSettings = { sessionDone: SessionDone; sessionQuietMinutes: number };
 
@@ -13,7 +13,7 @@ export type TrackerSession = SessionDoneSettings & {
 export const DEFAULT_TRACKER_SESSION: TrackerSession = {
   updates: "standard",
   mirrorQuestions: true,
-  sessionDone: "pull_request",
+  sessionDone: "flow",
   sessionQuietMinutes: 10,
 };
 

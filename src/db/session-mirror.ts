@@ -24,6 +24,7 @@ import {
 } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import { openQuestionFilter } from "./question-handoffs";
+import { flowOpenSteps } from "./session-done";
 import { itemTrackerSessionSteps } from "./tracker-session";
 import { ulid } from "../core";
 import { afterCommit, type Q, type Steps } from "./db";
@@ -240,12 +241,18 @@ export function sessionMirrorTransitions(change: SessionStateChange) {
   return events;
 }
 
+/* Invariant: Called with the lock of the item. Work that is merged or completed ends its session with its run, so an open run
+ * sends the end later, when `saveWorkflowRunSteps` ends it. That needs the same lock, so exactly one of the two sends it. */
 export function* emitSessionMirrorTransitionSteps(
   q: Q,
   change: SessionStateChange & { now: number },
 ): Steps<void> {
+  const waits =
+    (change.to === "merged" || change.to === "completed") &&
+    (yield* flowOpenSteps(q, change.itemId));
   for (const event of sessionMirrorTransitions(change))
-    yield* emitSessionMirrorEventSteps(q, { ...event, itemId: change.itemId, now: change.now });
+    if (!waits || event.kind !== "session_ended")
+      yield* emitSessionMirrorEventSteps(q, { ...event, itemId: change.itemId, now: change.now });
 }
 
 export function* sessionMirrorEventsSteps(

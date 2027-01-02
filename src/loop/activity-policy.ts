@@ -1,6 +1,7 @@
 import type { TrackerSession } from "../db";
 
-const QUIET_THOUGHT = /^(turn:ack:|understood:|fresh-budget:|link-ask-reply:)|:wait:|:keep:/;
+const QUIET_THOUGHT =
+  /^(turn:ack:|understood:|fresh-budget:|link-ask-reply:|merged:|completed-without-pull:|closed:completed:)|:wait:|:keep:/;
 export const CLOSEOUT_KEEPALIVE_PREFIX = "closeout-keepalive:";
 
 export function activityDetail(kind: string, idempotencyKey: string): TrackerSession["updates"] {

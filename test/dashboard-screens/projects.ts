@@ -13,7 +13,7 @@ const api = {
     trackerLabel: "Linear",
     revision: 1,
     ceiling: 5,
-    defaults: { sessionDone: "pull_request", sessionQuietMinutes: 10 },
+    defaults: { sessionDone: "flow", sessionQuietMinutes: 10 },
     projects: [
       {
         id: "dash",

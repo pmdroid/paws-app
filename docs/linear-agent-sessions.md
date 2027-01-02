@@ -18,7 +18,20 @@ When Paws needs your decision, it asks in the session. Reply there or open the q
 
 Every item also has a Paws session, which keeps its activity, each question and who answered it. You can answer any question in Paws, and the run continues as if you had replied in Linear. An administrator can turn off **Mirror questions to Linear** in **Workspace › Plugins › Linear**: questions, their reminders and the note that someone answered in Paws then stay in Paws, while progress and the final result still go to the Linear session. Work that has no Linear issue keeps its whole session in Paws. Any workspace member answers its questions, and an administrator decides its approvals.
 
-Opening an early draft for CI keeps the session active through verification. Once Closeout accepts the work, the workspace setting determines when the session finishes. After publishing the accepted pull request, Paws uses the session for questions and its final result. Follow the pull request and dashboard for checks and merge progress.
+Opening an early draft for CI keeps the session active through verification. After publishing the accepted pull request, Paws uses the session for questions and its final result. Follow the pull request and dashboard for checks and merge progress.
+
+## When the session finishes
+
+Linear notifies you when Paws finishes a session. An admin chooses the moment in **Workspace › Plugins › Linear**, under **When Paws finishes the Linear session**, and **Workspace › Projects** can choose another one for a project:
+
+- **When the whole flow is over** (default): after the merge and after every step behind it, such as a deploy. "Opened #88" is an ordinary message. "Merged #88 into main" finishes the session when no step is left. Otherwise the session stays open until the last step is over, and then Paws says that the issue is finished.
+- **When the pull request opens**: as soon as there is a pull request to look at.
+- **When CI is green**: once the checks of the pull request pass.
+- **When CI is green and the pull request has been quiet**: once the checks pass and nobody has commented for the number of minutes that you set.
+
+With the last three, messages that come later, such as the one about the merge, still appear in the session. Paws keeps fixing review comments and CI whichever you choose.
+
+When a step after the merge fails, the session stays open with every choice, and **Retry** goes on in the same session. Work that is cancelled or fails for good ends its session at once.
 
 ## Send a message from Paws
 
@@ -58,7 +71,7 @@ How much Paws posts to the session is up to you. Under **Settings › Connection
 
 While work starts, Linear shows one line that changes with each step. The next message that stays replaces it. Paws keeps every step.
 
-Until you choose, the workspace default counts. An admin sets it in **Workspace › Plugins › Linear**, together with **Mirror questions to Linear** and **When Paws finishes the Linear session**: when the pull request opens, when CI is green, or when CI is green and the pull request has been quiet for a number of minutes. The level of an issue is that of the person who started it, or of its owner when nobody did.
+Until you choose, the workspace default counts. An admin sets it in **Workspace › Plugins › Linear**, together with **Mirror questions to Linear** and [when the session finishes](#when-the-session-finishes). The level of an issue is that of the person who started it, or of its owner when nobody did.
 
 When Linear's webhooks stop arriving, the plugin says so on its page, on Workspace › Health and on the overview, with what to do.
 

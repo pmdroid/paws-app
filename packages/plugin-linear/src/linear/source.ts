@@ -88,15 +88,16 @@ const sessionValues = {
   }),
   sessionDone: z
     .union([
+      sessionEnd("flow", "When the whole flow is over"),
       sessionEnd("pull_request", "When the pull request opens"),
       sessionEnd("ci_green", "When CI is green"),
       sessionEnd("settled", "When CI is green and the pull request has been quiet"),
     ])
-    .default("pull_request")
+    .default("flow")
     .meta({
       title: "When Paws finishes the Linear session",
       description:
-        "Linear notifies you when the session finishes. Paws keeps fixing review comments and CI either way.",
+        "Linear notifies you when the session finishes. The whole flow is over after the merge and every step behind it. Paws keeps fixing review comments and CI either way.",
     }),
   sessionQuietMinutes: z.int().min(1).max(120).default(10).meta({
     title: "Quiet minutes",

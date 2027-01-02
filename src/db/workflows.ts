@@ -18,6 +18,7 @@ import type { Q, Steps } from "./db";
 import { cancelExecutionSteps } from "./executions";
 import { lockWorkItemStateSteps } from "./remote-merges";
 import { type workflowRun, workflowStep } from "./schema-pg";
+import { endSessionWithRunSteps } from "./session-end";
 
 type RunRow = typeof workflowRun.$inferSelect;
 type StepRowOf = typeof workflowStep.$inferSelect;
@@ -212,6 +213,8 @@ export function* saveWorkflowRunSteps(
       })
       .where(eq(r.id, before.id)),
   );
+  if (ended && before.itemId !== null)
+    yield* endSessionWithRunSteps(q, before.itemId, after.closed, now);
   return true;
 }
 
