@@ -404,6 +404,8 @@ describe("readRepositoryConfig", () => {
     const repo = repository();
     expect(await readRepositoryConfig(repo)).toEqual({
       vm: { packages: [] },
+      kind: "unavailable",
+      mainRefused: true,
       error: `\`.agents/paws.yaml\` could not be read: ${repo} has no refs/paws/upstream-main`,
     });
   });

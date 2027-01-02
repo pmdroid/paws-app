@@ -93,6 +93,7 @@ export {
   policyChecks,
   policySummary,
   diskMirrorMain,
+  trustedMirrorMain,
   reviewRoundFindings,
   run,
   setAsideUnreadableReviews,

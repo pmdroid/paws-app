@@ -80,6 +80,8 @@ export type RepositoryConfig = import("../closeout-spec").PolicyReadError &
     splits?: RepositorySplits;
     mainCommit?: string;
     missing?: true;
+    /* Security: Main itself couldn't be read, and not for a moment only, such as after Paws lost its access. An older copy must not start work then. */
+    mainRefused?: true;
     error?: string;
     /* Why: Paws tried to install the plugins that the file names, and this stopped it. */
     installProblem?: string;

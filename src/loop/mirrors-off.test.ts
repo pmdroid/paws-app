@@ -6,7 +6,7 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { mirrorPath } from "../acp";
-import { useGitReader } from "../closeout-spec";
+import { trustedOriginMain, useGitReader } from "../closeout-spec";
 import { systemClock } from "../core";
 import {
   JobLoop,
@@ -14,6 +14,7 @@ import {
   applyWorkItemEvent,
   beginImplementRun,
   bindWorkItemRepository,
+  getWorkItem,
   insertQueuedItem,
   listOpenPolicyBlocks,
   saveCheckpoint,
@@ -21,6 +22,7 @@ import {
 } from "../db";
 import { createFakeRepositoryAccess, createRepositoryReader } from "../git";
 import { getQuestion } from "../questions";
+import { readMirrorRepositoryConfig, type RepositoryConfigReader } from "../repository-config";
 import { askCloseoutHelp } from "./closeout-help";
 import { attachOrchestrator } from "./orchestrator";
 import { policyOutageNote } from "./policy-outage";
@@ -84,10 +86,18 @@ function githubRepository(root: string) {
       return { status: 404, body: { message: "Not Found" } };
     },
   };
-  return { main, calls, updates, client, access: createFakeRepositoryAccess({ "acme/app": work }) };
+  return {
+    git,
+    work,
+    main,
+    calls,
+    updates,
+    client,
+    access: createFakeRepositoryAccess({ "acme/app": work }),
+  };
 }
 
-async function mirrorsOff() {
+async function mirrorsOff(readRepositoryConfig: RepositoryConfigReader = fixtureRepositoryConfig) {
   const root = mkdtempSync(join(tmpdir(), "paws-mirrors-off-"));
   cleanups.push(() => rmSync(root, { recursive: true, force: true }));
   const { db, close } = await tempStore();
@@ -111,7 +121,7 @@ async function mirrorsOff() {
   };
   const start = () => {
     const orchestrator = attachOrchestrator({
-      readRepositoryConfig: fixtureRepositoryConfig,
+      readRepositoryConfig,
       store: db,
       admission: workspaceAdmission(db),
       jobs: new JobLoop(db, systemClock),
@@ -200,5 +210,45 @@ test("with mirrors off, stopping an item without a known CI push preserves the b
   s.orchestrator.bus.emit({ type: "stop", itemId: "ENG-2", source: "linear", requestedAt: NOW });
 
   expect(s.calls.filter((call) => !call.startsWith("GET "))).toEqual([]);
+  expect(existsSync(s.mirror)).toBe(false);
+});
+
+test("with mirrors off, the last settings serve failed reads of the same main only", async () => {
+  let read: RepositoryConfigReader = (mirror) => readMirrorRepositoryConfig(mirror);
+  const s = await mirrorsOff((...input) => read(...input));
+  const commit = (text: string) => {
+    writeFileSync(join(s.work, ".agents/paws.yaml"), text);
+    const as = ["-c", "user.name=Acme", "-c", "user.email=acme@example.com"];
+    s.git(...as, "commit", "-qam", "settings");
+  };
+  commit("version: 1\nlimits: { ci_reruns: 3 }\n");
+  await insertQueuedItem(s.db, { id: "ENG-3", sessionKey: "ses-ENG-3", now: NOW });
+  await bindWorkItemRepository(s.db, "ENG-3", REPOSITORY);
+  const item = (await getWorkItem(s.db, "ENG-3"))!;
+  const reruns = async () => (await s.orchestrator.closeoutMonitor().limits!(item))?.ci_reruns;
+  expect(await reruns()).toBe(3);
+
+  const healthy = read;
+  const unavailable = { vm: { packages: [] }, kind: "unavailable" as const, error: "HTTP 500" };
+  read = async () => unavailable;
+  expect(await reruns()).toBe(3);
+  read = () => Promise.reject(new Error("Git took too long to answer."));
+  expect(await reruns()).toBe(3);
+  read = async () => ({ ...unavailable, retryAfterMs: 60_000 });
+  expect(await reruns()).toBeUndefined();
+
+  read = healthy;
+  s.access.answers.read = { state: "refused", message: "No access to acme/app" };
+  expect(await reruns()).toBeUndefined();
+  delete s.access.answers.read;
+
+  commit("version: 1\nlimits: { ci_reruns: 2 }\n");
+  read = async (mirror) => {
+    await trustedOriginMain(mirror);
+    return unavailable;
+  };
+  expect(await reruns()).toBeUndefined();
+  read = healthy;
+  expect(await reruns()).toBe(2);
   expect(existsSync(s.mirror)).toBe(false);
 });

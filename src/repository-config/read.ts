@@ -162,14 +162,17 @@ function repositoryConfigFrom(
 ): RepositoryConfig {
   if (!read.ok) {
     const answered = "kind" in read ? read.kind : undefined;
-    const kind =
-      answered ??
-      (read.message === `could not read ${REPOSITORY_CONFIG_PATH}` ? "unavailable" : undefined);
+    const unread = read.message === `could not read ${REPOSITORY_CONFIG_PATH}`;
+    const unusable = read.message.startsWith(`${REPOSITORY_CONFIG_PATH} is `);
     return {
       vm: { packages: [] },
-      ...(kind
-        ? { kind, retryAfterMs: "retryAfterMs" in read ? read.retryAfterMs : undefined }
-        : {}),
+      ...(unusable
+        ? {}
+        : {
+            kind: "unavailable",
+            retryAfterMs: "retryAfterMs" in read ? read.retryAfterMs : undefined,
+          }),
+      ...(unusable || unread || answered === "unavailable" ? {} : { mainRefused: true }),
       error:
         answered === "unavailable"
           ? read.message
