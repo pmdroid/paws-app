@@ -1,4 +1,4 @@
-import { and, count, eq, sql } from "drizzle-orm";
+import { and, asc, count, eq, inArray, isNull, or, sql } from "drizzle-orm";
 import type { PolicyOutageReason } from "../core";
 import { repositoryIdSql } from "./repository-id";
 import { type Q, type Steps, type Db } from "./db";
@@ -143,6 +143,36 @@ export function* setPolicyOutageQuestionSteps(
       .update(outage)
       .set({ questionId: question?.id ?? null, questionItemId: question?.itemId ?? null })
       .where(eq(outage.repository, repository)),
+  );
+}
+
+export function* lockPolicyOutageQuestionsSteps(
+  q: Q,
+  repository: string,
+  questionId: string | null,
+): Steps<{ id: string; body: string }[]> {
+  const { question, workItemRepository: repo } = q.t;
+  const bound = q.orm
+    .select({ id: repo.itemId })
+    .from(repo)
+    .where(eq(sql`lower(${repositoryIdSql(repo)})`, repository.toLowerCase()));
+  return yield* q.all(
+    q.orm
+      .select({ id: question.id, body: question.body })
+      .from(question)
+      .where(
+        and(
+          eq(question.kind, "policy-outage"),
+          inArray(question.status, ["open", "queued"]),
+          isNull(question.cancelledAt),
+          or(
+            inArray(question.itemId, bound),
+            questionId === null ? undefined : eq(question.id, questionId),
+          ),
+        ),
+      )
+      .orderBy(asc(question.id))
+      .for("update"),
   );
 }
 

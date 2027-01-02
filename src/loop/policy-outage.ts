@@ -1,9 +1,11 @@
 import { dashboardPath, dashboardUrl } from "../dashboard-links";
 import {
+  activeItemQuestionsSteps,
   endPolicyOutageSteps,
   getPolicyOutageSteps,
   getWorkItemSteps,
   localRepositorySteps,
+  lockPolicyOutageQuestionsSteps,
   recordPolicyOutageSteps,
   setPolicyOutageQuestionSteps,
   type Db,
@@ -18,6 +20,9 @@ import { journal } from "../journal";
 import { REPOSITORY_CONFIG_PATH } from "../repository-config";
 import { cancelQuestionSteps, getQuestionSteps } from "../questions";
 import { askSteps } from "./operations";
+
+const CLOSEOUT_POLICY_PATH = ".agents/closeout.yaml";
+const CLOSEOUT_QUESTION = "The Closeout policy on ";
 
 export type MainPolicyError = {
   message: string;
@@ -72,7 +77,7 @@ export async function holdForPolicyOutage(
     )
       return recorded;
     if (before?.questionId && recorded.questionId === null)
-      yield* cancelQuestionSteps(q, before.questionId, input.now);
+      yield* settleQuestionsSteps(q, input.repository, recorded.path, before.questionId, input.now);
     if (before === null)
       journal(
         `${policyOutageLabel(recorded.path)} on main of ${input.repository} does not load: ${policyOutageCause(recorded, input.codeHost)}`,
@@ -97,11 +102,33 @@ export async function policyLoads(
 ): Promise<PolicyOutage | null> {
   const ended = await store.transaction(function* (q) {
     const outage = yield* endPolicyOutageSteps(q, repository, path);
-    if (outage?.questionId) yield* cancelQuestionSteps(q, outage.questionId, now);
+    yield* settleQuestionsSteps(
+      q,
+      repository,
+      path ?? CLOSEOUT_POLICY_PATH,
+      outage?.questionId ?? null,
+      now,
+    );
     return outage;
   });
   if (ended) journal(`${policyOutageLabel(ended.path)} on main of ${repository} loads again`);
   return ended;
+}
+
+function asksAbout(body: string, path: string): boolean {
+  return body.startsWith(CLOSEOUT_QUESTION) === (path !== REPOSITORY_CONFIG_PATH);
+}
+
+function* settleQuestionsSteps(
+  q: Q,
+  repository: string,
+  path: string,
+  questionId: string | null,
+  now: number,
+): Steps<void> {
+  for (const question of yield* lockPolicyOutageQuestionsSteps(q, repository, questionId))
+    if (question.id === questionId || asksAbout(question.body, path))
+      yield* cancelQuestionSteps(q, question.id, now);
 }
 
 function policyOutageLabel(path: string): string {
@@ -132,7 +159,7 @@ export function policyOutageQuestion(
     ? `Commit ${outage.changedBy} last changed it on ${main}.`
     : `Paws could not tell which commit last changed it on ${main}.`;
   return [
-    `The Closeout policy on ${main} of ${name} doesn't load, so Closeout can't judge any change there. Accepted pull requests wait in the merge queue instead of going back to Closeout.`,
+    `${CLOSEOUT_QUESTION}${main} of ${name} doesn't load, so Closeout can't judge any change there. Accepted pull requests wait in the merge queue instead of going back to Closeout.`,
     `Please fix \`${outage.policyPath}\` on ${main}. ${changed} This question settles by itself once the policy on ${main} loads again, and the merge queue goes on.`,
     "Load error:",
     "```",
@@ -188,6 +215,17 @@ function* askAboutPolicySteps(
   const current = yield* getWorkItemSteps(q, item.id);
   if (!current || current.cancelRequested) return;
   if (outage.path === REPOSITORY_CONFIG_PATH && current.state !== "queued") return;
+  const body = policyOutageQuestion(outage, yield* policyPlaceSteps(q, outage.repository));
+  for (const { id, kind } of yield* activeItemQuestionsSteps(q, current.id)) {
+    if (kind !== "policy-outage") continue;
+    const open = yield* getQuestionSteps(q, id);
+    if (!open || !asksAbout(open.body, outage.path)) continue;
+    if (open.body === body) {
+      yield* setPolicyOutageQuestionSteps(q, outage.repository, { id, itemId: current.id });
+      return;
+    }
+    yield* cancelQuestionSteps(q, id, now);
+  }
   const asked = yield* askSteps(
     q,
     {
@@ -197,7 +235,7 @@ function* askAboutPolicySteps(
       workspace: true,
     },
     "policy-outage",
-    policyOutageQuestion(outage, yield* policyPlaceSteps(q, outage.repository)),
+    body,
     { reason: "policy_outage", now },
   );
   yield* setPolicyOutageQuestionSteps(q, outage.repository, {
