@@ -524,8 +524,7 @@
   }
   .kb-jump > div {
     gap: 1px;
-    overflow-x: auto;
-    scrollbar-width: none;
+    flex-wrap: wrap;
     justify-content: flex-start;
   }
   .kb-jump {
