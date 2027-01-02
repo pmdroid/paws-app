@@ -165,7 +165,7 @@ import {
 } from "./statuses";
 import type { WorkStatusParts } from "../work-status";
 import { readOverview } from "./overview";
-import { issueMatchFor, itemReviews } from "./reviews";
+import { itemReviews } from "./reviews";
 import { readRulecheckReport, withRulecheckCheck } from "./rulecheck";
 import { isRuleStep, skippedRules, withRuleDetail } from "./rules";
 import { mergedTimes, stateTotals, toStateTimes, type StateTotals } from "./state-times";
@@ -976,10 +976,8 @@ async function readItemDetail(
             options.sessionIds === undefined || visible.some((entry) => entry.id === source),
         )
       : [];
-    const issueMatch = record ? await issueMatchFor(store, record.id, env) : undefined;
     verdicts.push({
       ...verdict,
-      ...(issueMatch ? { issueMatch } : {}),
       ...(reviews.length ? { reviews } : {}),
     });
   }

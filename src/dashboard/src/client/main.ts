@@ -10,7 +10,6 @@ import { mountShell } from "./shell";
 
 import {
   SESSION_VISIBILITY_PATH,
-  ACCEPTANCE_PATH,
   FINDING_ISSUE_PATH,
   FOLLOW_UP_DISMISS_PATH,
   FOLLOW_UP_START_PATH,
@@ -1682,14 +1681,6 @@ function onClick(event: MouseEvent): void {
         itemId: button.dataset.work,
         hidden: button.dataset.hidden === "true",
       });
-    return;
-  }
-  if (action === "acceptance") {
-    const button = target.closest<HTMLButtonElement>("button[data-decision]");
-    if (button && !button.disabled) {
-      const { work, review, point, decision } = button.dataset;
-      void saveWorkChoice(button, ACCEPTANCE_PATH, { itemId: work, review, point, decision });
-    }
     return;
   }
   if (action === "evidence-upload-retry") {

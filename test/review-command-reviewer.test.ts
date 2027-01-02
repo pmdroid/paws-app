@@ -37,14 +37,12 @@ function reviewer(
   text: string,
   decisions?: readonly string[],
   requestedThrough?: string,
-  acceptance?: { hash: string; scenarios: { id: string; text: string }[] },
 ) {
   const calls: RunAgentOptions[] = [];
   const review = createReviewCommandReviewer({
     pawsRoot: "/tmp/unused",
     launch: () => ({}),
     brief: "Required output: `secret-brief`",
-    acceptance,
     ...(decisions ? { decisions } : {}),
     requestedThrough: (profile) => (profile?.agent === "codex" ? requestedThrough : "wrong"),
     profiles: async () => ({
@@ -196,61 +194,4 @@ test("reviewers include human decisions in prompts and pass the strict runner sc
   expect(acpCalls[0]!.prompt).toContain("# Decisions already made");
   expect(acpCalls[0]!.prompt).toContain("- Use existing Postgres table");
   expect(acpCalls[0]!.prompt).toContain("- Skip backfill");
-});
-
-test("the server binds answers to the frozen points and verifies scope decisions", async () => {
-  const acceptance = {
-    hash: "f".repeat(64),
-    scenarios: Array.from({ length: 22 }, (_, i) => ({
-      id: `scenario-${i + 1}`,
-      text: "An issue point " + i,
-    })),
-  };
-  const settled = "Defer the API until next week";
-  const issueMatch = {
-    hash: acceptance.hash,
-    points: acceptance.scenarios
-      .slice(0, 20)
-      .map(({ id }, i) => ({
-        id,
-        verdict: i < 2 ? "settled" : "met",
-        proof: i === 0 ? settled : i === 1 ? "Invented decision" : i === 2 ? "" : "test-retry",
-        reason: "Reviewed the API",
-      }))
-      .reverse(),
-    notAskedFor: [],
-    notChecked: 0,
-  };
-  const { review, calls } = reviewer(
-    finished,
-    JSON.stringify({ findings: [], issueMatch }),
-    [settled],
-    undefined,
-    acceptance,
-  );
-  const result = await review.review(request);
-  expect(calls[0]?.reviewCommand?.acceptance?.scenarios).toHaveLength(20);
-  expect(result.issueMatch?.notChecked).toBe(2);
-  expect(result.issueMatch?.points).toHaveLength(20);
-  expect(result.issueMatch?.points.slice(0, 4).map((p) => p.verdict)).toEqual([
-    "settled",
-    "unclear",
-    "unclear",
-    "met",
-  ]);
-  const off = await review.review({ ...request, issueMatch: "off" });
-  expect(off.issueMatch).toBeUndefined();
-  expect(calls[1]?.reviewCommand?.acceptance).toBeUndefined();
-  expect(calls[1]?.prompt).not.toContain("An issue point");
-  const stale = reviewer(
-    finished,
-    JSON.stringify({ findings: [finding], issueMatch }),
-    [],
-    undefined,
-    { ...acceptance, hash: "a".repeat(64) },
-  );
-  expect(await stale.review.review(request)).toMatchObject({
-    findings: [finding],
-    issueMatch: { notChecked: 22, points: [] },
-  });
 });

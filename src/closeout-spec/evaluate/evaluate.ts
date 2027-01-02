@@ -67,7 +67,6 @@ export type EvaluateRequest = BlockReason & {
   policyUnread?: true;
   candidatePolicyError?: string;
   published?: readonly PublishedEvidence[];
-  acceptanceJudgement?: import("../../core").AcceptanceJudgement;
   approvals?: readonly PreviewApproval[];
 };
 
@@ -644,27 +643,11 @@ function judgeReview(
   const blocking = blockingFindings(record, request);
   const preExisting = preExistingNote(record.findings.length - blocking.length);
   const finding = record.carried ? undefined : failingFinding(blocking, item.failOn);
-  const acceptance = request.acceptanceJudgement;
-  const match = record.issueMatch;
-  const missing =
-    item.issueMatch === "block" && acceptance && match?.hash === acceptance.hash
-      ? acceptance.points.flatMap((point) => {
-          const answer = match.points.find((entry) => entry.id === point.id);
-          return !point.settled && answer?.verdict === "missing"
-            ? [`Missing acceptance point ${JSON.stringify(point.text)} — ${answer.reason}`]
-            : [];
-        })
-      : [];
-  if (finding || missing.length)
+  if (finding)
     return row(
       item,
       "failed",
-      [
-        ...(finding
-          ? [`finding at ${finding.severity} meets failOn ${item.failOn}${preExisting}`]
-          : []),
-        ...missing,
-      ].join("\n"),
+      `finding at ${finding.severity} meets failOn ${item.failOn}${preExisting}`,
       attempt,
     );
   const failure = reviewIndependenceFailure(item.independence, request.candidate, record.producer);

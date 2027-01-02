@@ -625,24 +625,7 @@ const attempt = z.object({
   startedAt: text,
   policyDigest: nullable,
 });
-const point = z.object({
-  id: text,
-  text,
-  verdict: z.enum(["met", "missing", "settled", "unclear", "not_checked"]),
-  reason: text,
-  proof: optional,
-  choice: z
-    .object({ decision: z.enum(["counts_as_met", "not_needed"]), by: text, at: text })
-    .optional(),
-});
-const issueMatch = z.object({
-  itemId: text,
-  review: text,
-  points: point.array(),
-  notAskedFor: z.array(z.object({ location: text, what: text })),
-});
 const verdict = z.object({
-  issueMatch: issueMatch.optional(),
   ...closeout,
   itemId: text,
   runId: optional,

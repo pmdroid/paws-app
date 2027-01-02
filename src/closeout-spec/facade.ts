@@ -150,7 +150,6 @@ export type DecisionInput = {
   trust?: EvaluateTrust;
   env?: NodeJS.ProcessEnv;
   published?: readonly PublishedEvidence[];
-  acceptanceJudgement?: import("../core").AcceptanceJudgement;
   approvals?: readonly PreviewApproval[];
   bypassed?: readonly BypassedChecks[];
   policyCommit?: string;
@@ -175,7 +174,6 @@ export type RunRequest = {
   progress?: CloseoutProgress;
   commandRunner?: CloseoutCommandPort;
   published?: readonly PublishedEvidence[];
-  acceptanceJudgement?: import("../core").AcceptanceJudgement;
   approvals?: readonly PreviewApproval[];
   bypassed?: readonly BypassedChecks[];
   fromCi?: readonly CiSource[];
@@ -758,7 +756,6 @@ export async function reviewRequirements(
         independence: Independence;
         parallel: boolean;
         failOn: Severity;
-        issueMatch?: ResolvedReview["issueMatch"];
         paths?: string[];
         minChangedLines?: number;
         // Why: Set for an optional review. Only these profiles add it.
@@ -796,29 +793,16 @@ export async function reviewRequirements(
       : {}),
     items: loaded.policy.items
       .filter((item): item is ResolvedReview => item.kind === "review")
-      .map(
-        ({
-          id,
-          gate,
-          independence,
-          parallel,
-          failOn,
-          issueMatch,
-          paths,
-          minChangedLines,
-          optional,
-        }) => ({
-          id,
-          gate,
-          independence,
-          parallel: parallel === true,
-          failOn,
-          issueMatch,
-          ...(paths !== undefined ? { paths } : {}),
-          ...(minChangedLines !== undefined ? { minChangedLines } : {}),
-          ...(optional === true ? { profiles: profilesAdding(loaded.policy, id) } : {}),
-        }),
-      ),
+      .map(({ id, gate, independence, parallel, failOn, paths, minChangedLines, optional }) => ({
+        id,
+        gate,
+        independence,
+        parallel: parallel === true,
+        failOn,
+        ...(paths !== undefined ? { paths } : {}),
+        ...(minChangedLines !== undefined ? { minChangedLines } : {}),
+        ...(optional === true ? { profiles: profilesAdding(loaded.policy, id) } : {}),
+      })),
   };
 }
 
@@ -1852,7 +1836,6 @@ function requestOf(
     gate: Gate;
     task?: string;
     retryBaseline?: readonly string[];
-    acceptanceJudgement?: import("../core").AcceptanceJudgement;
   },
   candidate: CandidateIdentity,
   extra: Partial<EvaluateRequest> & { base?: string; head?: string },
@@ -1875,7 +1858,6 @@ function requestOf(
   if (extra.candidatePolicyError !== undefined)
     request.candidatePolicyError = extra.candidatePolicyError;
   if (extra.published !== undefined) request.published = extra.published;
-  if (input.acceptanceJudgement) request.acceptanceJudgement = input.acceptanceJudgement;
   if (extra.approvals !== undefined) request.approvals = extra.approvals;
   return request;
 }
@@ -2058,7 +2040,6 @@ function toReviewRecord(
     evaluator: { name: PAWS_CLOSEOUT_NAME, version: PAWS_CLOSEOUT_VERSION },
     producer: reviewed.producer,
     findings: reviewed.findings,
-    ...(reviewed.issueMatch ? { issueMatch: reviewed.issueMatch } : {}),
     artifacts: reviewed.artifacts,
   };
 }
