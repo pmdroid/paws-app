@@ -7,7 +7,7 @@ import type {
   StatusItem,
   StatusVerdict,
 } from "../contract";
-import { ChevronDown, ShieldCheck } from "lucide-react";
+import { ShieldCheck } from "lucide-react";
 import { issueIcon } from "./issue-icons";
 import { durationLabel, esc, utcClock } from "./format";
 import { detailGlyph } from "./issue-detail";
@@ -18,7 +18,6 @@ import {
   checkFailed,
   checkKey,
   shownAttempt,
-  sectionOpen,
   transcriptHref,
   type CloseoutView,
 } from "./closeout";
@@ -170,13 +169,9 @@ export function issueViewChecks(
       : "";
   const commit = attempt.headSha ? ` <code>${esc(attempt.headSha.slice(0, 7))}</code>` : "";
   const count = passCount(all.map(({ progress }) => progress.kind));
-  const key = `closeout:${verdict.itemId}:${attempt.number}`;
-  const expanded = sectionOpen(view, key, Boolean(view.linkedChecks || chosen));
   const state =
     !failed.length && active.some((check) => check.state === "running") ? "Running · " + count : "";
   const heading = checkHeading(
-    key,
-    expanded,
     context.decisionHref ? "Awaiting decision" : state || count,
     detailed
       ? `Attempt ${attempt.number} of ${verdict.maxAttempts}${commit ? " ·" + commit : ""}`
@@ -189,11 +184,15 @@ export function issueViewChecks(
   const body = liveOutput
     ? `<div class="issue-check-stream">${list}<div id="issue-live-output">${liveOutput}</div></div>`
     : list;
-  return `<section id="issue-closeout" class="issue-checks-group" data-closeout-item="${esc(verdict.itemId)}" aria-labelledby="issue-closeout-heading"><h2 id="issue-closeout-heading">${heading}</h2>${warning}<div id="issue-closeout-body"${!expanded ? " hidden" : ""}>${attempts}${body}${keptDecisionsList(context.decisions ?? [])}</div></section>`;
+  return `<section id="issue-closeout" class="issue-checks-group" data-closeout-item="${esc(verdict.itemId)}" aria-labelledby="issue-closeout-heading">${heading}${warning}<div id="issue-closeout-body">${attempts}${body}${keptDecisionsList(context.decisions ?? [])}</div></section>`;
 }
 
-function checkHeading(key: string, expanded: boolean, status: string, revision = ""): string {
-  return `<button id="issue-closeout-toggle" class="issue-link-button" type="button" data-action="section-toggle" data-item="${esc(key)}" data-attempt="1" data-open="${expanded}" aria-expanded="${expanded}" aria-controls="issue-closeout-body">${issueIcon(ShieldCheck)}Closeout checks${revision ? `<small class="issue-check-revision">${revision}</small>` : ""}<small data-check-count="${esc(status)}">${esc(status)}</small>${issueIcon(ChevronDown)}</button>`;
+function checkHeading(status: string, revision = ""): string {
+  return `<div class="issue-check-summary">
+    <h2 id="issue-closeout-heading">${issueIcon(ShieldCheck)}Closeout checks</h2>
+    ${revision ? `<small class="issue-check-revision">${revision}</small>` : ""}
+    <small data-check-count="${esc(status)}">${esc(status)}</small>
+  </div>`;
 }
 
 function foldOutput(
@@ -308,11 +307,9 @@ export function issueChecks(input: ChecksInput): { main: string; rail: string; a
     blocked,
     open: (key) => input.open(key, true),
   });
-  const key = `closeout-pending:${item.id}`;
-  const expanded = input.open(key, !!input.view.linkedChecks);
   const pending =
     !closeout && ["running", "verifying", "awaiting_input"].includes(item.state)
-      ? `<section id="issue-closeout" class="issue-checks-group" aria-labelledby="issue-closeout-heading"><h2 id="issue-closeout-heading">${checkHeading(key, expanded, item.state === "awaiting_input" ? "Awaiting decision" : "Pending")}</h2><div id="issue-closeout-body"${expanded ? "" : " hidden"}><p class="issue-fold-note">No Closeout checks have been reported yet.</p></div></section>`
+      ? `<section id="issue-closeout" class="issue-checks-group" aria-labelledby="issue-closeout-heading">${checkHeading(item.state === "awaiting_input" ? "Awaiting decision" : "Pending")}<div id="issue-closeout-body"><p class="issue-fold-note">No Closeout checks have been reported yet.</p></div></section>`
       : "";
   return {
     main: group(closeout || pending),

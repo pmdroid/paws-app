@@ -920,7 +920,7 @@ function paint(): void {
     missingApproval: page.missingApproval,
     error: chunkFailed ? "Could not load this page. Reload to try again" : error,
     engineUrl: currentEngine(),
-    closeout: { ...closeout, linkedChecks: selectedTab === "checks" },
+    closeout,
     issueViewMode: "detailed",
     issueTab: selectedTab,
     issueRailDefault: railDefault(),
@@ -1327,9 +1327,7 @@ function scrollToLinkedCard(): void {
   const card = document.getElementById(location.hash.slice(1));
   if (card === null) return;
   linkedCard = key;
-  card.querySelector<HTMLButtonElement>('#issue-closeout-toggle[aria-expanded="false"]')?.click();
-  const section = document.getElementById(location.hash.slice(1));
-  if (section) scrollToIssueSection(section);
+  scrollToIssueSection(card);
 }
 
 function setHtml(selector: (typeof regions)[number], html: string | ReactElement): void {

@@ -253,10 +253,6 @@ export default SCENARIOS.map((scenario): Screen => ({
     const target = page.locator(READY[scenario].target).first();
     const setup = page.locator("details.issue-setup:not([open]) > summary");
     if (await setup.isVisible()) await setup.click();
-    if (scenario === "verify") {
-      const checks = page.locator('#issue-closeout-toggle[aria-expanded="false"]');
-      if (await checks.isVisible()) await checks.click();
-    }
     await target.waitFor();
     if (scenario === "verify") await target.scrollIntoViewIfNeeded();
   },

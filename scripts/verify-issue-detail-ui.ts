@@ -324,10 +324,14 @@ try {
     await expect(page.locator("#issue-details #issue-closeout")).toHaveCount(0);
     await expect(page.locator(".issue-conversation #issue-closeout")).toHaveCount(0);
     await expect(logs.locator("#issue-closeout-body")).toBeVisible();
-    await logs.locator("#issue-closeout-toggle").click();
-    await expect(logs.locator("#issue-closeout-body")).toBeHidden();
-    await logs.locator("#issue-closeout-toggle").click();
+    await expect(logs.getByRole("heading", { name: "Closeout checks", exact: true })).toBeVisible();
+    await expect(logs.getByRole("button", { name: /Closeout checks/ })).toHaveCount(0);
+    const runningCheck = logs.locator('[data-check-progress="running"] > summary');
+    await expect(logs.locator("#issue-live-output")).toBeVisible();
+    await runningCheck.click();
+    await expect(logs.locator("#issue-live-output")).toHaveCount(0);
     await expect(logs.locator("#issue-closeout-body")).toBeVisible();
+    await runningCheck.click();
     const reader = logs.locator(".check-reader");
     await expect(reader.locator("[data-line]")).toHaveCount(150);
     await expect(logs.getByRole("progressbar")).toHaveAttribute("value", "4096");

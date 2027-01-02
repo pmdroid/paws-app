@@ -156,7 +156,7 @@
 .issue-layout .work-evidence .issue-checks h2 {
   margin: 0;
 }
-.issue-layout .work-evidence .issue-checks #issue-closeout-body:not([hidden]) {
+.issue-layout .work-evidence .issue-checks #issue-closeout-body {
   padding-bottom: 14px;
 }
 .work-stages-toggle {
