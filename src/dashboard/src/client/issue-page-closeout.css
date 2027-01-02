@@ -148,6 +148,30 @@
   min-width: 0;
   overflow-wrap: anywhere;
 }
+.issue-layout .issue-fold-label:has(.check-reused) {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 2px var(--s-2);
+  padding-block: var(--s-1);
+}
+@container (max-width: 340px) {
+  .issue-layout .issue-fold-label:has(.check-reused) {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+}
+.check-reused {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: var(--radius-s);
+  color: var(--g8);
+  background: var(--g2);
+  font-size: var(--t-meta);
+  line-height: 1.45;
+  font-weight: 500;
+}
 .issue-layout :is(.issue-fold > summary, .issue-fold-row) > small {
   margin-left: auto;
   color: var(--g7);
@@ -363,23 +387,12 @@
   right: 2px;
   color: currentColor;
 }
-.issue-check-stream .issue-fold {
-  border: 0;
-}
-.issue-check-stream .issue-fold summary {
-  min-height: 38px;
-  font-weight: 400;
-  padding-inline: var(--s-2);
+.issue-checks-group .issue-fold > summary[data-open="true"] {
+  background: var(--accent-bg);
   border-radius: var(--radius-m);
 }
-.issue-check-stream .issue-fold summary::after {
-  display: none;
-}
-.issue-check-stream .issue-fold [data-open="true"] {
-  background: var(--accent-bg);
-}
-.issue-check-stream .issue-fold-note {
-  margin: var(--s-1) var(--s-2);
+.issue-checks-group .issue-fold > summary {
+  padding-inline: var(--s-2);
 }
 @container issue-detail (max-width:850px) {
   .issue-conversation .issue-checks {

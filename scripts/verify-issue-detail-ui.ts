@@ -401,6 +401,20 @@ try {
     await expect(
       page.locator(".work-evidence > .issue-checks + .issue-setup:not([open])"),
     ).toHaveCount(1);
+    await expect(logs.getByText("Reused from agent", { exact: true })).toHaveCount(1);
+    const earlier = page.locator("#issue-agent-checks");
+    await expect(earlier.locator(".issue-fold")).toHaveCount(2);
+    await expect(earlier.locator("summary").filter({ hasText: "install" })).toHaveCount(0);
+    const agentToggle = page.locator("#issue-setup-toggle");
+    await expect(agentToggle).toContainText("2 of 2 passed");
+    await agentToggle.click();
+    const lint = earlier.locator(".issue-fold").filter({ hasText: "lint" });
+    await lint.locator("summary").click();
+    await expect(lint.locator(".check-terminal .output-command")).toHaveText("$ bun run lint");
+    await expect(lint.locator("pre")).toHaveText("No warnings");
+    await lint.locator('[data-stream="stderr"]').click();
+    await expect(lint.locator("pre")).toHaveText("Lint complete");
+    await agentToggle.click();
     const runningCheck = logs.locator('[data-check-progress="running"] > summary');
     await expect(logs.locator("#issue-live-output")).toBeVisible();
     await expect(logs.locator(".issue-live-log .output-command")).toHaveText("$ bun test");

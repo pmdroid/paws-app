@@ -590,12 +590,12 @@ function issuePage(
     const setup = issueVmSetupSection(vmSetup);
     const agentChecks = agentChecksDisclosure({
       checks: checks.agent,
-      counts: snapshot.agentChecks ?? [],
+      counts: checks.remaining,
       key: `setup:${item.id}`,
       expanded: sectionOpen(
         closeout,
         `setup:${item.id}`,
-        !checks.main || Boolean(snapshot.agentChecks?.some((check) => check.state !== "passed")),
+        !checks.main || checks.remaining.some((check) => check.state !== "passed"),
       ),
     });
     const showProgress = !splitParked;
@@ -665,7 +665,7 @@ function issuePage(
     const files = workFilesSlot(snapshot);
     const gallery = recorded ? evidenceSlot(snapshot, recorded.id) : "";
     const artifacts = `<div class="issue-artifacts">${files}${gallery}${gallery || files ? "" : '<p class="issue-meta">No artifacts yet.</p>'}</div>`;
-    const passedSetup = snapshot.agentChecks?.every((check) => check.state === "passed");
+    const passedSetup = checks.remaining.every((check) => check.state === "passed");
     const checkPanel =
       agentChecks || checks.main
         ? `<div class="work-evidence">${passedSetup ? checks.main + agentChecks : agentChecks + checks.main}</div>`

@@ -41,6 +41,8 @@ function agentChecks(last: StatusAgentCheck["state"], detail: string | null): St
   return [
     {
       id: "install",
+      command: "bun install",
+      stdout: "108 packages installed",
       state: "passed",
       startedAt: "2026-10-09T21:34:02.000Z",
       finishedAt: "2026-10-09T21:34:20.000Z",
@@ -49,6 +51,9 @@ function agentChecks(last: StatusAgentCheck["state"], detail: string | null): St
     },
     {
       id: "lint",
+      command: "bun run lint",
+      stdout: "No warnings",
+      stderr: "Lint complete",
       state: "passed",
       startedAt: "2026-10-09T21:34:20.000Z",
       finishedAt: "2026-10-09T21:34:26.000Z",
@@ -57,6 +62,7 @@ function agentChecks(last: StatusAgentCheck["state"], detail: string | null): St
     },
     {
       id: "test",
+      command: "bun test",
       state: last,
       startedAt: "2026-10-09T21:38:00.000Z",
       finishedAt: last === "running" ? null : "2026-10-09T21:38:12.000Z",
@@ -112,7 +118,20 @@ function mutate(full: FullStatus, scenario: Scenario): FixtureItem {
                 },
                 waiting,
               ]
-            : [typecheck, running, waiting],
+            : [
+                typecheck,
+                running,
+                waiting,
+                {
+                  id: "install",
+                  kind: "setup",
+                  command: "bun install",
+                  state: "passed",
+                  elapsedMs: 18_000,
+                  detail: null,
+                  reusedFromAgentAt: "2026-10-09T21:34:20.000Z",
+                },
+              ],
         attempts: undefined,
       });
       break;

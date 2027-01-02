@@ -37,6 +37,7 @@ export function streamToolbar(
   data: string,
   wrap: boolean,
   download: boolean,
+  link = true,
 ) {
   const tabs = (["stdout", "stderr"] as const)
     .map((stream) => {
@@ -51,7 +52,7 @@ export function streamToolbar(
   return `<div class="terminal-toolbar"><div role="group" aria-label="Output stream">${tabs}</div>
     <div role="group" aria-label="Log actions">
     ${tool("wrap-output", "Wrap lines", issueIcon(WrapText), ` aria-pressed="${wrap}"`)}
-    ${tool("copy-check-link", "Copy link", issueIcon(Link2))}
+    ${link ? tool("copy-check-link", "Copy link", issueIcon(Link2)) : ""}
     ${download ? tool("download-output", "Download output", issueIcon(Download)) : ""}
     </div></div>`;
 }

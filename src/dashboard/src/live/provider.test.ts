@@ -193,6 +193,7 @@ describe("live status provider", () => {
     expect(parsed.ok && parsed.response.agentChecks).toEqual([
       {
         id: "test",
+        command: "bun test",
         state: "running",
         startedAt: new Date(4000).toISOString(),
         finishedAt: null,
@@ -201,6 +202,7 @@ describe("live status provider", () => {
       },
       {
         id: "lint",
+        command: "bun test",
         state: "passed",
         startedAt: new Date(5000).toISOString(),
         finishedAt: new Date(6000).toISOString(),
@@ -209,11 +211,13 @@ describe("live status provider", () => {
       },
       {
         id: "build",
+        command: "bun test",
         state: "failed",
         startedAt: new Date(6000).toISOString(),
         finishedAt: new Date(7000).toISOString(),
         attempt: 1,
         detail: "Invalid key: [redacted]",
+        stderr: "Invalid key: [redacted]",
       },
     ]);
   });
@@ -1470,10 +1474,17 @@ describe("live status provider", () => {
       findings: null,
       ordinal,
     });
-    await upsertCloseoutStep(db, item.id, identity, step("test", "passed", 0), now);
+    await upsertCloseoutStep(
+      db,
+      item.id,
+      identity,
+      { ...step("test", "passed", 0), code: "from_turn" },
+      now,
+    );
     await upsertCloseoutStep(db, item.id, identity, step("typecheck", "skipped", 1), now);
     await finishCloseoutProgress(db, item.id, identity, "accepted", now);
     const list = await issueRecords(createLiveStatusProvider(db, { now: () => new Date(now) }));
+    expect(list.verdicts[0]?.checks[0]?.reusedFromAgentAt).toBe(new Date(now).toISOString());
     expect(list.verdicts[0]?.checks.map((check) => [check.id, check.state])).toEqual([
       ["test", "passed"],
     ]);

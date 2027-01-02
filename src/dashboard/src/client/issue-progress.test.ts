@@ -18,7 +18,7 @@ import {
   orderChecks,
   pullRequestRailSection,
 } from "./issue-progress";
-import { issueViewChecks } from "./issue-view-checks";
+import { issueChecks, issueViewChecks } from "./issue-view-checks";
 import { render } from "./render";
 
 const HEAD = "aaaaaaa1111111";
@@ -64,6 +64,47 @@ function verdict(attempts: StatusCloseoutAttempt[], fields: Partial<StatusVerdic
     ...fields,
   } satisfies StatusVerdict;
 }
+
+test("only the agent pass reused by the selected attempt is shown once", () => {
+  const finishedAt = "2026-12-20T16:59:00.000Z";
+  const reused = check("test", { reusedFromAgentAt: finishedAt });
+  const result = verdict([attempt(1, { checks: [reused] }), attempt(2)]);
+  const draw = (number: number, at = finishedAt) => {
+    const view = emptyCloseoutView();
+    view.attempt[result.itemId] = number;
+    return issueChecks({
+      snapshot: {
+        generatedAt: finishedAt,
+        ciRuns: [],
+        agentChecks: [
+          {
+            id: "test",
+            state: "passed",
+            attempt: 1,
+            detail: null,
+            command: "bun test",
+            startedAt: "2026-12-20T16:58:00.000Z",
+            finishedAt: at,
+          },
+        ],
+      },
+      item: { id: result.itemId, pr: null, branch: null, state: "verifying" },
+      verdict: result,
+      view,
+      engineUrl: null,
+      detailed: true,
+      context: { head: HEAD, evidence: [], decisionHref: "" },
+      open: () => true,
+    });
+  };
+  const first = draw(1);
+  expect(first.main.match(/Reused from agent/g)).toHaveLength(1);
+  expect(first.agent).toBe("");
+  expect(draw(1, "2026-12-20T17:05:00.000Z").agent).toContain("$ bun test");
+  const second = draw(2);
+  expect(second.main).not.toContain("Reused from agent");
+  expect(second.agent).toContain("$ bun test");
+});
 
 test("each check state reads as its own kind, and decisions keep their meaning", () => {
   const kinds = (["pending", "running", "passed", "failed", "skipped"] as const).map(

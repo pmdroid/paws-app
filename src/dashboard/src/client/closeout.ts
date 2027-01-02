@@ -20,7 +20,7 @@ import { parseEngineUrl } from "./format";
 import { detailGlyph } from "./issue-detail";
 import { liveCheckDetails } from "./closeout-activity";
 import { ansiToHtml } from "./ansi";
-import { durationLabel, esc } from "./format";
+import { durationLabel, esc, utcClock } from "./format";
 
 /* Why: What the reader changed on the Closeout checks. It lives outside the snapshot so the
  * five-second poll does not fold rows back up.
@@ -276,7 +276,6 @@ export function checkBody(
     const detail = check.detail || (check.state === "running" ? "Verification in progress." : "");
     return `${detail ? `<p class="issue-fold-note">${esc(detail)}</p>` : ""}${result ? `<pre class="whitespace-pre-wrap wrap-anywhere" aria-label="Findings and evidence">${esc(result)}</pre>` : ""}`;
   }
-  const streams = logStreams(check, log);
   const evidence =
     finished && check.evidencePath
       ? artifactLink(verdict, attempt, check, "evidence", "Evidence", engineUrl)
@@ -296,21 +295,24 @@ export function checkBody(
   const findings = findingText
     ? `<div class="stream"><span>Findings</span><pre class="out ${wrap ? "whitespace-pre-wrap break-all" : "whitespace-pre"}" tabindex="0" data-log="${logKey(verdict.itemId, attempt.number, check.id, "findings")}">${esc(findingText)}</pre></div>`
     : "";
-  const selectedStream = view.stream?.[key] ?? preferredStream(streams, check.state === "failed");
-  const inactive = selectedStream === "stdout" ? "stderr" : "stdout";
-  const inactiveKey = logKey(verdict.itemId, attempt.number, check.id, inactive);
-  const empty = !streams.stdout && !streams.stderr;
-  const logStatus =
-    log?.status === "loading"
-      ? "Loading output."
-      : check.state === "running"
-        ? "Waiting for output."
-        : "No output.";
+  const { terminal, empty, logStatus } = checkTerminal(
+    verdict.itemId,
+    attempt.number,
+    check,
+    view,
+    {
+      inline,
+      download: !fullLog,
+      link: true,
+    },
+  );
   const anchor = checkAnchor(attempt.number, check.id, verdict.itemId);
-  const detail = check.detail ? `<p class="closeout-check-reason">${esc(check.detail)}</p>` : "";
+  const detail = check.reusedFromAgentAt
+    ? `<p class="issue-fold-note">Passed at <time datetime="${esc(check.reusedFromAgentAt)}">${utcClock(check.reusedFromAgentAt)} UTC</time></p>`
+    : check.detail
+      ? `<p class="closeout-check-reason">${esc(check.detail)}</p>`
+      : "";
   const command = checkCommand(check);
-  const toolbar = streamToolbar(streams, selectedStream, data, wrap, !empty && !fullLog);
-  const terminal = `<div class="check-terminal" data-inactive-reader="${inactiveKey}:${!finished}">${toolbar}${output(verdict.itemId, attempt.number, check, streams[selectedStream], wrap, selectedStream, logStatus, inline ? command : "")}</div>`;
   const tools = fullLog || evidence ? `<div class="row">${fullLog}${evidence}</div>` : "";
   const renderedLog = inline
     ? terminal
@@ -365,6 +367,43 @@ function failedTestList(check: StatusCheck): string {
       ? `<p class="muted">Showing ${failed.shown.length} of ${failed.total} failed tests. The log has the rest.</p>`
       : "";
   return `<div class="failed-tests"><h3>Failed tests (${failed.total})</h3>${rows}${more}${stored}</div>`;
+}
+
+export function checkTerminal(
+  itemId: string,
+  attempt: number,
+  check: StatusCheck,
+  view: CloseoutView,
+  { inline, download, link }: { inline: boolean; download: boolean; link: boolean },
+) {
+  const key = checkKey(itemId, attempt, check.id);
+  const log = view.logs?.[key];
+  const streams = logStreams(check, log);
+  const wrap = view.wrap[key] ?? true;
+  const data = `data-item="${esc(itemId)}" data-attempt="${attempt}" data-check="${esc(check.id)}"`;
+  const selectedStream = view.stream?.[key] ?? preferredStream(streams, check.state === "failed");
+  const inactive = selectedStream === "stdout" ? "stderr" : "stdout";
+  const inactiveKey = logKey(itemId, attempt, check.id, inactive);
+  const empty = !streams.stdout && !streams.stderr;
+  const logStatus =
+    log?.status === "loading"
+      ? "Loading output."
+      : check.state === "running"
+        ? "Waiting for output."
+        : "No output.";
+  const toolbar = streamToolbar(streams, selectedStream, data, wrap, !empty && download, link);
+  const body = output(
+    itemId,
+    attempt,
+    check,
+    streams[selectedStream],
+    wrap,
+    selectedStream,
+    logStatus,
+    inline ? checkCommand(check) : "",
+  );
+  const terminal = `<div class="check-terminal" data-inactive-reader="${inactiveKey}:${check.state === "running"}">${toolbar}${body}</div>`;
+  return { terminal, empty, logStatus };
 }
 
 function logStreams(
