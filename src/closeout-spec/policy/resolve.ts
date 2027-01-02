@@ -88,10 +88,21 @@ export type TreePolicy = {
   unknownKeys: string[];
 };
 
+/* Why: The fault is in `.agents/closeout.yaml` or what it names, unless `config` or `probes` says that it is
+   in `.agents/paws.yaml`. `unreadable` is for the file itself, not for one that it names. */
+export type PolicyFault = {
+  ok: false;
+  message: string;
+  probes?: boolean;
+  config?: true;
+  unreadable?: boolean;
+  unread?: true;
+};
+
 export type TreeLoad =
   | { ok: true; absent: true }
   | { ok: true; absent: false; policy: TreePolicy }
-  | { ok: false; message: string; probes?: boolean };
+  | PolicyFault;
 
 export function loadMemoryPolicy(files: ReadonlyMap<string, Uint8Array>): TreeLoad {
   return loadTree(memoryTree(files));
@@ -103,15 +114,13 @@ export function loadHomePolicy(home: string): TreeLoad {
 
 export function readRepositoryChecks(
   bytes: Uint8Array | null,
-):
-  | { ok: true; probes?: RepositoryProbe[]; setup?: RepositorySetupItem[] }
-  | { ok: false; message: string } {
+): { ok: true; probes?: RepositoryProbe[]; setup?: RepositorySetupItem[] } | PolicyFault {
   if (bytes === null) return { ok: true };
   const text = decodeUtf8(bytes);
   if (text === undefined)
-    return { ok: false, message: `${REPOSITORY_CONFIG_PATH}: not UTF-8 text` };
+    return { ok: false, message: `${REPOSITORY_CONFIG_PATH}: not UTF-8 text`, config: true };
   const config = parseRepositoryConfig(text, "checks");
-  if (config.error !== undefined) return { ok: false, message: config.error };
+  if (config.error !== undefined) return { ok: false, message: config.error, config: true };
   const { probes, setup } = config;
   return { ok: true, ...(probes ? { probes } : {}), ...(setup ? { setup } : {}) };
 }
@@ -122,10 +131,10 @@ function loadTree(tree: PolicyTree): TreeLoad {
   if (entry.status === "error")
     return { ok: false, message: `${PUBLIC_POLICY_PATH}: ${entry.message}` };
   if (tree.symlink(REPOSITORY_CONFIG_PATH))
-    return { ok: false, message: `${REPOSITORY_CONFIG_PATH} is a symlink` };
+    return { ok: false, message: `${REPOSITORY_CONFIG_PATH} is a symlink`, config: true };
   const config = tree.read(REPOSITORY_CONFIG_PATH);
   if (config.status === "error")
-    return { ok: false, message: `${REPOSITORY_CONFIG_PATH}: ${config.message}` };
+    return { ok: false, message: `${REPOSITORY_CONFIG_PATH}: ${config.message}`, config: true };
   const repository = readRepositoryChecks(config.status === "file" ? config.bytes : null);
   if (!repository.ok) return repository;
   const state: WalkState = {
@@ -157,7 +166,8 @@ function loadTree(tree: PolicyTree): TreeLoad {
     state.rules.push(rule);
   }
   const setup = resolveSetup(state, repository.setup ?? []);
-  if (setup !== undefined) return { ok: false, message: `${REPOSITORY_CONFIG_PATH}: ${setup}` };
+  if (setup !== undefined)
+    return { ok: false, message: `${REPOSITORY_CONFIG_PATH}: ${setup}`, config: true };
   const reviews = state.items.filter(
     (item): item is ResolvedReview => item.kind === "review" && !("supported" in item),
   );

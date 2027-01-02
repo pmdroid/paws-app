@@ -379,6 +379,9 @@ export type PolicyLoadResult =
       main?: string;
       kind: "not_found" | "invalid" | "unavailable";
       retryAfterMs?: number;
+      // Why: The fault is in `.agents/paws.yaml`, which the policy reads too.
+      config?: true;
+      unreadable?: true;
       // Why: Nobody read the commit that the rules come from, so nothing is known about the rules.
       unread?: true;
     };

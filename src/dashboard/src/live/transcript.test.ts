@@ -127,7 +127,11 @@ test("the transcript route answers JSON entries when the page asks for them", as
   mkdirSync(join(home, "runs", run.id), { recursive: true });
   writeFileSync(
     join(home, "runs", run.id, "acp.jsonl"),
-    [message("First line\n\nwith a blank line"), message(" continues")]
+    [
+      message("First line\n\nwith a blank line"),
+      message(" continues"),
+      { event: { type: "prompt_complete", stopReason: "end_turn" } },
+    ]
       .map((x) => JSON.stringify({ t: "2026-10-19T10:00:00.000Z", ...x }) + "\n")
       .join(""),
   );
@@ -144,6 +148,13 @@ test("the transcript route answers JSON entries when the page asks for them", as
       kind: "system",
       text: "First line\n\nwith a blank line continues",
       session: 1,
+    },
+    {
+      at: "2026-10-19T10:00:00.000Z",
+      kind: "system",
+      text: "Agent turn ended: end_turn",
+      session: 1,
+      turnEnded: true,
     },
   ]);
   const plain = (await handleStatusRequest(new Request(url), options))!;

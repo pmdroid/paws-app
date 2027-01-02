@@ -74,11 +74,12 @@ test("untimed lines take the previous line's time, and a partly written last lin
   expect(lines.filter((line) => line.includes("transcript.readFile.parse"))).toEqual([]);
 });
 
-test("each start line the runner backend writes begins the next session", () => {
+test("each line that opens a session begins the next one, and the same words elsewhere don't", () => {
   const home = tempHome();
   mkdirSync(join(home, "runs", "sessions-run"), { recursive: true });
   mkdirSync(join(home, "runs", "sessions-run-classify"), { recursive: true });
   const progress = (text: string) => ({ event: { type: "progress", text } });
+  const opens = (text: string) => ({ event: { type: "progress", text, sessionStart: true } });
   writeFileSync(
     join(home, "runs", "sessions-run-classify", "acp.jsonl"),
     JSON.stringify(message("Classifying")) + "\n",
@@ -87,11 +88,12 @@ test("each start line the runner backend writes begins the next session", () => 
     join(home, "runs", "sessions-run", "acp.jsonl"),
     [
       message("Before any start"),
-      progress("Starting on runner-a.\n"),
+      opens("Starting on runner-a.\n"),
       message("First work"),
-      progress("Continuing the agent's session on runner-a.\n"),
-      message("Follow-up"),
-      progress("Starting a new session on runner-b; runner-a is unavailable.\n"),
+      opens("Continuing the agent's session on runner-a.\n"),
+      message("Follow-up\n"),
+      progress("Starting on the tests."),
+      opens("Starting a new session on runner-b; runner-a is unavailable.\n"),
       message("Fresh start"),
     ]
       .map((x) => JSON.stringify(x) + "\n")
@@ -106,21 +108,54 @@ test("each start line the runner backend writes begins the next session", () => 
     [1, "Classifying"],
     [1, "Before any start"],
     [1, "Starting on runner-a.\nFirst work"],
-    [2, "Continuing the agent's session on runner-a.\nFollow-up"],
+    [2, "Continuing the agent's session on runner-a.\nFollow-up\nStarting on the tests."],
     [3, "Starting a new session on runner-b; runner-a is unavailable.\nFresh start"],
   ]);
 });
 
-test("a transcript without start lines is one session", () => {
+test("the runner's own transcript of each turn is a session, and its end is marked", () => {
+  const turn = (text: string) => [
+    { type: "acp", event: { type: "session_started", role: "implementer", sessionId: "s" } },
+    { type: "acp", ...message(text) },
+    { type: "acp", event: { type: "prompt_complete", stopReason: "end_turn" } },
+  ];
+  const bytes = Buffer.from(
+    [...turn("First"), ...turn("Second")].map((x) => JSON.stringify(x) + "\n").join(""),
+  );
+  expect(
+    [...parseTranscript([bytes], new Date(0).toISOString(), {})].map((x) => [
+      ...[x.session, x.text, x.turnEnded],
+    ]),
+  ).toEqual([
+    [1, "First", undefined],
+    [1, "Agent turn ended: end_turn", true],
+    [2, "Second", undefined],
+    [2, "Agent turn ended: end_turn", true],
+  ]);
+});
+
+test("a transcript from before the field opens as one session, with the end of its turn", () => {
   const home = tempHome();
   mkdirSync(join(home, "runs", "old-run"), { recursive: true });
   writeFileSync(
     join(home, "runs", "old-run", "acp.jsonl"),
-    [message("One"), { event: { type: "progress", text: "Tool: ls" } }, message("Two")]
+    [
+      { event: { type: "progress", text: "Starting on runner-a.\n" } },
+      message("One"),
+      { event: { type: "prompt_complete", stopReason: "end_turn" } },
+      { event: { type: "progress", text: "Starting on runner-a.\n" } },
+      message("Two"),
+    ]
       .map((x) => JSON.stringify(x) + "\n")
       .join(""),
   );
   expect(
-    [...fullAgentTranscript(home, "old-run", new Date(0).toISOString(), {})].map((x) => x.session),
-  ).toEqual([1, 1, 1]);
+    [...fullAgentTranscript(home, "old-run", new Date(0).toISOString(), {})].map((x) => [
+      ...[x.session, x.text, x.turnEnded],
+    ]),
+  ).toEqual([
+    [1, "Starting on runner-a.\nOne", undefined],
+    [1, "Agent turn ended: end_turn", true],
+    [1, "Starting on runner-a.\nTwo", undefined],
+  ]);
 });

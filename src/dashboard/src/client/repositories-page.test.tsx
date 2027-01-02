@@ -1,9 +1,10 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { Window } from "happy-dom";
 import { waitFor } from "../../../../test/wait-for";
-import type { RepositoryChecksView } from "../repository-checks";
+import type { RepositoryChecksView, RepositoryProblem } from "../repository-checks";
 import { unmountReactRoots } from "./react-roots";
-import { RepositoriesPage } from "./repositories-page";
+import type { ViewStatus } from "./issue-tracker";
+import { ProjectRepositories, RepositoriesPage } from "./repositories-page";
 import { ProjectsPage } from "./projects-page";
 import { settleReactWork } from "./settle-react";
 import { renderMarkup } from "./theme";
@@ -130,6 +131,76 @@ test("shows an invalid policy's message, and says when there is no policy", asyn
   expect(root.querySelector("form")).toBeNull();
   open("acme/api", { repository: "acme/api", checks: [], policyDigest: null });
   await shows("This repository has no checks.");
+});
+
+const PAWS = ".agents/paws.yaml";
+const CLOSEOUT = ".agents/closeout.yaml";
+
+/* Why: Each error names the other file or another kind, so a page that reads it marks the wrong one. */
+test.each<[RepositoryProblem, string, { flag: string; why: string; review: string }]>([
+  [
+    { file: PAWS, kind: "missing" },
+    "closeout.yaml has no ci_fix_attempts",
+    { flag: "Missing policy", why: "Review policy", review: "paws.yaml" },
+  ],
+  [
+    { file: PAWS, kind: "invalid" },
+    "Use run_in in .agents/closeout.yaml, which is missing",
+    { flag: "Invalid policy", why: "Review policy", review: "paws.yaml" },
+  ],
+  [
+    { file: PAWS, kind: "invalid", setting: "ci_fix_attempts" },
+    "the value is missing",
+    { flag: "Invalid policy", why: "Invalid CI fix limit", review: "paws.yaml" },
+  ],
+  [
+    { file: CLOSEOUT, kind: "invalid" },
+    ".agents/paws.yaml is missing ci_fix_attempts",
+    { flag: "Invalid policy", why: "Review policy", review: "closeout.yaml" },
+  ],
+  [
+    { file: CLOSEOUT, kind: "unreadable" },
+    "paws.yaml is missing",
+    { flag: "Invalid policy", why: "Review policy", review: "closeout.yaml" },
+  ],
+  [
+    { file: PAWS, kind: "install" },
+    "closeout.yaml is missing",
+    { flag: "Invalid policy", why: "Review policy", review: "paws.yaml" },
+  ],
+])("%j is shown from its fields", async (problem, error, { flag, why, review }) => {
+  const digest = problem.file === CLOSEOUT ? null : VIEW.policyDigest;
+  const broken = { ...VIEW, checks: [], policyDigest: digest, error, problem };
+  answer = (path) =>
+    Response.json(path === "/api/repositories" ? { repositories: ["acme/web"] } : broken);
+  let status: ViewStatus | null = null;
+  const draw = (page: Parameters<typeof renderMarkup>[1]) =>
+    renderMarkup(root, page, { preserveEdits: false });
+  const summary = (next: ViewStatus | null) => void (status = next);
+
+  draw(<RepositoriesPage key="list" repository={null} summary={summary} />);
+  await shows(flag);
+  await waitFor(() => status?.detail !== undefined, { what: "the summary" });
+  expect(root.querySelector(".repo-count")?.textContent).toBe(why);
+  expect(status).toMatchObject({ label: "1 invalid policy", detail: `Review ${review}` });
+
+  draw(<ProjectRepositories key="project" repositories={["acme/web"]} />);
+  await shows(`Work paused · ${why}`);
+  expect(root.querySelector(".repo-flag")?.textContent).toBe(flag);
+
+  draw(<RepositoriesPage key="one" repository="acme/web" summary={summary} />);
+  await shows("Policy needs attention");
+  expect(text()).toContain(error);
+  await waitFor(() => status?.label === "Invalid policy", { what: "the summary" });
+  expect(status).toMatchObject({ label: "Invalid policy", detail: `Review ${review}` });
+  const files = [...root.querySelectorAll("aside div.file-link")].map((row) => [
+    row.firstChild?.textContent,
+    row.querySelector(".repo-flag")?.textContent,
+  ]);
+  expect(files).toEqual([
+    ["paws.yaml", problem.file === PAWS ? "Invalid policy" : "Ready"],
+    ["closeout.yaml", problem.file === CLOSEOUT ? "Invalid policy" : "Ready"],
+  ]);
 });
 
 test("marks a check whose plugin is missing", async () => {

@@ -8,6 +8,7 @@ type TranscriptEntry = {
   text: string;
   session: number;
   kind: "system" | "tool" | "elicitation" | "err";
+  turnEnded?: true;
 };
 
 export function* fullAgentTranscript(
@@ -18,8 +19,6 @@ export function* fullAgentTranscript(
   const sessions = { started: 0 };
   for (const bytes of sources) if (bytes) yield* parseTranscript(bytes, fallbackAt, env, sessions);
 }
-
-const SESSION_STARTS = ["Starting on ", "Starting a new session", "Continuing the agent's session"];
 
 export function readLocalAgentTranscript(home: string | undefined, runId: string) {
   if (!home || !/^[A-Za-z0-9_-]+$/.test(runId)) return;
@@ -89,14 +88,15 @@ function* parseTranscript(
         let kind: TranscriptEntry["kind"] = "system";
         let text = "";
         let chunk = false;
+        /* Why: Paws opens a session with its own line. Once the turn is over, the runner's transcript takes
+           the place of that line, and there the agent's own start opens the session. */
+        if (event?.sessionStart === true || event?.type === "session_started") {
+          sessions.started += 1;
+          message = false;
+        }
         if (event?.type === "progress") {
           text = event.text;
-          if (typeof text === "string" && text.startsWith("Tool: ")) kind = "tool";
-          else chunk = true;
-          if (typeof text === "string" && SESSION_STARTS.some((start) => text.startsWith(start))) {
-            sessions.started += 1;
-            message = false;
-          }
+          chunk = true;
         } else if (event?.type === "session_update") {
           if (answer !== undefined) {
             text = answer;
@@ -153,7 +153,10 @@ function* parseTranscript(
         if (chunk && message && pending) pending.text += entryText;
         else {
           if (pending) yield { ...pending, text: redactTranscriptText(pending.text, env) };
-          pending = { at, kind, text: entryText, session: session() };
+          pending = {
+            ...{ at, kind, text: entryText, session: session() },
+            ...(event.type === "prompt_complete" ? { turnEnded: true } : {}),
+          };
         }
         message = chunk;
       } catch {

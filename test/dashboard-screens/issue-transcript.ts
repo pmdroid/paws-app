@@ -154,7 +154,7 @@ const SCENARIOS: [string, Change][] = [
 ];
 
 const TRANSCRIPT: TranscriptEntry[] = [
-  { at: at("21:20"), kind: "system", text: "Agent turn ended.", session: 1 },
+  { at: at("21:20"), kind: "system", text: "Agent turn ended.", session: 1, turnEnded: true },
   ...ACTIVITY.map((entry) => ({
     ...entry,
     kind: entry.kind === "thought" ? ("system" as const) : entry.kind,

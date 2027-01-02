@@ -81,6 +81,7 @@ test.each([
   ["kind", { kind: "err" as const }],
   ["time", { at: "2026-12-31T20:09:00.000Z" }],
   ["session", { session: 2 }],
+  ["end of a turn", { turnEnded: true as const }],
 ])("a changed %s in an earlier row repaints, unchanged rows do not", async (name, change) => {
   const rows = [row(0, "git status"), row(1, "bun test")];
   const run = `changed-${name}`;

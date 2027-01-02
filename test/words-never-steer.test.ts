@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { rmSync } from "node:fs";
+import type { AcpEvent } from "../src/acp";
 import { eq, isNotNull, ne } from "drizzle-orm";
 import { FakeClock, JOB_KIND, WAIT_REASONS } from "../src/core";
 import {
@@ -21,6 +22,13 @@ import type { CommandExec, EvidenceRecord, ResolvedPolicyPresent } from "../src/
 import { evaluate, PAWS_CLOSEOUT_NAME, PAWS_CLOSEOUT_VERSION } from "../src/closeout-spec/evaluate";
 import { openAfter } from "../src/closeout-spec/policy/after";
 import { mergeWaitActions, pluginSettings } from "../src/loop";
+import type { RepositoryChecksView } from "../src/dashboard";
+import { transcriptPreview } from "../src/dashboard/src/client/issue-transcript";
+import {
+  policyFiles,
+  policyFlag,
+  policyReason,
+} from "../src/dashboard/src/client/repository-policy";
 import { finishOpenedSessions } from "../src/loop/session-done";
 import { parkMerge } from "../src/merge";
 import type { PullCi } from "../src/merge/readiness";
@@ -28,6 +36,7 @@ import type { MergeStep } from "../src/merge/step";
 import { definePlugin, type CodeHost } from "../src/plugins";
 import { findOpenQuestion } from "../src/questions";
 import { handlePluginSettings } from "../src/settings";
+import { fullAgentTranscript } from "../src/runner-transcripts";
 import { ownParts } from "../src/workflows/own-steps";
 import { fakeVmProvider } from "./fake-vm-provider";
 import { BEFORE_MERGE, withFlow } from "./flow-run";
@@ -43,6 +52,7 @@ import {
 import { tempStore } from "./pglite";
 import { seed } from "./pglite-fixtures";
 import { workspaceWithRunners } from "./runner-slot-fixture";
+import { closeRepositoryChecks, CONFIG, FILES, opened } from "./repository-checks-fixture";
 import { startTestWork, testIssue } from "./start-work";
 import { saveTrackerValues, withTrackers } from "./tracker-settings";
 import {
@@ -540,3 +550,83 @@ test("settings that someone else changed are refused, and wrong ones too, with o
   };
   expect(await sameDecisions(story)).toEqual([200, 409, 200, 400]);
 }, 60_000);
+
+const REPOSITORY_FAULTS: [string, Record<string, string>, string | null][] = [
+  ["a setting of the other file", FILES, "version: 1\ncommands: { setup: 1 }\n"],
+  ["a limit", FILES, "version: 1\nmerge: { ci_fix_attempts: 0 }\n"],
+  ["the other file", { ".agents/closeout.yaml": "items: nope\n" }, CONFIG],
+  ["no file", FILES, null],
+];
+
+test("with other words, the same file is marked", async () => {
+  const found = new Map<string, RepositoryChecksView>();
+  try {
+    for (const [name, files, config] of REPOSITORY_FAULTS)
+      found.set(name, await (await opened(files, config)).view("?policy=1"));
+  } finally {
+    await closeRepositoryChecks();
+  }
+  const story = async (words: Words) =>
+    [...found].map(([name, { error, ...rest }]) => {
+      const view = { ...rest, error: words.changed ? OTHER : error };
+      const marked = policyFiles(view).filter(({ bad }) => bad);
+      return [name, policyFlag(view), policyReason(view), marked.map(({ file }) => file)];
+    });
+  expect(await sameDecisions(story)).toEqual([
+    ["a setting of the other file", "Invalid policy", "Review policy", [".agents/paws.yaml"]],
+    ["a limit", "Invalid policy", "Invalid CI fix limit", [".agents/paws.yaml"]],
+    ["the other file", "Invalid policy", "Review policy", [".agents/closeout.yaml"]],
+    ["no file", "Missing policy", "Review policy", [".agents/paws.yaml"]],
+  ]);
+});
+
+test("with other words, the transcript has the same turns and sessions", async () => {
+  const story = async (words: Words) => {
+    const say = (text: string) => (words.changed ? OTHER : text);
+    const shown = (...events: AcpEvent[]) => {
+      const written = events.map((event) => JSON.stringify({ event })).join("\n");
+      const at = new Date(MINUTE).toISOString();
+      const transcript = [...fullAgentTranscript([Buffer.from(written)], at, {})];
+      const filed = transcriptPreview({
+        ...{ run: undefined, disconnected: false, transcriptHref: null, transcript },
+        ...{ open: () => false, plain: (text) => text, filters: ["events"] },
+      });
+      return {
+        entries: transcript.map(({ session, turnEnded }) => [session, turnEnded ?? false]),
+        events: filed.split("<article").length - 1,
+      };
+    };
+    const ended = { type: "prompt_complete", stopReason: say("end_turn") } as const;
+    const session = { type: "session_started", role: "implementer", cwd: "/" } as const;
+    return [
+      shown(
+        { type: "progress", text: say("Starting on A in a workspace.\n"), sessionStart: true },
+        ended,
+        { type: "progress", text: say("Starting a new session on B.\n"), sessionStart: true },
+        { type: "error", message: say("Agent turn ended: refusal") },
+        { type: "progress", text: say("Starting on the tests.\n") },
+      ),
+      shown(
+        { ...session, sessionId: "1" },
+        ended,
+        { ...session, sessionId: "2" },
+        { type: "progress", text: say("Agent turn ended: I think") },
+        ended,
+      ),
+    ];
+  };
+  expect(await sameDecisions(story)).toEqual([
+    {
+      entries: [[1, false], [1, true], ...[1, 2, 3].map(() => [2, false])],
+      events: 1,
+    },
+    {
+      entries: [
+        [1, true],
+        [2, false],
+        [2, true],
+      ],
+      events: 2,
+    },
+  ]);
+});

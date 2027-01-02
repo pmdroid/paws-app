@@ -28,6 +28,7 @@ import { createRunnerControl } from "../src/runner-control";
 import { createRunnerHealth } from "../src/runner-health";
 import { checkRunnerCommand, type RunnerCommand, type RunnerEvent } from "../src/runner-protocol";
 import { createRunnerResults } from "../src/runner-results";
+import { fullAgentTranscript, readLocalAgentTranscript } from "../src/runner-transcripts";
 import { createRemoteAgentRunner } from "../src/runner-backend";
 import { currentPhasesForItemsSteps } from "../src/item-phase";
 import { createRunnerWork } from "../src/runner-work";
@@ -420,7 +421,7 @@ const FALLBACK =
 
 test("a move with an eligible snapshot sends restoreSession and posts the restored notice once", async () => {
   let read: Buffer | undefined;
-  const { onB, sealed, notices } = await context.move({
+  const { record, onB, sealed, notices } = await context.move({
     async dispatched(command, runnerId) {
       const grant = await context.work.issueGrant({
         runnerId,
@@ -463,7 +464,19 @@ test("a move with an eligible snapshot sends restoreSession and posts the restor
   expect(notices).toEqual([
     `Moved this run to B because A is offline. Continuing the agent's session from turn ${sealed!.generation}.\n`,
   ]);
+  expect(sessionsOf(record.runId)).toEqual([
+    [1, "Starting on A in"],
+    [1, "Agent turn ended: end_turn"],
+    [2, "Moved this run to"],
+    [2, "Agent turn ended: end_turn"],
+  ]);
 });
+
+/* Why: The file that the backend wrote, as the transcript page reads it. */
+const sessionsOf = (runId: string) =>
+  [...fullAgentTranscript([readLocalAgentTranscript(context.root, runId)], "", {})].map(
+    ({ session, text }) => [session, text.split(" ", 4).join(" ")],
+  );
 
 const INELIGIBLE: [string, string, Parameters<Setup["move"]>[0]][] = [
   ["no saved session", "no saved session", { snapshot: false }],

@@ -17,6 +17,7 @@ import {
   loadMemoryPolicy,
   PUBLIC_POLICY_PATH,
   readRepositoryChecks,
+  type PolicyFault,
   type TreePolicy,
   unknownKeysWarning,
 } from "./resolve";
@@ -42,7 +43,7 @@ export async function loadPolicy(input: LoadPolicyInput): Promise<PolicyLoadOutc
       staged.unread && !staged.kind ? undefined : confirmed.commit,
     );
   const loaded = loadMemoryPolicy(staged.files);
-  if (!loaded.ok) return blocked("repo", loaded.message, {}, confirmed.commit);
+  if (!loaded.ok) return blocked("repo", loaded.message, loaded, confirmed.commit);
   if (loaded.absent) return { ok: true, policy: ABSENT_POLICY, warnings: [] };
   return {
     ok: true,
@@ -264,7 +265,7 @@ const UNREAD_POLICY = {
 function blocked(
   source: "repo",
   message: string,
-  error: PolicyReadError = {},
+  error: PolicyReadError & Partial<PolicyFault>,
   main?: string,
 ): Extract<PolicyLoadOutcome, { ok: false }> {
   return {
@@ -274,6 +275,8 @@ function blocked(
     kind: error.kind ?? "invalid",
     retryAfterMs: error.retryAfterMs,
     main,
+    ...(error.config || error.probes ? { config: true } : {}),
+    ...(error.unreadable ? { unreadable: true } : {}),
   };
 }
 
@@ -285,10 +288,7 @@ async function materialize(
   git: GitReader,
   repo: string,
   commit: string,
-): Promise<
-  | { ok: true; files: Map<string, Uint8Array> }
-  | { ok: false; message: string; probes?: boolean; unread?: true }
-> {
+): Promise<{ ok: true; files: Map<string, Uint8Array> } | PolicyFault> {
   const files = new Map<string, Uint8Array>();
   const pending = [PUBLIC_POLICY_PATH];
   const seen = new Set<string>();
@@ -310,6 +310,7 @@ async function materialize(
         ok: false,
         message: `policy path is not a file: ${relative}`,
         probes: probes.has(relative),
+        unreadable: relative === PUBLIC_POLICY_PATH,
       };
     const read = await git.readBlob(repo, blob.object);
     if (!read.ok) return { ...UNREAD_POLICY };
@@ -324,7 +325,7 @@ async function materialize(
           ? await loadFileAt({ repo, git }, commit, REPOSITORY_CONFIG_PATH)
           : { ok: true as const, bytes: null };
       // Why: `unread` is about the policy file, and this is another one.
-      if (!config.ok) return { ok: false, message: config.message };
+      if (!config.ok) return { ok: false, message: config.message, config: true, unreadable: true };
       const repository = readRepositoryChecks(config.bytes);
       if (!repository.ok) return repository;
       if (config.bytes !== null && (repository.probes ?? repository.setup) !== undefined)
