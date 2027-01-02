@@ -41,8 +41,15 @@ test("backslashes before an escape go with the key, however many and however wri
         expect(filtered([`a${text}b`]) === `a${MARK}b`).toBe(true);
     }
   expect(filtered(["\\u005cu005cu005c/b+c_9xx"], "/b+c_9xx")).toBe(MARK);
-  // Why: The first letter of the key looks like the end of an escape here.
-  expect(filtered(['"\\nabcdefg"'], "nabcdefg")).toBe(`"${MARK}"`);
+  // Why: These keys can start inside of an escape, which may not stay there cut in two.
+  const tokens = "\\\\ \\u005c \\u1234 \\n c abcdef u005c".split(" ");
+  for (const key of ["nabcdefg", "1234abcdef", "34abcdef", "u005cu005c", "cccccccc"])
+    for (let round = 0; round < 1_000; round++) {
+      const pieces = [...tokens, key, unicode(key)];
+      const levels = random(4);
+      const json = filtered(nested(`["${some(pieces, 8).join("")}"]`, levels), key);
+      expect(String(innermost(json, levels))).not.toContain(key);
+    }
 });
 
 test("text that is not the key comes back unchanged, and goes on at once", () => {
@@ -62,15 +69,15 @@ test("text that is not the key comes back unchanged, and goes on at once", () =>
       expect(filtered(text, key)).toBe(filtered([text], key));
     }
   // Why: Work that grows with the square of the length would not end within the test's time.
-  for (const slash of ["\\", "\\u005c", "sk\\"]) {
-    const run = slash.repeat(500_000);
-    expect(filtered([run]) === run).toBe(true);
-  }
-  expect(() => filtered(["\\\\u005c".repeat(40_000)])).toThrow("can't check this answer");
+  const mixed = "\\u005c\\u005C\\".repeat(30_000);
+  const runs = ["\\", "\\u005c", "sk\\"].map((slash) => slash.repeat(100_000));
+  for (const run of [...runs, mixed, `sk${mixed}`]) expect(filtered([run]) === run).toBe(true);
+  expect(filtered([`${mixed}u0073k${mixed}${unicode(KEY.slice(2)).slice(1)}`])).toBe(MARK);
 });
 
 test("only a key that the filter can find is taken, and the error doesn't repeat it", () => {
-  for (const key of ["short-7", "a space-1", 'quote"12', "back\\slash", "ümlaut-1", "line-12\n"]) {
+  const keys = 'short-7|a space-1|quote"12|back\\slash|ümlaut-1|line-12\n|12345678|:-1.5e+10';
+  for (const key of keys.split("|")) {
     expect(() => withoutKey(key)).toThrow("Paws can't use this API key");
     expect(() => withoutKey(key)).not.toThrow(key);
   }
@@ -99,4 +106,6 @@ test("a maker gets the agent's headers without sign-ins, and another provider on
   const sent = (maker: boolean) => Object.fromEntries(requestHeaders(from, { maker, keyHeaders }));
   expect(sent(false)).toEqual({ ...few, ...set });
   expect(sent(true)).toEqual({ ...few, ...set, "x-app": "cli" });
+  from.set("connection", "Accept");
+  for (const maker of [true, false]) expect(sent(maker)).not.toHaveProperty("accept");
 });

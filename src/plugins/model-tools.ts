@@ -3,9 +3,7 @@ const objectsIn = (value: unknown) =>
     (entry): entry is Record<string, unknown> => typeof entry === "object" && entry !== null,
   );
 
-/* Security: Every tool type that a request offers. A tool can be a group with its own `tools`,
- * and an item of a Responses `input` can add more of them. No recursion, so nesting overflows no stack.
- */
+/* Security: Also of tools in a group and in an item of a Responses `input`. No recursion, so no stack overflows. */
 export function offeredToolTypes(body: Readonly<Record<string, unknown>>): ReadonlySet<string> {
   const types = new Set<string>();
   const open = [body, ...objectsIn(body.input)];

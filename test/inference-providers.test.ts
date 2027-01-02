@@ -340,7 +340,7 @@ test("each provider puts the key in its own header, and only OpenRouter refuses 
   const own = { tools: [{ type: "openrouter:web_search", name: KEY }] };
   const fields = ["models", "fallbacks", "route", "preset", "plugins", "provider"];
   for (const body of [
-    ...fields.map((name) => ({ [name]: [KEY] })),
+    ...fields.flatMap((name) => [{ [name]: [KEY] }, { [name]: null }]),
     ...[own, { tools: [{ type: "namespace", ...own }] }, { input: [own] }],
   ]) {
     expect(openrouter().refused!("openai-responses", body)).toMatch(/^Paws doesn't (?!.*private)/);

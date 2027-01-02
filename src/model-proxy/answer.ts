@@ -1,59 +1,59 @@
 const REMOVED = "[removed by Paws]";
 const SLASH = "\\";
-const MAX_SPELLINGS = 65_536;
+const ESCAPED_SLASHES = ["u005c", "u005C", "\\u005c", "\\u005C"];
+const LETTERS = 0x110000;
+const ONCE = 2 ** 21;
 
-/* Why: Text that may be part of the key, as repeated pieces. A run of backslashes is one piece with a count,
- * also when each is written `\u005c`. `start` and `end` count from the start of the answer.
+/* Why: Text that may be part of the key. A piece says how often a letter or an escaped backslash comes in a row.
+ * Only a run that keeps changing how it writes its backslashes takes more, a number for each change, because
+ * it has to come back as it was when no key follows.
  */
 class HeldText {
-  private pieces: { text: string; times: number }[] = [];
+  private pieces: number[] = [];
+  // Invariant: Both start again after each key.
   start = 0;
   end = 0;
 
   add(text: string) {
     this.end += text.length;
-    const last = this.pieces.at(-1);
-    if (last?.text === text) last.times++;
-    else this.pieces.push({ text, times: 1 });
-    // Security: Only a run that keeps changing how it writes its backslashes ends here. The key could follow.
-    if (this.pieces.length > MAX_SPELLINGS) throw new Error("Paws can't check this answer.");
+    const id = text.length < 5 ? text.codePointAt(0)! : LETTERS + ESCAPED_SLASHES.indexOf(text);
+    const last = this.pieces.length - 1;
+    if (last >= 0 && this.pieces[last]! % ONCE === id) this.pieces[last]! += ONCE;
+    else this.pieces.push(ONCE + id);
   }
 
   // Invariant: The text ends with `u005c` in any case, after a backslash, and all of it is held.
-  joinEscapedSlash() {
-    let text = `u005${this.pieces.at(-1)!.text}`;
+  joinEscapedSlash(last: string) {
+    let text = `u005${last}`;
     this.pieces.length -= 4;
-    const before = this.pieces.at(-1)!;
-    if (before.text === SLASH) {
-      if (--before.times === 0) this.pieces.pop();
+    const before = this.pieces.length - 1;
+    if (this.pieces[before]! % ONCE === SLASH.charCodeAt(0)) {
+      if ((this.pieces[before]! -= ONCE) < ONCE) this.pieces.pop();
       text = SLASH + text;
     }
     this.end -= text.length;
     this.add(text);
   }
 
+  // Invariant: The position is never inside of an escaped backslash, because no reading starts there.
   takeUntil(position: number) {
     let out = "";
     let used = 0;
     while (this.start < position) {
-      const { text, times } = this.pieces[used]!;
-      const taken = Math.min(position - this.start, text.length * times);
-      const whole = Math.floor(taken / text.length);
-      const cut = taken % text.length;
-      out += text.repeat(whole) + text.slice(0, cut);
-      this.start += taken;
-      if (whole === times) used++;
-      else this.pieces[used] = { text, times: times - whole - (cut ? 1 : 0) };
-      if (cut) this.pieces.splice(used, 0, { text: text.slice(cut), times: 1 });
+      const piece = this.pieces[used]!;
+      const id = piece % ONCE;
+      const text = ESCAPED_SLASHES[id - LETTERS] ?? String.fromCodePoint(id);
+      const times = Math.min(Math.floor(piece / ONCE), (position - this.start) / text.length);
+      out += text.repeat(times);
+      this.start += times * text.length;
+      if ((this.pieces[used] = piece - times * ONCE) < ONCE) used++;
     }
     if (used) this.pieces.splice(0, used);
     return out;
   }
 }
 
-/* Why: One way to read the held text as a part of the key. `tail` is what came of an escape: "" between two
- * characters, a backslash in a run of them, or "u" and its digits.
- */
+/* Why: `tail` is what came of an escape: "" between two characters, a backslash in a run, or "u" and its digits. */
 type Reading = Readonly<{ start: number; matched: number; tail: string }>;
 
 /* Security: Finds the key as it is and with JSON escapes, in JSON inside of JSON at any depth. It doesn't find
@@ -61,10 +61,13 @@ type Reading = Readonly<{ start: number; matched: number; tail: string }>;
  * and digits of an escape escaped once more. Takes and returns text with one character per byte.
  */
 export function createKeyFilter(key: string) {
-  if (!/^[A-Za-z0-9._~+/=:-]{8,}$/.test(key))
-    throw new Error("Paws can't use this API key: it is too short or has an unusual character.");
+  // Why: A number in JSON could hold a key that reads as one, and the text put for it would not be valid there.
+  const number = /^:?-?\d*\.?\d*(?:[eE][+-]?\d*)?$/;
+  if (!/^[A-Za-z0-9._~+/=:-]{8,}$/.test(key) || number.test(key))
+    throw new Error("Paws can't use this API key: it is short, a number or has an unusual letter.");
   const escapes = [...key].map((letter) => `u00${letter.charCodeAt(0).toString(16)}`);
-  const held = new HeldText();
+  const starts = SLASH + key[0];
+  let held = new HeldText();
   let readings: Reading[] = [];
 
   const step = (reading: Reading, character: string): Reading | null => {
@@ -75,23 +78,25 @@ export function createKeyFilter(key: string) {
       if (character === "u") return { ...reading, tail: "u" };
       return character === "/" && key[matched] === "/" ? next : null;
     }
-    if (!tail) {
-      if (character === key[matched]) return next;
-      return character === SLASH ? { ...reading, tail: SLASH } : null;
-    }
+    if (!tail && character === key[matched]) return next;
+    if (!tail) return character === SLASH ? { ...reading, tail: SLASH } : null;
     const digits = tail + character.toLowerCase();
     if (digits === escapes[matched]) return next;
     if (digits === "u005c") return { ...reading, tail: SLASH };
-    const known = [escapes[matched]!, "u005c"].some((escape) => escape.startsWith(digits));
+    // Why: The key can start inside of any escape, which then goes with it as a whole.
+    const known = matched
+      ? [escapes[matched]!, "u005c"].some((escape) => escape.startsWith(digits))
+      : /^u[0-9a-f]{0,3}$/.test(digits);
     return known ? { ...reading, tail: digits } : null;
   };
 
   const read = (character: string) => {
     const following: Reading[] = [];
     // Invariant: In the order of their start, so of two equal readings the longer text stays.
+    const kept = new Set<string>();
     const keep = (next: Reading | null) => {
-      const same = ({ matched, tail }: Reading) => matched === next?.matched && tail === next.tail;
-      if (next && !following.some(same)) following.push(next);
+      if (!next || kept.size === kept.add(next.matched + next.tail).size) return;
+      following.push(next);
     };
     let joined = false;
     const position = held.end;
@@ -100,17 +105,17 @@ export function createKeyFilter(key: string) {
       const next = step(reading, character);
       joined ||= next?.tail === SLASH && reading.tail.startsWith("u");
       keep(next);
-      // Why: The backslashes before the key go with it, or the one left over would escape the "[".
-      if (reading.matched === 0 && reading.tail === SLASH && character === key[0])
+      // Why: What an escape has before the key goes with it, or the backslash left over would escape the "[".
+      if (reading.matched === 0 && character === key[0])
         keep({ start: reading.start, matched: 1, tail: "" });
     }
     if (character === SLASH) keep({ start: position, matched: 0, tail: SLASH });
     if (character === key[0]) keep({ start: position, matched: 1, tail: "" });
-    if (joined) held.joinEscapedSlash();
+    if (joined) held.joinEscapedSlash(character);
     const found = following.find(({ matched }) => matched === key.length);
     readings = found ? [] : following;
     const out = held.takeUntil(found?.start ?? readings[0]?.start ?? held.end);
-    if (found) held.takeUntil(held.end);
+    if (found) held = new HeldText();
     return found ? out + REMOVED : out;
   };
 
@@ -118,11 +123,8 @@ export function createKeyFilter(key: string) {
     push(text: string) {
       let out = "";
       for (const character of text)
-        if (readings.length || character === SLASH || character === key[0]) out += read(character);
-        else {
-          held.start = ++held.end;
-          out += character;
-        }
+        // Invariant: Nothing is held without a reading.
+        out += readings.length || starts.includes(character) ? read(character) : character;
       return out;
     },
     end() {
@@ -184,12 +186,10 @@ export function requestHeaders(
   const ofConnection = (from.get("connection") ?? "").toLowerCase().split(/\s*,\s*/);
   const headers = new Headers();
   for (const [name, value] of from) {
-    const maker = !NEVER_SENT.test(name) && !ofConnection.includes(name);
-    if (to.maker ? maker : OTHER_PROVIDER_HEADERS.includes(name)) headers.set(name, value);
+    const passes = to.maker ? !NEVER_SENT.test(name) : OTHER_PROVIDER_HEADERS.includes(name);
+    if (passes && !ofConnection.includes(name)) headers.set(name, value);
   }
-  /* Security: The body was checked as JSON in UTF-8, and another charset could give it another meaning.
-   * In a compressed answer, the filter can't find the key.
-   */
+  // Security: The body was checked as JSON in UTF-8, and the filter can't find the key in a compressed answer.
   const fixed = { "content-type": "application/json", "accept-encoding": "identity" };
   for (const [name, value] of Object.entries({ ...fixed, ...to.keyHeaders }))
     headers.set(name, value);

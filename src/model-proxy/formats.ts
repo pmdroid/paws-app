@@ -20,13 +20,10 @@ export function protocolOfCall(path: string, query: URLSearchParams): InferenceP
   return [...query.keys()].every((name) => known.includes(name)) ? protocol : null;
 }
 
-// Why: A service reads null as a field that isn't there.
-const unset = z.null().optional();
+const unset = z.never().optional();
 const modelName = z.string().min(1);
 
-/* Security: These fields reach what the key's owner stored at the service, or other servers and models.
- * Responses are stored unless `store` is false.
- */
+/* Security: These fields reach what the key's owner stored, or other servers and models. `store` is on by default. */
 const REQUESTS = {
   "anthropic-messages": z
     .looseObject({
@@ -101,22 +98,16 @@ function checkBody({ protocol, body, model, provider }: ModelRequest, take: Take
 const [QUOTE, COMMA, BACKSLASH] = [0x22, 0x2c, 0x5c];
 const [OBJECT, OBJECT_END, LIST, LIST_END] = [0x7b, 0x7d, 0x5b, 0x5d];
 
-/* Invariant: The quote that ends a string. Each run of backslashes is counted once, so the work stays linear. */
 function endOfString(bytes: Uint8Array, start: number) {
-  let end = start;
-  let before: number;
-  do {
-    end = bytes.indexOf(QUOTE, end + 1);
-    if (end < 0) throw new SyntaxError("A string has no end.");
-    before = end - 1;
-    while (bytes[before] === BACKSLASH) before--;
-  } while ((end - before) % 2 === 0);
+  let end = start + 1;
+  while (bytes[end] !== QUOTE) {
+    if (end >= bytes.length) throw new SyntaxError("A string has no end.");
+    end += bytes[end] === BACKSLASH ? 2 : 1;
+  }
   return end;
 }
 
-/* Security: Two readers can choose different values of a repeated field, so the service could see another
- * request than the one checked here. Only `JSON.parse` knows afterwards that the text is JSON.
- */
+/* Security: The service could read another value of a repeated field. Only `JSON.parse` knows if the text is JSON. */
 function scan(bytes: Uint8Array<ArrayBuffer>, take: TakeParts): RequestProblem | null {
   const text = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   const open: (Set<string> | null)[] = [];
@@ -140,10 +131,10 @@ function scan(bytes: Uint8Array<ArrayBuffer>, take: TakeParts): RequestProblem |
     if (byte !== QUOTE) continue;
     const end = endOfString(bytes, at);
     if (nameNext) {
-      const problem = count(Math.floor((end - at - 1) / NAME_CHARACTERS_PER_PART));
-      if (problem) return problem;
       const names = open.at(-1)!;
       const name = JSON.parse(text.toString("utf8", at, end + 1)) as string;
+      const problem = count(Math.floor(name.length / NAME_CHARACTERS_PER_PART));
+      if (problem) return problem;
       if (names.has(name)) return refused("The request names the same field twice.");
       names.add(name);
       nameNext = false;

@@ -82,7 +82,7 @@ export function createProvider(
     },
     keyHeaders: (_protocol, key) => bearer(key),
     refused(_protocol, body) {
-      const field = REFUSED_FIELDS.find((name) => (body[name] ?? null) !== null);
+      const field = REFUSED_FIELDS.find((name) => Object.hasOwn(body, name));
       if (field) return `Paws doesn't send OpenRouter the field "${field}".`;
       const own = [...offeredToolTypes(body)].some((type) => type.startsWith("openrouter:"));
       return own ? "Paws doesn't send OpenRouter its own tools." : null;

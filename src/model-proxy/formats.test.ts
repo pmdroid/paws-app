@@ -31,11 +31,11 @@ test("each field and tool on the list is refused without its value, and an unkno
   const each = (names: string) => names.split(" ").map((name) => ({ [name]: [{ model: MARK }] }));
   const responses = [
     ...each("store background previous_response_id conversation prompt"),
-    ...[{ store: true }, { store: undefined }, ...tools],
+    ...[{ store: true }, { store: undefined }, { prompt: null }, ...tools],
   ];
   const same = { fallbacks: [{ model: "m" }] };
   const cases: [InferenceProtocol, object, readonly object[]][] = [
-    ["anthropic-messages", same, each("mcp_servers container fallbacks")],
+    ["anthropic-messages", same, [...each("mcp_servers container fallbacks"), { container: null }]],
     ["openai-responses", { store: false }, responses],
     ["openai-chat", {}, [{ store: true }]],
   ];
@@ -81,7 +81,8 @@ test("too many parts are refused, and a long name counts as several", () => {
   // Why: Two brackets and the two commas between the fields are parts too.
   const many = (ones: number, name: string) =>
     chat(`{"model":"m","x":[1${",1".repeat(ones)}],"${name}":1}`) ?? "passes";
-  expect([many(99_996, "n"), many(99_995, "n".repeat(63))]).toEqual(["passes", "passes"]);
+  const long = ["n", "é", "\\u006e"].map((letter) => many(99_995, letter.repeat(63)));
+  expect([many(99_996, "n"), ...long]).toEqual(Array(4).fill("passes"));
   for (const refused of [many(99_997, "n"), many(99_995, "n".repeat(64))])
     expect(refused).toContain("too many");
 });
