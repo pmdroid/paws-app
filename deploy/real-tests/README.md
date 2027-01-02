@@ -126,7 +126,7 @@ A case ends merged, and with `-stuck` as one question to a person. Every case al
 
 This is done once. The test Paws keeps the connections in `PAWS_REAL_HOME`.
 
-1. Make a public GitHub repository for the tests, and push the files of [`test/real/repository`](../../test/real/repository) to its `main` branch.
+1. Make a public GitHub repository for the tests, and push the files of [`test/real/repository`](../../test/real/repository) to its `main` branch. Push them again after an update that changes them, because Paws makes no VM for a repository whose `.agents/paws.yaml` lacks `vm.providers`.
 2. Make a Linear workspace for the tests, with one team, and a personal API key of the person who will connect it.
 3. Add the rest of the settings. `PAWS_REAL_LINEAR_TEAM` is the team's key, such as `TEST`:
 

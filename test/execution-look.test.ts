@@ -20,6 +20,7 @@ import { COMMIT, KEY, lookWorld, PROVIDER, type LookWorld } from "./execution-lo
 import { inferenceModels } from "./inference-catalogue";
 import { seed } from "./pglite-fixtures";
 import { waitFor } from "./wait-for";
+import { listing } from "./vm-providers";
 
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
@@ -680,7 +681,7 @@ test("the machine of an execution takes no issue's work", async () => {
   const placed = await at.db.transaction((q) =>
     issueVmPlacementSteps(q, {
       ...{ workspaceId: at.workspaceId, memberUserId: at.userId, itemId: "PAS-1" },
-      ...{ repository: { kind: "none" }, providers: [PROVIDER], now: at.now() },
+      ...{ repository: listing(PROVIDER), providers: [PROVIDER], now: at.now() },
     }),
   );
   expect(placed).not.toEqual({ runnerId: vm!.runnerId });

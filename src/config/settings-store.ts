@@ -10,7 +10,6 @@ export type SettingsStore = {
 export const SETTINGS_SECTIONS = [
   "merge",
   "queue",
-  "vm_sizes",
   "issue_vm",
   "brief",
   "time_limits",
@@ -127,7 +126,7 @@ export async function updateSettingSections(
 
 export function knownConfigSection(section: string): boolean {
   return (
-    /^(merge|queue|vm_sizes|issue_vm|brief|time_limits|item_limits|experimental)$/.test(section) ||
+    /^(merge|queue|issue_vm|brief|time_limits|item_limits|experimental)$/.test(section) ||
     /^(checkout|brief|time_limits)\./.test(section)
   );
 }

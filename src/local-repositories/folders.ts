@@ -48,6 +48,7 @@ function visibleName(asked: string | null, path: string): string {
 export function createLocalRepositories(options: {
   store: Db;
   root: string;
+  vmProviders: (workspaceId: string) => Promise<string[]>;
   now?: () => number;
   uid?: number;
   home?: string;
@@ -109,7 +110,13 @@ export function createLocalRepositories(options: {
     register,
     /* Security: Inspection reads only committed files in a temporary copy subject to registration checks. */
     async inspect(
-      input: { path: string; branch: string | null; proposal?: PolicyProposal; approval?: string },
+      input: {
+        workspaceId: string;
+        path: string;
+        branch: string | null;
+        proposal?: PolicyProposal;
+        approval?: string;
+      },
       signal?: AbortSignal,
     ) {
       if (
@@ -131,6 +138,7 @@ export function createLocalRepositories(options: {
           check.head,
           check.branch,
           resolve(input.path),
+          await options.vmProviders(input.workspaceId),
           input.proposal,
         );
         if (!inspected.preview) return invalid(inspected.error);

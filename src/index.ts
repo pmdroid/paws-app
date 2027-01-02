@@ -396,6 +396,7 @@ import { sessionPageActs } from "./session-mirror";
 import {
   createIssueVmDrivers,
   enabledIssueVmProviders,
+  usableProvidersSteps,
   pluginVmId,
   VM_SNAPSHOT_EVERY_MS,
   createIssueVmNetworkCheck,
@@ -1022,6 +1023,8 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     home: runtime.env.home,
   });
   const resolveApp = (repository: string) => appActivation.resolve(repository);
+  const usableVmProviders = (workspaceId: string) =>
+    store.run((q) => usableProvidersSteps(q, { workspaceId, providers: issueVmProviders() }));
   const gitHub = codeHostEngine?.connect({ resolve: resolveApp, host: codeHostRuntime }) ?? null;
   const setupPages =
     codeHostEngine &&
@@ -1036,6 +1039,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         if (!workspace) throw new Error("Paws has no workspace to connect.");
         return workspace.access;
       },
+      vmProviders: usableVmProviders,
       ...(webhookAddress !== null || local || networkSetup.policy
         ? { webhookOrigin: hostWebhookOrigin }
         : {}),
@@ -1073,6 +1077,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   const localRepositories = createLocalRepositories({
     store,
     root: join(paths.home, "local-repositories"),
+    vmProviders: usableVmProviders,
   });
   const repositoryAccess = accessByRepository({
     local: localRepositories.access,
@@ -1241,7 +1246,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   let workspace: ReturnType<typeof startWorkspaceAccess> | undefined;
   const pullRequestsAsMember = (workspaceId: string, userId: string) =>
     opensPullRequestsAsMember(store, codeHost, workspaceId, userId);
-  const vmSizeSettings = () => loadSettings(paths.home).vmSizes;
   if (githubSignIn) {
     try {
       const secretsDir = paths.secretsDir;
@@ -1585,7 +1589,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     options?.issueVmDrivers
       ? (Object.keys(issueVmDrivers) as IssueVmProvider[])
       : [
-          ...enabledIssueVmProviders(issueVmDrivers, paths.home, vmSizeSettings()),
+          ...enabledIssueVmProviders(issueVmDrivers, paths.home),
           ...setupVms.filter((vm) => vm.canPlace()).map(({ definition }) => definition.name),
         ];
   const issueVmSource: IssueVmBootstrapSource = {
@@ -2431,10 +2435,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
               id,
               label,
               canPlace: own.canPlace(),
-              operatorStatus: {
-                set: setup.ready && vmHost(id).setup?.keyReadable() === true,
-                off: !own.canPlace(),
-              },
+              set: setup.ready && vmHost(id).setup?.keyReadable() === true,
               note: setup.note(),
             });
             continue;

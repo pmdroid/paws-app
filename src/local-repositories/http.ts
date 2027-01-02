@@ -69,7 +69,7 @@ export async function handleLocalRepositoriesRequest(
         : await readBody(routes.inspect, request, MAX_BODY).catch(() => null);
     if (!input) return send(inspecting, 400, { error: "Choose a local Git folder." });
     try {
-      const result = await folders.inspect(input, request.signal);
+      const result = await folders.inspect({ ...input, workspaceId }, request.signal);
       return result.ok
         ? send(inspecting, 200, result)
         : send(inspecting, 400, { error: result.message });

@@ -17,6 +17,12 @@ export const TEST_VMS: readonly VmProviderCatalogue[] = buildIssueVmProviders(
   [],
   [exeDev, boat, { definition: hetznerVmDefinition, catalogue: hetznerCatalogue() }],
 );
+/* Why: The repository of an item whose file says only where its VMs run. */
+export const listing = (...providers: string[]) => ({
+  kind: "repository" as const,
+  source: { name: "acme/web", read: () => ({ providers, packages: [] }) },
+});
+
 export const testVm = (id: string) => TEST_VMS.find((vm) => vm.id === id)!;
 
 export const testOwnVms = (adapters: { exeDev: ImageVm["adapter"]; boat: PreparedVm["adapter"] }) =>

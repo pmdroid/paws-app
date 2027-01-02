@@ -172,14 +172,11 @@ test("the kept Paws opens twice with the same settings, and its agent keeps one 
     } finally {
       await paws.stop();
     }
-    for (const [vms, off] of [
-      [vmAccount(EXE_DEV).plugin, "boat"],
-      [kept.vms, "exe-dev"],
-    ] as const) {
+    for (const vms of [vmAccount(EXE_DEV).plugin, kept.vms]) {
       const switched = await open({ vms });
       const { plugins } = await switched.send("/api/settings/vm-providers").finally(switched.stop);
-      const turnedOff = plugins.filter((plugin: { status: { off: boolean } }) => plugin.status.off);
-      expect(turnedOff).toMatchObject([{ id: off }]);
+      const keys = plugins.filter((plugin: { status: { set: boolean } }) => plugin.status.set);
+      expect(keys).toMatchObject([{ id: vms.name }]);
     }
   } finally {
     offline();

@@ -61,6 +61,7 @@ const setup: SetupResponse = {
   codeHost: false,
   issueVms: false,
   issueVmAllowance: true,
+  vmProviders: ["host"],
   agent: false,
   delegated: false,
 };

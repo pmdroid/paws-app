@@ -1,4 +1,7 @@
 version: 1
+vm:
+  # The providers that the real tests use. A run has the key of one of them.
+  providers: [boat, exe-dev]
 agents:
   implementer: { agent: scripted }
   # Paws wants a second model named as the reviewer. The Closeout policy asks for no review, so it never starts.

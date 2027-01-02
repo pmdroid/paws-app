@@ -47,6 +47,7 @@ import { toldOutside } from "./status-world";
 import { answerQuestionPg, openQuestionPg } from "./questions";
 import { seedCredential, withoutForeignKeys } from "./pglite-fixtures";
 import { checksOf, countedVerdicts } from "./closeout-runner";
+import { listing } from "./vm-providers";
 
 const fakeAgent = new URL("../src/acp/testing/fake-agent.ts", import.meta.url).pathname;
 const issue: TestIssue = { id: "issue", identifier: "ENG-9", title: "Ok" };
@@ -201,7 +202,7 @@ async function verified(
               return issueVmPlacementSteps(q, {
                 ...owner,
                 itemId,
-                repository: { kind: "none" },
+                repository: listing(...vm.providers),
                 providers: vm.providers,
                 now,
               });

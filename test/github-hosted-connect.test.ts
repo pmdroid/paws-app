@@ -409,6 +409,7 @@ async function fixture({
       createRepositorySetup({
         cache,
         installations: listed,
+        vmProviders: async () => ["host"],
         host: {
           label: "GitHub",
           repositorySetup: createGitHubRepositorySetup(scriptedFetch),
@@ -711,6 +712,7 @@ test("a code host with another name offers its repositories, and Paws saves the 
     const verified: string[][] = [];
     const setup = createRepositorySetup({
       installations: f.installations(),
+      vmProviders: async () => ["host"],
       host: { label: "Forge", repositorySetup: forgeSetup(verified) },
       signIn: {
         authorizationUrl: ({ state }) => `https://forge.example/authorize?state=${state}`,

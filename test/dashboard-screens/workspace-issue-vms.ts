@@ -93,7 +93,6 @@ const prices = {
 const admin = {
   ...statusApi(),
   "/api/settings/restart": { refusal: null, instance: "one", live: ["one"], working: 2 },
-  "/api/settings/issue-vm/provider-order": ["exe-dev", "boat", "hetzner"],
   "/api/auth/session": session("admin"),
   "/api/settings/issue-vm/spend": {
     month: "2026-12",
@@ -125,8 +124,7 @@ const admin = {
         check: { state: "rejected", message: "boat refused the key.", facts: [] },
       }),
       {
-        ...plugin("hetzner", "Hetzner Cloud", { set: false, off: true }, false),
-        managed: true,
+        ...plugin("hetzner", "Hetzner Cloud", { set: false }, false),
         note: "Enter a Hetzner Cloud token, location and server type, then restart Paws.",
       },
       { ...plugin("archive", "Archive Cloud", { set: true }, false), installed: false },

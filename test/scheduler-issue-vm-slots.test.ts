@@ -19,6 +19,7 @@ import { workspaceAdmission } from "./fake-workspace";
 import { saveChangedPaths } from "./pglite-fixtures";
 import { tempStore } from "./pglite";
 import { NOW, workspaceWithRunners } from "./runner-slot-fixture";
+import { listing } from "./vm-providers";
 
 test("an item admitted on its issue VM counts as a busy runner slot", async () => {
   const { db, close } = await tempStore();
@@ -270,7 +271,7 @@ test("read-only setup pre-pass and overlap holds do not eagerly create issue VMs
           workspaceId: workspace.id,
           memberUserId: userId,
           itemId,
-          repository: { kind: "none" },
+          repository: listing("boat"),
           providers: ["boat"],
           now: NOW,
           ...(opts?.create === undefined ? {} : { create: opts.create }),

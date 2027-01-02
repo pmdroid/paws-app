@@ -40,7 +40,12 @@ function fresh(): string {
 }
 
 const folders = (more: { home?: string; uid?: number } = {}) =>
-  createLocalRepositories({ store, root: join(root, "copies"), ...more });
+  createLocalRepositories({
+    store,
+    root: join(root, "copies"),
+    vmProviders: async () => ["host"],
+    ...more,
+  });
 
 async function list(path: string | null, more: { home?: string; uid?: number } = {}) {
   const answer = await folders(more).browse(actor.workspaceId, path);
@@ -231,6 +236,7 @@ test("a Paws with sign-in lists nothing", async () => {
     const answer = await createLocalRepositories({
       store: connected.db,
       root: join(root, "copies"),
+      vmProviders: async () => ["host"],
     }).browse(actor.workspaceId, root);
     expect(answer).toEqual({ ok: false, message: expect.stringContaining("without sign-in") });
   } finally {
