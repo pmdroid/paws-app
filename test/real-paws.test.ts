@@ -1,13 +1,16 @@
 import { expect, test } from "bun:test";
 import { randomInt } from "node:crypto";
 import { rmSync } from "node:fs";
+import { join } from "node:path";
 import { insertQueuedItem } from "../src/db";
 import { requestIssueVmAwakeSteps } from "../src/issue-vm";
 import { networkFor } from "../src/network";
 import { tempHome } from "./helpers";
 import { CURRENT_RUNNER_RELEASE } from "./pglite-fixtures";
 import { keptPaws } from "./real/linear-command";
+import { standInPaws } from "./real/issue-command";
 import { assertPortFree, openRealPaws } from "./real/paws";
+import { connectStandIn, standInGitHub, standInServices } from "./real/stand-ins";
 import { fakeBoatAccount, SETTINGS } from "./real-boat-world";
 import { waitFor } from "./wait-for";
 
@@ -122,6 +125,38 @@ test("the kept Paws opens twice with the same settings, and its agent keeps one 
     rmSync(home, { recursive: true, force: true });
   }
 }, 90_000);
+
+test("with stand-ins for Linear and GitHub, an issue still gets its VM from Boat", async () => {
+  const home = tempHome();
+  const boat = fakeBoatAccount([]);
+  const offline = online(boat);
+  const github = await standInGitHub(join(home, "github"));
+  const settings = { ...SETTINGS, PAWS_REAL_TAILSCALE_SECRET: TAILSCALE };
+  try {
+    const paws = await openRealPaws({
+      ...standInPaws(settings, join(home, "paws")),
+      env: { PAWS_RUNNER_NETWORK_PORT: String(randomInt(20_000, 32_768)) },
+      start,
+    });
+    try {
+      await connectStandIn(paws, github.fields);
+      const { linear } = standInServices(paws, github.code);
+      await linear.start({ title: "Real test run 1", description: "case: finished 1" });
+      const creates = () =>
+        boat.requests.filter(({ method, path }) => method === "POST" && path === "/sandboxes");
+      await waitFor(() => creates().length > 0, {
+        what: "Boat's create request",
+        timeoutMs: 60_000,
+      });
+    } finally {
+      await paws.stop();
+    }
+  } finally {
+    await github.stop();
+    offline();
+    rmSync(home, { recursive: true, force: true });
+  }
+}, 120_000);
 
 test("a taken port stops the run before it starts", () => {
   const taken = Bun.serve({ hostname: "0.0.0.0", port: 0, fetch: () => new Response() });
