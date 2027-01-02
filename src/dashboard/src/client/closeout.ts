@@ -408,7 +408,7 @@ function output(
   const key = logKey(itemId, attempt, check.id, selected);
   const live = check.state === "running";
   const failed = check.state === "failed";
-  if (live || outputLines(text) > (failed ? 10 : 150)) {
+  if (live || failed || outputLines(text) > 150) {
     return checkOutput(key, text, selected, live, wrap, failed);
   }
   return outputBlock(ansiToHtml(text), wrap, ` aria-label="${selected}" data-log="${key}"`);

@@ -8,10 +8,11 @@ import {
   Terminal,
   Link2,
   WrapText,
+  X,
 } from "lucide-react";
 import { issueIcon } from "./issue-icons";
 import { esc } from "./format";
-import { stripAnsi } from "./ansi";
+import { ansiToHtml, stripAnsi } from "./ansi";
 
 export const FAILURE = /^[ \t]*(?:[×✗✘]|(?:\(fail\)|FAIL\b|FAILED\b|error:))/im;
 
@@ -77,12 +78,13 @@ export function checkOutput(
 ) {
   const button = (action: string, label: string, icon: string) =>
     `<button type="button" data-output="${action}" title="${label}" aria-label="${label}">${icon}</button>`;
+  const compact = failed && outputLines(text) <= 10;
   const controls = live
     ? `<button type="button" data-output="pause">Pause</button>${button("save", "Download available output", issueIcon(Download))}`
     : "";
   return `<div class="check-reader" data-reader="${esc(key)}" data-live="${live}" data-wrap="${wrap}" data-failed="${failed}">
-   <div class="reader-controls"><span data-follow-status></span><button type="button" data-output="failure" aria-label="Jump to failure" title="Jump to failure" hidden>${issueIcon(LocateFixed)}Failure</button><label>${issueIcon(Search)}<input id="find-${encodeURIComponent(key)}" type="search" autocomplete="off" placeholder="Find in log" aria-label="Search ${esc(name)}"/></label>${controls}</div>
-   <pre tabindex="0" data-log="${esc(key)}" aria-label="${esc(name)}">${esc(stripAnsi(text))}</pre>
-   <div class="reader-footer"><span data-range></span>${button("previous", "Previous lines", issueIcon(ArrowUp))}${button("next", "Next lines", issueIcon(ArrowDown))}<button type="button" data-output="latest">Latest ↓</button></div>
+   <div class="reader-controls"><span data-follow-status></span><button type="button" data-output="failure" aria-label="Jump to failure" title="Jump to failure" hidden>${issueIcon(LocateFixed)}Failure</button><div class="reader-search">${issueIcon(Search)}<input id="find-${encodeURIComponent(key)}" type="search" autocomplete="off" placeholder="Find in log" aria-label="Search ${esc(name)}"/><button type="button" data-output="clear" aria-label="Clear search" hidden>${issueIcon(X)}</button></div>${controls}</div>
+   <pre${compact ? " data-compact" : ""} tabindex="0" data-log="${esc(key)}" aria-label="${esc(name)}">${compact ? ansiToHtml(text) : esc(stripAnsi(text))}</pre>
+   <div class="reader-footer"><span data-range role="status"></span>${button("previous", "Previous lines", issueIcon(ArrowUp))}${button("next", "Next lines", issueIcon(ArrowDown))}<button type="button" data-output="latest">Latest ↓</button></div>
  </div>`;
 }

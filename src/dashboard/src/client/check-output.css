@@ -99,7 +99,7 @@
 .check-reader [data-output="latest"] {
   color: var(--accent-fg);
 }
-.check-reader label {
+.check-reader .reader-search {
   display: flex;
   align-items: center;
   gap: 5px;
@@ -107,24 +107,41 @@
   max-width: 225px;
   flex: 1;
   margin: 0 0 0 auto;
-  padding-inline: 6px;
+  padding-left: 7px;
   border-radius: var(--radius-s);
   background: var(--g0);
   border: 1px solid var(--g4);
 }
-.check-reader label:focus-within {
+.check-reader .reader-search:focus-within {
   outline: 2px solid var(--accent);
 }
-.check-reader label input {
+.check-reader .reader-search input {
   font-size: inherit;
   background: none;
   min-height: 30px;
   height: 30px;
-  width: 100%;
+  flex: 1;
   min-width: 0;
-  padding: 0;
+  padding: 0 4px 0 0;
+  margin: 0;
+  outline: none;
   border: 0;
   box-shadow: none;
+}
+.reader-search input::-webkit-search-cancel-button {
+  display: none;
+}
+.check-reader .reader-search button[data-output="clear"] {
+  min-height: 30px;
+  color: var(--g7);
+}
+.check-reader pre mark {
+  color: var(--g9);
+  background: color-mix(in srgb, var(--accent) 25%, var(--g0));
+}
+.check-reader .reader-footer[hidden],
+.check-reader:has([data-compact]) .reader-footer button {
+  display: none;
 }
 .check-reader button[data-output] {
   display: grid;
@@ -159,6 +176,9 @@
   background: var(--ok);
   border-radius: 50%;
   margin-right: 6px;
+}
+.check-reader [data-follow-status][data-paused]::before {
+  background: var(--g6);
 }
 .issue-layout .check-reader pre {
   display: block;
@@ -219,7 +239,10 @@
     gap: 2px;
     font-size: 11px;
   }
-  .check-reader label input {
+  .check-reader .reader-search {
+    max-width: none;
+  }
+  .check-reader .reader-search input {
     font-size: 16px;
   }
   .check-reader input::placeholder {
@@ -230,7 +253,10 @@
     justify-content: center;
     gap: 0;
   }
-  .check-reader label svg {
+  .check-reader [data-follow-status] {
+    margin-right: 4px;
+  }
+  .check-reader[data-live="true"] .reader-search > svg {
     display: none;
   }
   .check-reader button[data-output] {
