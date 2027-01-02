@@ -83,7 +83,6 @@ import {
   listPolicyOutagesSteps,
   getPolicyOutageSteps,
   policyOutageBindingSteps,
-  queuedRepositoryItemIdsSteps,
   listRepositoryCandidates,
   reviewerFaultHolds,
   recordReviewerFaultSteps,
@@ -410,7 +409,6 @@ import {
   type CloseoutRoute,
   candidatePolicyDigests,
   diskMirrorMain,
-  trustedMirrorMain,
   readMainPolicy,
   neededStages,
   type NeededStage,
@@ -3426,8 +3424,7 @@ export class Orchestrator {
     const key = `${repositoryIdOf(repository)}/${REPOSITORY_CONFIG_PATH}`;
     this.waitForPolicyRead(key);
     const file = await this.readRepositoryFile(item.id, repository);
-    if (file.kind === "unavailable" || (file.error && !file.missing))
-      throw new PolicyReadUnavailable(file.error!, file.retryAfterMs, REPOSITORY_CONFIG_PATH);
+    if (file.kind === "unavailable" || (file.error && !file.missing)) throw unreadSettings(file);
     this.policyReadRetries.delete(key);
     const limits = effectiveItemLimits(settings, file.limits);
     const limit = { stepUsd: limits.spendUsd, stepTurns: limits.turns, payload: payload ?? {} };
@@ -3512,7 +3509,7 @@ export class Orchestrator {
       probe: probe || prior?.probe,
     };
     this.policyReadRetries.set(key, retry);
-    if (now - since >= 30 * 60_000)
+    if (!error.unread && now - since >= 30 * 60_000)
       await holdForPolicyOutage(this.store, {
         repository,
         unreadable: {
@@ -3539,7 +3536,8 @@ export class Orchestrator {
     if (!binding) return false;
     const repository = repositoryIdOf(binding);
     const now = this.now();
-    const attempts = error.cached ? job.attempts - 1 : job.attempts;
+    const free = error.cached || error.path === REPOSITORY_CONFIG_PATH;
+    const attempts = free ? job.attempts - 1 : job.attempts;
     const exhausted = attempts >= job.maxAttempts;
     const retry = error.cached
       ? this.policyReadRetries.get(`${repository}/${error.path}`)
@@ -3625,8 +3623,7 @@ export class Orchestrator {
       admission.expires > this.now()
         ? admission.file
         : await this.readRepositoryFile(item.id, repository);
-    if (file.kind === "unavailable")
-      throw new PolicyReadUnavailable(file.error!, file.retryAfterMs, REPOSITORY_CONFIG_PATH);
+    if (file.kind === "unavailable") throw unreadSettings(file);
     const ready = await this.repositoryConfigReady(item, repository, file);
     this.policyReadRetries.delete(key);
     if (!ready) return false;
@@ -9109,20 +9106,6 @@ export class Orchestrator {
     });
   }
 
-  // Why: An outage holds later work before a start reads the file, so nothing else asks on it.
-  private async askHeldItems(repository: string, message: string, main: string): Promise<void> {
-    for (const id of await this.store.run((q) => queuedRepositoryItemIdsSteps(q, repository))) {
-      const item = await this.store.run((q) => getWorkItemSteps(q, id));
-      if (item?.state !== "queued" || (await this.rulesCommit(id)) !== undefined) continue;
-      await holdForPolicyOutage(this.store, {
-        item,
-        repository,
-        unreadable: { path: REPOSITORY_CONFIG_PATH, message, main, commit: null },
-        now: this.now(),
-      });
-    }
-  }
-
   async checkPolicyBlocks(): Promise<void> {
     const outages = new Map(
       (await this.store.run(listPolicyOutagesSteps)).map((row) => [
@@ -9149,8 +9132,7 @@ export class Orchestrator {
         if (path === REPOSITORY_CONFIG_PATH) {
           const [owner = "", repo = ""] = repository.split("/");
           const file = await this.readRepositoryFile(null, { owner, repo });
-          if (file.kind === "unavailable")
-            throw new PolicyReadUnavailable(file.error!, file.retryAfterMs, path);
+          if (file.kind === "unavailable") throw unreadSettings(file);
           const message = await this.settingsError(
             repository,
             file,
@@ -9176,10 +9158,7 @@ export class Orchestrator {
             }
             this.policyReadRetries.delete(key);
             await policyLoads(this.store, repository, this.now(), path);
-          } else {
-            this.policyReadRetries.delete(key);
-            if (outage) await this.askHeldItems(repository, message, file.mainCommit ?? "");
-          }
+          } else this.policyReadRetries.delete(key);
           continue;
         }
         if (!binding) continue;
@@ -9502,8 +9481,7 @@ export class Orchestrator {
         file = await this.readRepositoryFile(item.id, repository, signal);
         signal.throwIfAborted();
         try {
-          if (file.kind === "unavailable")
-            throw new PolicyReadUnavailable(file.error!, file.retryAfterMs, REPOSITORY_CONFIG_PATH);
+          if (file.kind === "unavailable") throw unreadSettings(file);
           await this.repositoryConfigReady(item, repository, file);
           if (this.policyReadRetries.get(key) === retry) this.policyReadRetries.delete(key);
         } catch (error) {
@@ -9885,24 +9863,13 @@ export class Orchestrator {
     if (repository) return (await this.readRepositoryFile(itemId, repository)).limits;
   }
 
-  private readonly loadedRepositoryFiles = new Map<
-    string,
-    { commit: string; file: RepositoryConfig }
-  >();
+  private readonly loadedSettings = new Map<string, RepositoryConfig>();
 
-  private async loadedRepositoryFile(key: string, mirror: string) {
-    const loaded = this.loadedRepositoryFiles.get(key);
+  private async loadedSettingsOnMain(key: string, mirror: string) {
+    const loaded = this.loadedSettings.get(key);
     if (!loaded) return undefined;
-    const main = await trustedMirrorMain(mirror).catch(() => null);
-    return main?.ok && main.commit === loaded.commit ? loaded.file : undefined;
-  }
-
-  private keepRepositoryFile(key: string, commit: string, file: RepositoryConfig) {
-    this.loadedRepositoryFiles.delete(key);
-    if (!file.error) this.loadedRepositoryFiles.set(key, { commit, file });
-    for (const oldest of this.loadedRepositoryFiles.keys())
-      if (this.loadedRepositoryFiles.size > MAX_LOADED_FILES)
-        this.loadedRepositoryFiles.delete(oldest);
+    const main = await trustedOriginMain(mirror).catch(() => null);
+    return main?.ok && main.commit === loaded.mainCommit ? loaded : undefined;
   }
 
   private async readRepositoryFile(
@@ -9917,26 +9884,23 @@ export class Orchestrator {
         : await this.rulesCommit(itemId);
     const retry = this.pendingPolicyRead(key);
     if (retry && this.now() < retry.at)
-      return { vm: { packages: [] }, kind: "unavailable", error: retry.error.message };
+      return {
+        vm: { packages: [] },
+        kind: "unavailable",
+        unread: retry.error.unread,
+        error: retry.error.message,
+      };
     const path = mirrorPath(this.options.pawsRoot, repository.owner, repository.repo);
+    let file: RepositoryConfig;
     try {
       const readAt = this.now();
       signal?.throwIfAborted();
-      const file = await this.options.readRepositoryConfig(path, commit, signal);
+      file = await this.options.readRepositoryConfig(path, commit, signal);
       signal?.throwIfAborted();
       const main = commit === undefined ? file.mainCommit : undefined;
-      if (main) this.keepRepositoryFile(key, main, file);
-      // Why: A rate limit says when to ask again, and only a wait keeps to it.
-      if (
-        commit === undefined &&
-        file.kind === "unavailable" &&
-        !file.mainRefused &&
-        !file.retryAfterMs
-      )
-        return (await this.loadedRepositoryFile(key, path)) ?? file;
       if (itemId && main)
         await this.recordMirrorPolicy(itemId, repository, path, main, readAt, false);
-      return file;
+      if (main && !file.error) this.loadedSettings.set(key, file);
     } catch (error) {
       signal?.throwIfAborted();
       journalCaught(
@@ -9946,15 +9910,15 @@ export class Orchestrator {
         undefined,
         this.options.journal,
       );
-      const loaded = commit === undefined && (await this.loadedRepositoryFile(key, path));
-      signal?.throwIfAborted();
-      if (loaded) return loaded;
-      return {
+      file = {
         vm: { packages: [] },
         kind: "unavailable",
+        unread: true,
         error: "Could not read `.agents/paws.yaml`.",
       };
     }
+    if (commit !== undefined || file.kind !== "unavailable" || file.retryAfterMs) return file;
+    return (await this.loadedSettingsOnMain(key, path)) ?? file;
   }
 
   private selectRunProfiles(
@@ -13186,8 +13150,15 @@ const PUSH_CONFLICT_RESTARTED =
   "Your commits conflict with the branch on GitHub, so Paws starts a new turn to resolve that. End your turn now without further changes.";
 const ACCEPTED_ON_REMOTE =
   "The branch on GitHub already has the work Closeout accepted, so Paws sent it to the merge queue. End your turn now without further changes.";
+const unreadSettings = (file: RepositoryConfig) =>
+  new PolicyReadUnavailable(
+    file.error!,
+    file.retryAfterMs,
+    REPOSITORY_CONFIG_PATH,
+    false,
+    file.unread,
+  );
 const FOREIGN_PULL_REASON = "foreign_pull";
-const MAX_LOADED_FILES = 64;
 const FOLDER_LOOK_MS = 60_000;
 const RATE_LIMIT_RETRY_MS = 5_000;
 const STALE_ADMISSION_KEEP_MS = 10 * 60_000;

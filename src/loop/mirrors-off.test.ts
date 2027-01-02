@@ -6,7 +6,7 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { mirrorPath } from "../acp";
-import { trustedOriginMain, useGitReader } from "../closeout-spec";
+import { useGitReader } from "../closeout-spec";
 import { systemClock } from "../core";
 import {
   JobLoop,
@@ -86,15 +86,8 @@ function githubRepository(root: string) {
       return { status: 404, body: { message: "Not Found" } };
     },
   };
-  return {
-    git,
-    work,
-    main,
-    calls,
-    updates,
-    client,
-    access: createFakeRepositoryAccess({ "acme/app": work }),
-  };
+  const access = createFakeRepositoryAccess({ "acme/app": work });
+  return { git, work, main, calls, updates, client, access };
 }
 
 async function mirrorsOff(readRepositoryConfig: RepositoryConfigReader = fixtureRepositoryConfig) {
@@ -214,41 +207,29 @@ test("with mirrors off, stopping an item without a known CI push preserves the b
 });
 
 test("with mirrors off, the last settings serve failed reads of the same main only", async () => {
-  let read: RepositoryConfigReader = (mirror) => readMirrorRepositoryConfig(mirror);
-  const s = await mirrorsOff((...input) => read(...input));
-  const commit = (text: string) => {
-    writeFileSync(join(s.work, ".agents/paws.yaml"), text);
+  let fails = false;
+  const s = await mirrorsOff((mirror) =>
+    fails ? Promise.reject(new Error("Git took too long.")) : readMirrorRepositoryConfig(mirror),
+  );
+  const commit = (reruns: number) => {
+    writeFileSync(
+      join(s.work, ".agents/paws.yaml"),
+      `version: 1\nlimits: { ci_reruns: ${reruns} }\n`,
+    );
     const as = ["-c", "user.name=Acme", "-c", "user.email=acme@example.com"];
     s.git(...as, "commit", "-qam", "settings");
   };
-  commit("version: 1\nlimits: { ci_reruns: 3 }\n");
+  commit(3);
   await insertQueuedItem(s.db, { id: "ENG-3", sessionKey: "ses-ENG-3", now: NOW });
   await bindWorkItemRepository(s.db, "ENG-3", REPOSITORY);
   const item = (await getWorkItem(s.db, "ENG-3"))!;
   const reruns = async () => (await s.orchestrator.closeoutMonitor().limits!(item))?.ci_reruns;
   expect(await reruns()).toBe(3);
 
-  const healthy = read;
-  const unavailable = { vm: { packages: [] }, kind: "unavailable" as const, error: "HTTP 500" };
-  read = async () => unavailable;
+  fails = true;
   expect(await reruns()).toBe(3);
-  read = () => Promise.reject(new Error("Git took too long to answer."));
-  expect(await reruns()).toBe(3);
-  read = async () => ({ ...unavailable, retryAfterMs: 60_000 });
+  commit(2);
   expect(await reruns()).toBeUndefined();
-
-  read = healthy;
-  s.access.answers.read = { state: "refused", message: "No access to acme/app" };
-  expect(await reruns()).toBeUndefined();
-  delete s.access.answers.read;
-
-  commit("version: 1\nlimits: { ci_reruns: 2 }\n");
-  read = async (mirror) => {
-    await trustedOriginMain(mirror);
-    return unavailable;
-  };
-  expect(await reruns()).toBeUndefined();
-  read = healthy;
+  fails = false;
   expect(await reruns()).toBe(2);
-  expect(existsSync(s.mirror)).toBe(false);
 });

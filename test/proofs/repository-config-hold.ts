@@ -46,8 +46,6 @@ export default {
       if (!firstHeld) return;
       await proof.start(ACME_B);
       const secondHeld = await proof.waitFor("second issue is held", () => held(ACME_B.identifier));
-      await proof.checkPolicyBlocks();
-      await proof.checkPolicyBlocks();
       await proof.flushPosts();
       const questions = await proof.questions();
       const alerts = await readAlerts(proof.store, Date.now());
@@ -55,12 +53,12 @@ export default {
         (entry) => entry.id === `closeout_policy_missing:${ACME.repository}`,
       );
       proof.expect(
-        "the second issue stays queued, asks once too and shares the alert",
+        "the second issue stays queued and shares the first question and alert",
         secondHeld &&
           (await proof.itemState(ACME_B)) === "queued" &&
           proof.launches.length === 0 &&
           (await outage())?.questionId === questionId &&
-          questions.length === 2 &&
+          questions.length === 1 &&
           alert?.detail.includes(path) === true,
         { questions, alert },
       );
@@ -75,10 +73,10 @@ export default {
       await proof.pushToMain(path, agentsYaml(), "Fix repository config");
       await proof.checkPolicyBlocks();
       proof.expect(
-        "the repair ends the outage and settles both questions",
+        "the repair ends the outage and settles the question",
         (await outage()) === null &&
-          (await proof.questions()).length === 2 &&
-          (await proof.questions()).every(({ cancelledAt }) => cancelledAt !== null),
+          !!questionId &&
+          (await getQuestion(proof.store, questionId))?.status === "cancelled",
       );
       proof.expect(
         "both agent turns start after the repair",

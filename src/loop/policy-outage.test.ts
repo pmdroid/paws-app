@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { asc, eq } from "drizzle-orm";
 import { createFakeGitReader, readMainPolicy, type GitReader } from "../closeout-spec";
-import { FakeClock, systemClock } from "../core";
+import { FakeClock, JOB_KIND, systemClock } from "../core";
 import {
   JobLoop,
   OutboxDispatcher,
@@ -12,7 +12,6 @@ import {
   getPolicyOutage,
   getWorkItem,
   insertQueuedItem,
-  setPolicyOutageQuestionSteps,
   syncSteps,
   type Db,
   type WorkItemRecord,
@@ -172,115 +171,47 @@ describe("an unreadable Closeout policy on main", () => {
 
 describe("questions of one outage", () => {
   const SETTINGS = { ...BROKEN, path: ".agents/paws.yaml", message: "invalid YAML" };
-  const binding = {
-    owner: "Acme",
-    repo: "monorepo",
-    remoteUrl: "https://github.com/acme/monorepo",
-  };
 
-  async function askOn(paths: Record<string, MainPolicyError>, bound = true) {
+  async function askOnThree(unreadable: MainPolicyError) {
     const { db, close } = await tempStore();
     open.push(close);
-    for (const [id, unreadable] of Object.entries(paths)) {
+    for (const id of ["ENG-1", "ENG-2", "ENG-3"]) {
       await insertQueuedItem(db, { id, sessionKey: `ses-${id}`, now: 0 });
-      if (bound) await bindWorkItemRepository(db, id, binding);
-      if (unreadable === BROKEN)
-        await db.transaction((q) => setPolicyOutageQuestionSteps(q, REPOSITORY, null));
       await hold(db, id, 10, unreadable);
     }
     return db;
   }
-
   const statuses = async (db: Db) =>
-    Object.fromEntries(
-      await Promise.all(
-        (await questions(db)).map(
-          async ({ id, itemId }) => [itemId, (await getQuestion(db, id))?.status] as const,
-        ),
-      ),
-    );
+    Promise.all((await questions(db)).map(async ({ id }) => (await getQuestion(db, id))?.status));
 
-  test.each([
-    [".agents/paws.yaml", SETTINGS],
-    [".agents/closeout.yaml", BROKEN],
-  ])("%s loading again settles them all and keeps an answer", async (path, unreadable) => {
-    const db = await askOn({ "ENG-1": unreadable, "ENG-2": unreadable, "ENG-3": unreadable });
-    expect(await statuses(db)).toEqual({ "ENG-1": "open", "ENG-2": "open", "ENG-3": "open" });
-    const answered = (await questions(db)).find(({ itemId }) => itemId === "ENG-2")!;
-    await db.transaction((q) =>
-      answerQuestionSteps(q, answered.id, { answer: "Fixed", answeredBy: "ada", now: 20 }),
-    );
-    const before = await getQuestion(db, answered.id);
-    await policyLoads(db, REPOSITORY, 30, path);
-    expect(await statuses(db)).toEqual({
-      "ENG-1": "cancelled",
-      "ENG-2": "answered",
-      "ENG-3": "cancelled",
-    });
-    expect(await getQuestion(db, answered.id)).toEqual(before);
-  });
+  test.each(["policy_outage", null])(
+    "settings that load settle every open one and keep an answer (saved reason %p)",
+    async (reason) => {
+      const db = await askOnThree(SETTINGS);
+      await hold(db, "ENG-2", 20, SETTINGS);
+      const asked = await questions(db);
+      expect(asked.map(({ itemId }) => itemId)).toEqual(["ENG-1", "ENG-2", "ENG-3"]);
+      if (reason) await seed(db, (q) => q.orm.update(q.t.question).set({ reason }));
+      await db.transaction((q) =>
+        answerQuestionSteps(q, asked[1]!.id, { answer: "Fixed", answeredBy: "ada", now: 20 }),
+      );
+      await hold(db, "ENG-2", 25, SETTINGS);
+      const answered = await getQuestion(db, asked[1]!.id);
+      await policyLoads(db, REPOSITORY, 30);
+      await policyLoads(db, "acme/other", 30, SETTINGS.path);
+      expect(await statuses(db)).toEqual(["open", "answered", "open"]);
+      await policyLoads(db, REPOSITORY, 30, SETTINGS.path);
+      expect(await statuses(db)).toEqual(["cancelled", "answered", "cancelled"]);
+      expect(await getQuestion(db, asked[1]!.id)).toEqual(answered);
+    },
+  );
 
-  test("an item that is not bound yet settles too, and one asked by an older Paws", async () => {
-    const db = await askOn({ "ENG-1": SETTINGS, "ENG-2": SETTINGS, "ENG-3": SETTINGS }, false);
-    await bindWorkItemRepository(db, "ENG-3", binding);
-    await seed(db, (q) =>
-      q.orm
-        .update(q.t.question)
-        .set({ reason: "policy_outage" })
-        .where(eq(q.t.question.itemId, "ENG-3")),
-    );
-    await policyLoads(db, REPOSITORY, 30, SETTINGS.path);
-    expect(await statuses(db)).toEqual({
-      "ENG-1": "cancelled",
-      "ENG-2": "cancelled",
-      "ENG-3": "cancelled",
-    });
-  });
-
-  test("an answer while the file is still broken asks that item nothing new", async () => {
-    const db = await askOn({ "ENG-1": SETTINGS });
-    const [first] = await questions(db);
-    await db.transaction((q) =>
-      answerQuestionSteps(q, first!.id, { answer: "Fixed", answeredBy: "ada", now: 20 }),
-    );
-    await hold(db, "ENG-1", 30, SETTINGS);
-    expect(await statuses(db)).toEqual({ "ENG-1": "answered" });
-  });
-
-  test("a folder named like a Closeout question still asks about its settings", async () => {
-    const db = await askOn({ "ENG-1": SETTINGS });
-    const [first] = await questions(db);
-    const body = first!.body.replace(REPOSITORY, "The Closeout policy on call");
-    await seed(db, (q) =>
-      q.orm.update(q.t.question).set({ body }).where(eq(q.t.question.id, first!.id)),
-    );
-    await db.transaction((q) => endPolicyOutageSteps(q, REPOSITORY, SETTINGS.path));
+  test("a Closeout policy that loads settles questions its outage no longer names", async () => {
+    const db = await askOnThree(BROKEN);
+    await db.transaction((q) => endPolicyOutageSteps(q, REPOSITORY));
+    expect(await statuses(db)).toEqual(["open"]);
     await policyLoads(db, REPOSITORY, 30);
-    expect(await statuses(db)).toEqual({ "ENG-1": "open" });
-    await policyLoads(db, REPOSITORY, 30, SETTINGS.path);
-    expect(await statuses(db)).toEqual({ "ENG-1": "cancelled" });
-  });
-
-  test("questions left from an ended outage settle, and ones about the other file stay", async () => {
-    const db = await askOn({ "ENG-1": SETTINGS });
-    await db.transaction((q) => endPolicyOutageSteps(q, REPOSITORY, SETTINGS.path));
-    await policyLoads(db, REPOSITORY, 30);
-    expect(await statuses(db)).toEqual({ "ENG-1": "open" });
-    await policyLoads(db, "acme/other", 30, SETTINGS.path);
-    expect(await statuses(db)).toEqual({ "ENG-1": "open" });
-    await policyLoads(db, REPOSITORY, 30, SETTINGS.path);
-    expect(await statuses(db)).toEqual({ "ENG-1": "cancelled" });
-  });
-
-  test("a second ask on the same item reuses its open question", async () => {
-    const db = await askOn({ "ENG-1": SETTINGS });
-    const [first] = await questions(db);
-    await hold(db, "ENG-1", 20, SETTINGS);
-    expect(await questions(db)).toHaveLength(1);
-    expect(await getPolicyOutage(db, REPOSITORY)).toMatchObject({
-      questionId: first!.id,
-      questionItemId: "ENG-1",
-    });
+    expect(await statuses(db)).toEqual(["cancelled"]);
   });
 });
 
@@ -568,24 +499,31 @@ describe("a repository that can't be read for 30 minutes", () => {
     expect(await getPolicyOutage(db, REPOSITORY)).toBeNull();
   });
 
-  test("a mirror read that keeps throwing holds the work without a question", async () => {
+  test("a mirror read that keeps throwing only makes the work wait", async () => {
     const { db, clock, git, orchestrator } = await unanswered(
       { owner: "acme", repo: "monorepo", remoteUrl: "https://host.example/acme/monorepo" },
       () => {
         throw new Error("Git took too long to answer.");
       },
     );
-    await orchestrator.reconcileExecution();
-    expect(await getPolicyOutage(db, REPOSITORY)).toMatchObject({ reason: "no-answer" });
+    const internal = orchestrator as unknown as {
+      queuedRepositoryConfigReady(item: WorkItemRecord): Promise<boolean>;
+      retryPolicyRead(...input: unknown[]): Promise<boolean>;
+    };
+    const item = (await getWorkItem(db, "queued"))!;
+    clock.advance(200_000);
+    const error = await internal.queuedRepositoryConfigReady(item).catch((caught) => caught);
+    expect(error).toMatchObject({ message: "Could not read `.agents/paws.yaml`.", unread: true });
+    const lastAttempt = { id: 1, queue: JOB_KIND.start, attempts: 3, maxAttempts: 3, payload: {} };
+    await internal.retryPolicyRead(lastAttempt, { isCurrent: async () => true }, item, error);
     expect(await getWorkItem(db, "queued")).toMatchObject({ state: "queued" });
+    expect(await getPolicyOutage(db, REPOSITORY)).toBeNull();
     expect(await questions(db)).toEqual([]);
 
     git.answers = true;
     git.yaml = "version: 1\n" + AGENTS;
-    clock.advance(120_000);
-    await orchestrator.checkPolicyBlocks();
-    expect(await getPolicyOutage(db, REPOSITORY)).toBeNull();
-    expect(await questions(db)).toEqual([]);
+    clock.advance(200_000);
+    expect(await internal.queuedRepositoryConfigReady(item)).toBe(true);
   });
 
   test("work in a folder names no code host", async () => {

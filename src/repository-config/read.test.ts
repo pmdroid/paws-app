@@ -57,24 +57,16 @@ test("a VM requirements read that fails, is slow or finds an invalid file says s
   });
 });
 
-test("a Git object that can't be read says nothing about the settings in it", async () => {
-  const git = createFakeGitReader({ ".agents/paws.yaml": "version: 1" });
-  const broken = {
-    ...git,
-    readBlob: async () => ({ ok: false as const, stderr: "fatal: loose object is corrupt" }),
-    fill: async () => ({ ok: false as const, kind: "invalid" as const, stderr: "corrupt" }),
-  };
-  const file = await readMirrorRepositoryConfig("mirror", broken);
-  expect(file).toMatchObject({ kind: "unavailable" });
-  expect(file.mainRefused).toBeUndefined();
-});
-
-test.each([
-  ["a folder", { ".agents/paws.yaml/x": "version: 1" }],
-  ["too large", { ".agents/paws.yaml": `version: 1\n#${"x".repeat(65_536)}` }],
-])("settings that are %s are broken, not unavailable", async (_, files) => {
-  const file = await readMirrorRepositoryConfig("mirror", createFakeGitReader(files));
-  expect(file.error).toContain("`.agents/paws.yaml` could not be read: .agents/paws.yaml is ");
-  expect(file.kind).toBeUndefined();
-  expect(file.mainRefused).toBeUndefined();
+test("only settings that were read can be broken", async () => {
+  const path = ".agents/paws.yaml";
+  const git = createFakeGitReader({ [path]: "version: 1" });
+  const readBlob = async () => ({ ok: false as const, stderr: "loose object is corrupt" });
+  expect(await readMirrorRepositoryConfig("mirror", { ...git, readBlob })).toMatchObject({
+    kind: "unavailable",
+    unread: true,
+  });
+  const folder = createFakeGitReader({ [`${path}/x`]: "version: 1" });
+  const broken = await readMirrorRepositoryConfig("mirror", folder);
+  expect(broken.error).toContain("is not a file");
+  expect(broken.kind).toBeUndefined();
 });

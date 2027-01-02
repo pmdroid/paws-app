@@ -1,4 +1,4 @@
-import { and, asc, count, eq, inArray, isNull, or, sql } from "drizzle-orm";
+import { and, count, eq, inArray, isNull, or, sql } from "drizzle-orm";
 import type { PolicyOutageReason } from "../core";
 import { repositoryIdSql } from "./repository-id";
 import { type Q, type Steps, type Db } from "./db";
@@ -146,46 +146,17 @@ export function* setPolicyOutageQuestionSteps(
   );
 }
 
-export function* queuedRepositoryItemIdsSteps(q: Q, repository: string): Steps<string[]> {
-  const { workItem: item, workItemRepository: repo } = q.t;
-  const rows = yield* q.all(
-    q.orm
-      .select({ id: item.id })
-      .from(item)
-      .innerJoin(repo, eq(repo.itemId, item.id))
-      .where(
-        and(
-          eq(item.state, "queued"),
-          eq(item.cancelRequested, 0),
-          eq(sql`lower(${repositoryIdSql(repo)})`, repository.toLowerCase()),
-        ),
-      )
-      .orderBy(asc(item.id)),
-  );
-  return rows.map(({ id }) => id);
-}
+export const policyOutageReason = (repository: string, path: string): string =>
+  `policy_outage:${path}:${repository.toLowerCase()}`;
 
-const POLICY_OUTAGE = "policy_outage";
-
-// Why: An item can ask before it is bound to a repository, so the question itself names it.
-export function policyOutageReason(repository: string): string {
-  return `${POLICY_OUTAGE}:${repository.toLowerCase()}`;
-}
-
-export function* lockPolicyOutageQuestionsSteps(
+export function* openPolicyOutageQuestionsSteps(
   q: Q,
-  repository: string,
-  questionId: string | null,
-): Steps<{ id: string; body: string }[]> {
-  const { question, workItemRepository: repo } = q.t;
-  const bound = q.orm
-    .select({ id: repo.itemId })
-    .from(repo)
-    .where(eq(sql`lower(${repositoryIdSql(repo)})`, repository.toLowerCase()));
-  // Why: Questions of an older Paws name no repository, so only the repository of their item tells.
+  about: { repository: string; path: string; opening: string },
+): Steps<{ id: string }[]> {
+  const { question } = q.t;
   return yield* q.all(
     q.orm
-      .select({ id: question.id, body: question.body })
+      .select({ id: question.id })
       .from(question)
       .where(
         and(
@@ -193,13 +164,15 @@ export function* lockPolicyOutageQuestionsSteps(
           inArray(question.status, ["open", "queued"]),
           isNull(question.cancelledAt),
           or(
-            eq(question.reason, policyOutageReason(repository)),
-            and(eq(question.reason, POLICY_OUTAGE), inArray(question.itemId, bound)),
-            questionId === null ? undefined : eq(question.id, questionId),
+            eq(question.reason, policyOutageReason(about.repository, about.path)),
+            and(
+              eq(question.reason, "policy_outage"),
+              sql`starts_with(lower(${question.body}), lower(${about.opening}))`,
+            ),
           ),
         ),
       )
-      .orderBy(asc(question.id))
+      .orderBy(question.id)
       .for("update"),
   );
 }

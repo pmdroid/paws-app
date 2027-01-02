@@ -85,8 +85,7 @@ export type RepositoryConfig = import("../closeout-spec").PolicyReadError &
     splits?: RepositorySplits;
     mainCommit?: string;
     missing?: true;
-    /* Security: Main itself couldn't be read, and not for a moment only, such as after Paws lost its access. An older copy must not start work then. */
-    mainRefused?: true;
+    unread?: boolean;
     error?: string;
     // Why: The key that the schema refused, so that nobody has to look for it in `error`.
     setting?: string;

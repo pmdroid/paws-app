@@ -22,6 +22,7 @@ export class PolicyReadUnavailable extends Error {
     readonly retryAfterMs?: number,
     readonly path = ".agents/closeout.yaml",
     readonly cached = false,
+    readonly unread = false,
   ) {
     super(message);
   }

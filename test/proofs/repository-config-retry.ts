@@ -8,6 +8,7 @@ import {
 import { seed } from "../pglite-fixtures";
 import { workspaceWithRunners } from "../runner-slot-fixture";
 import type { TestIssue } from "../start-work";
+import { fixtureRepositoryConfig } from "../fixture-agents";
 import { ACME, ACME_B, type Proof } from "./harness";
 
 const clock = new FakeClock(Date.now());
@@ -87,6 +88,32 @@ export default {
       "the waiting issue reads the file again by itself",
       await proof.waitFor("another read", () => reads > failed),
       reads,
+    );
+    let stalls = 0;
+    readConfig = async () => {
+      stalls++;
+      throw new Error("Git took too long to answer.");
+    };
+    for (let pass = 1; pass <= 18; pass++) {
+      clock.advance(121_000);
+      await proof.waitFor(`stalled read ${pass}`, async () => {
+        await proof.dispatch();
+        return stalls >= pass;
+      });
+    }
+    proof.expect(
+      "reads that keep stalling for over 30 minutes only make the issue wait",
+      (await waitsFor(ACME_B, "Could not read `.agents/paws.yaml`")) &&
+        (await proof.itemState(ACME_B)) === "queued" &&
+        (await proof.questions()).length === 0 &&
+        (await getPolicyOutage(proof.store, ACME.repository)) === null,
+      stalls,
+    );
+    readConfig = fixtureRepositoryConfig;
+    clock.advance(4 * 60_000);
+    proof.expect(
+      "the next read that works starts the issue",
+      await proof.waitFor("the first turn", () => proof.launches.length === 1),
     );
   },
 } satisfies Proof;

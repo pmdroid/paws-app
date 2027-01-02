@@ -33,7 +33,6 @@ import {
   confirmedOriginMain,
   filled,
   loadFileAt,
-  type FileFault,
   ROOT_FILE_MAX_BYTES,
   loadRootFilesAt,
   loadPolicy,
@@ -583,7 +582,7 @@ const UPSTREAM_MAIN = "refs/paws/upstream-main";
 export async function upstreamMainFile(
   repo: string,
   path: string,
-): Promise<{ ok: true; bytes: Uint8Array | null } | FileFault> {
+): Promise<{ ok: true; bytes: Uint8Array | null } | { ok: false; message: string }> {
   if (!statSync(repo, { throwIfNoEntry: false })?.isDirectory())
     return { ok: false, message: `${repo} is not cloned` };
   const main = await git(
@@ -601,13 +600,16 @@ export async function trustedMainFile(
   path: string,
   remote?: GitReader,
   commit?: string,
-): Promise<{ ok: true; bytes: Uint8Array | null; commit: string } | (FileFault & PolicyReadError)> {
+): Promise<
+  | { ok: true; bytes: Uint8Array | null; commit: string }
+  | ({ ok: false; message: string; unread?: true } & PolicyReadError)
+> {
   const reader = remote ?? gitReader;
   if (reader === mirrorReader && !statSync(repo, { throwIfNoEntry: false })?.isDirectory())
-    return { ok: false, message: `${repo} is not cloned` };
+    return { ok: false, message: `${repo} is not cloned`, unread: true };
   const input = { repo, git: readerAt(reader, commit) };
   const main = await confirmedOriginMain(input);
-  if (!main.ok) return main;
+  if (!main.ok) return { ...main, unread: true };
   const file = await filled(input, () => loadFileAt(input, main.commit, path));
   return file.ok ? { ...file, commit: main.commit } : file;
 }
