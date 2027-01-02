@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import screens from "../../../../test/dashboard-screens/overview";
 import type { OverviewResponse } from "../contract";
+import { conversations } from "./inbox";
 import { issueLane } from "./issue-filter";
 import { workLanes } from "./overview-view";
 
@@ -16,4 +17,10 @@ test("queued work is in progress while its issue VM starts, and waits without on
     const shown = workLanes(overview).filter(({ rows }) => rows.includes(id));
     expect(shown.map((one) => one.id)).toEqual([lane]);
   }
+});
+
+test("the Overview inbox lists no queued work, whether its issue VM starts or it waits", () => {
+  const listed = conversations(overview).map(({ id }) => id);
+  expect(listed.length).toBeGreaterThan(0);
+  for (const id of ["PAW-289", "PAW-292", "PAW-288"]) expect(listed).not.toContain(id);
 });
