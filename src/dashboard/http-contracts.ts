@@ -727,6 +727,7 @@ const vmAttempt = z.object({
   attempt: number,
   provider: text,
   providerLabel: optional,
+  listed: z.literal(true).optional(),
   state: z.enum(ISSUE_VM_STATES),
   runner: nullable,
   host: nullable,

@@ -15,7 +15,7 @@ import {
 import {
   createFakeRepositoryConfigReader,
   createRepositoryVmReader,
-  type RepositoryVm,
+  type RepositoryVmRead,
 } from "../../src/repository-config";
 import { dispatch } from "../../src/scheduler";
 import { handleVmHostRunnerRequest, type VmHostRunnerView } from "../../src/vm-hosts";
@@ -68,7 +68,7 @@ export default {
     );
     const repo = createFakeRepositoryConfigReader();
     const driver = createFakeIssueVmDriver();
-    const pass = async (read?: () => RepositoryVm | undefined, readOnly?: string) => {
+    const pass = async (read?: () => RepositoryVmRead | undefined, readOnly?: string) => {
       const { vm: file } = await repo.read(REPOSITORY);
       const options = {
         now: NOW,
@@ -114,14 +114,29 @@ export default {
     git.fetchOriginMain = () => Promise.reject(new Error("fake git failure"));
     const rejected = await waitFor(() => reader("throwing-mirror"));
     proof.expect("both read failures log once", errors.length === 2, errors.map(String));
-    proof.expect("a rejected read supplies defaults", Bun.deepEquals(rejected, { packages: [] }));
+    proof.expect(
+      "a rejected read says that the file could not be read",
+      rejected?.error === "`.agents/paws.yaml` could not be read",
+      rejected,
+    );
     await pass(readDefault);
+    const unread = (await listItemHolds(db)).find((entry) => entry.itemId === "default");
+    proof.expect(
+      "a timed-out config creates no VM and the item says why",
+      (await spec("default")) === undefined &&
+        unread?.blockers[0]?.includes("could not be read in time") === true,
+      unread,
+    );
+    repo.files.set(REPOSITORY, "version: 1\nvm:\n  providers: [host]\n");
+    await pass();
     const remaining = await db.run((q) => listIssueVmOversizeSteps(q, workspace.id));
     proof.expect("a fitting request clears the record", remaining.length === 0, remaining);
     const defaultSize = await spec("default");
     proof.expect(
-      "a timed-out config gives 4 vCPU and 8 GB",
-      defaultSize?.vcpus === 4 && defaultSize.memoryGb === 8,
+      "the next good read gives 4 vCPU and 8 GB on a listed provider",
+      defaultSize?.vcpus === 4 &&
+        defaultSize.memoryGb === 8 &&
+        Bun.deepEquals(defaultSize.providers, ["host"]),
       defaultSize,
     );
     repo.files.set(

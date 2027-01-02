@@ -210,6 +210,24 @@ describe("parseRepositoryConfig", () => {
     });
   });
 
+  test("vm.providers keeps the order of the file", () => {
+    expect(
+      parseRepositoryConfig("version: 1\nvm:\n  providers: [boat, host, other-cloud]\n"),
+    ).toEqual({ vm: { providers: ["boat", "host", "other-cloud"], packages: [] } });
+  });
+
+  test.each([
+    ["[]", "/vm/providers must NOT have fewer than 1 items"],
+    ["[boat, host, boat]", "/vm/providers must NOT have duplicate items"],
+    ["[Boat]", "/vm/providers/0 must match pattern"],
+    ["boat", "/vm/providers must be array"],
+  ])("vm.providers %s makes the file invalid", (providers, reason) => {
+    expect(parseRepositoryConfig(`version: 1\nvm:\n  providers: ${providers}\n`)).toEqual({
+      vm: { packages: [] },
+      error: expect.stringContaining(reason),
+    });
+  });
+
   test.each([
     "unknown: {}",
     "reviewer: { model: opus }",
