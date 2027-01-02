@@ -364,6 +364,7 @@ export function createLinearIssueProvider(options: LinearIssueProviderOptions): 
         if (state === "canceled" || state === "duplicate") continue;
         blockers.set(id, {
           externalId: id,
+          ...(edge.blockerIdentifier ? { key: edge.blockerIdentifier } : {}),
           ...(labels ? { labels } : {}),
           ...(state === "completed" ? { closed: true } : {}),
         });

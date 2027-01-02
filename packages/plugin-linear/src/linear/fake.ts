@@ -1,13 +1,12 @@
 import type { BriefIssueRead } from "./brief-issue";
 import type { LinearMergeContext } from "./merge-context";
-import type { TrackerRequestOptions } from "./adapter";
+import type { LinearDependencyEdge, TrackerRequestOptions } from "./adapter";
 import type { LinearIssueClosed } from "./administration";
 import type { IssuePullRequest } from "./issue-pulls";
 import type { LinearIssueContext } from "./issue-context";
 import type {
   RepositorySuggestion,
   RepositoryHints,
-  DependencyEdge,
   EpicSnapshot,
   SubIssue,
   ProgressUpdate,
@@ -68,7 +67,7 @@ export type FakeTracker = LinearSessionAdapter &
       identifier: string,
       options?: TrackerRequestOptions,
     ): Promise<BriefIssueRead | null>;
-    deps: Map<string, readonly DependencyEdge[]>;
+    deps: Map<string, readonly LinearDependencyEdge[]>;
     blockerReads: string[][];
     blockerFailures: Error[];
     progress: ProgressUpdate[];
@@ -93,7 +92,7 @@ export function createFakeTracker(epics: readonly EpicSnapshot[] = []): FakeTrac
   const byId = new Map(epics.map((epic) => [epic.linearIssueId, epic]));
   const briefParents = new Map<string, string>();
   const briefReads: string[] = [];
-  const deps = new Map<string, readonly DependencyEdge[]>();
+  const deps = new Map<string, readonly LinearDependencyEdge[]>();
   const blockerReads: string[][] = [];
   const blockerFailures: Error[] = [];
   const progress: ProgressUpdate[] = [];
@@ -291,7 +290,10 @@ export function createFakeTracker(epics: readonly EpicSnapshot[] = []): FakeTrac
       return epic;
     },
     async listDeps(linearIssueId) {
-      return deps.get(linearIssueId) ?? [];
+      return (deps.get(linearIssueId) ?? []).map((edge) => {
+        const identifier = byId.get(edge.blockerLinearIssueId)?.identifier;
+        return identifier ? { blockerIdentifier: identifier, ...edge } : edge;
+      });
     },
     async listBlockers(linearIssueIds) {
       blockerReads.push([...linearIssueIds]);

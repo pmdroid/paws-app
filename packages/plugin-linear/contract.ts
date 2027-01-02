@@ -30,7 +30,7 @@ const ISSUE = {
   inverseRelations: page([
     {
       type: "blocks",
-      issue: { id: "issue-0", state: { type: "started" }, labels: page() },
+      issue: { id: "issue-0", identifier: "PAS-0", state: { type: "started" }, labels: page() },
       relatedIssue: { id: "issue-1" },
     },
   ]),
