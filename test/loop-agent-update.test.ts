@@ -12,6 +12,7 @@ import { workspaceAdmission } from "./fake-workspace";
 import { tempStore } from "./pglite";
 import { waitFor as waitUntil } from "./wait-for";
 
+const waitForModule = new URL("./wait-for.ts", import.meta.url).pathname;
 const fakeAgent = new URL("../src/acp/testing/fake-agent.ts", import.meta.url).pathname;
 
 function waitFor(file: string): FakeScript["steps"][number] {
@@ -20,7 +21,8 @@ function waitFor(file: string): FakeScript["steps"][number] {
     command: "bun",
     args: [
       "-e",
-      `while (!(await Bun.file(${JSON.stringify(file)}).exists())) await Bun.sleep(10);`,
+      `const { waitFor } = await import(${JSON.stringify(waitForModule)});
+       await waitFor(() => Bun.file(${JSON.stringify(file)}).exists(), { timeoutMs: 60_000 });`,
     ],
   };
 }

@@ -1243,7 +1243,7 @@ export class Orchestrator {
   private readonly activitySeqs = new Map<string, Map<string, number>>();
   private readonly posts: (() => Promise<void>)[] = [];
   private posting: Promise<void> | null = null;
-  private waitFaces = new Map<string, string>();
+  private askedModels = new Map<string, string>();
   private readonly updates = createUpdateLimiter(() => this.now());
   private readonly replies = new Map<string, { turn: string; count: number }>();
 
@@ -9650,9 +9650,8 @@ export class Orchestrator {
   private waitNoteState(): WaitNoteState {
     return {
       store: this.store,
-      waitFaces: () => this.waitFaces,
+      askedModels: () => this.askedModels,
       now: () => this.now(),
-      jobCurrentSteps: (q, itemId) => this.jobCurrentSteps(q, itemId),
       askMissingModelSteps: (q, item, missing) => this.askMissingModelSteps(q, item, missing),
     };
   }

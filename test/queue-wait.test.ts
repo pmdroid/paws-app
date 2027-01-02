@@ -24,6 +24,7 @@ import {
   syncSteps,
   syncWorkspaceMember,
   type Db,
+  type ItemRunnerVerdicts,
 } from "../src/db";
 import { noteQueued, noteWaits, type WaitNoteState } from "../src/loop/wait-notes";
 import { dispatch } from "../src/scheduler";
@@ -37,7 +38,7 @@ import { tempHome } from "./helpers";
 import { workspaceAdmission } from "./fake-workspace";
 import { toldOutside } from "./status-world";
 import { tempStore } from "./pglite";
-import { NOW, workspaceWithRunners } from "./runner-slot-fixture";
+import { NOW, REPOSITORY, workspaceWithRunners } from "./runner-slot-fixture";
 
 const HOUR = 60 * 60 * 1000;
 const DAY = 24 * HOUR;
@@ -153,8 +154,7 @@ test("a queued VM has a session wait without a slot position and the timeout use
   const state: WaitNoteState = {
     store: db,
     now: () => clock.now(),
-    waitFaces: () => new Map(),
-    jobCurrentSteps: () => syncSteps(() => true),
+    askedModels: () => new Map(),
     askMissingModelSteps: () => syncSteps(() => false),
   };
   try {
@@ -199,6 +199,53 @@ test("a queued VM has a session wait without a slot position and the timeout use
     await noteQueued(state, [item.id]);
     expect(await listOutbox(db)).toEqual([]);
     expect((await queueQuestion(db, item.id, clock.now()))?.body).toContain(starting);
+  } finally {
+    await close();
+  }
+});
+
+test("a model that no runner offers is asked about, though the work already waited for a runner", async () => {
+  const { db, close } = await tempStore();
+  try {
+    const { id, version } = await insertQueuedItem(db, { id: "waiting", now: NOW });
+    const asked: string[][] = [];
+    const kept = new Map<string, string>();
+    const state: WaitNoteState = {
+      store: db,
+      now: () => NOW,
+      askedModels: () => kept,
+      askMissingModelSteps: (_q, _item, { alternatives }) =>
+        syncSteps(() => {
+          asked.push([...alternatives]);
+          return false;
+        }),
+    };
+    const look = (models?: string[]) =>
+      noteWaits(
+        state,
+        [
+          {
+            ...{ kind: "runner", itemId: id, version, position: 1, restart: null },
+            ...{ sessionId: "session", identifier: "PAS-1" },
+          },
+        ],
+        new Map([
+          [
+            id,
+            {
+              ...{ repository: REPOSITORY, agent: "codex", agentLabel: "Codex", model: "gone" },
+              runners: [{ id: "r", name: "r", rejection: "x", hostConfig: null, models }],
+            } as ItemRunnerVerdicts,
+          ],
+        ]),
+      );
+    await look();
+    expect(asked).toEqual([]);
+    await look(["a"]);
+    await look(["a"]);
+    expect(asked).toEqual([["a"]]);
+    await look(["b", "a"]);
+    expect(asked).toEqual([["a"], ["b", "a"]]);
   } finally {
     await close();
   }

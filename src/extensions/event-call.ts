@@ -29,7 +29,9 @@ export function createEventCall(store: Db, own: OwnExtensions, stop: AbortSignal
       const busy = working.get(name) ?? 0;
       if (busy >= AT_ONCE) throw new OutboxWait("The plugin is busy.", BUSY_MS);
       working.set(name, busy + 1);
-      return () => void working.set(name, working.get(name)! - 1);
+      return () => {
+        working.set(name, working.get(name)! - 1);
+      };
     },
     /* Invariant: Null when the plugin is done with the event. */
     async call(

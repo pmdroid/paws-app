@@ -174,7 +174,9 @@ export default {
       ) === true,
       packageCommand,
     );
-    const provisioned = ["requested", "creating", "packages", "installing", "connecting", "online"];
+    const provisioned = [
+      ...["requested", "creating", "securing", "packages", "installing", "connecting", "online"],
+    ];
     proof.expect(
       "exe.dev reports each provisioning phase and waits online until dispatch",
       Bun.deepEquals(phases.get("first"), provisioned),
@@ -333,7 +335,8 @@ export default {
       );
       await sweep();
       const seen = phases.get(itemId);
-      const expected = provisioned.filter((phase) => packages.length || phase !== "packages");
+      const booted = provisioned.toSpliced(provisioned.indexOf("securing") + 1, 0, "booting");
+      const expected = booted.filter((phase) => packages.length || phase !== "packages");
       proof.expect(
         `Boat reports the provisioning phases for ${itemId}`,
         Bun.deepEquals(seen, expected),
@@ -341,28 +344,6 @@ export default {
       );
       await setState(itemId, "cancelled");
       await sweep();
-    }
-    for (let index = 0; index < provisioned.length; index += 1) {
-      clock.advance(31_000);
-      await proof.flushPosts();
-    }
-    for (const [itemId, count] of [
-      ["first", 1],
-      ["third", 0],
-      ["boat-packages", 1],
-      ["boat-plain", 0],
-    ] as const) {
-      const lines = (await proof.posts()).filter(
-        ({ itemId: posted, kind, body }) =>
-          posted === itemId &&
-          kind === "thought" &&
-          body === "Installing the repository's packages on the issue VM.",
-      );
-      proof.expect(
-        `The session gets the package phase ${count} time(s) for ${itemId}`,
-        lines.length === count,
-        lines,
-      );
     }
   },
 } satisfies Proof;

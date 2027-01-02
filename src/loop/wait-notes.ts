@@ -15,9 +15,9 @@ import { queuedNoticeSteps } from "./fix-round-notice";
 
 export type WaitNoteState = {
   readonly store: Db;
-  readonly waitFaces: () => Map<string, string>;
+  // Why: A model that somebody already answered for isn't asked about again, until the offer changes.
+  readonly askedModels: () => Map<string, string>;
   readonly now: () => number;
-  readonly jobCurrentSteps: (q: Q, itemId: string) => Steps<boolean>;
   readonly askMissingModelSteps: (
     q: Q,
     item: WorkItemRecord,
@@ -39,39 +39,23 @@ export async function noteWaits(
         yield* askStoppedBlockersSteps(q, item, state.now(), origin);
     });
 
+  const asked = state.askedModels();
   const current = new Set(waits.map((wait) => wait.itemId));
-  const faces = state.waitFaces();
-  for (const itemId of faces.keys()) if (!current.has(itemId)) faces.delete(itemId);
-  for (const wait of waits)
-    await state.store.transaction((q) =>
-      noteWaitSteps(state, q, wait, modelVerdicts?.get(wait.itemId)),
-    );
-}
-
-function* noteWaitSteps(
-  state: WaitNoteState,
-  q: Q,
-  given: ItemWait,
-  verdicts?: ItemRunnerVerdicts,
-): Steps<void> {
-  const wait = sortedWait(given);
-  const face = JSON.stringify(wait);
-  if (state.waitFaces().get(wait.itemId) === face) return;
-  const item = yield* getWorkItemSteps(q, wait.itemId, wait.kind === "runner" && !!verdicts?.model);
-  if (!item || item.version !== wait.version) return;
-  if (wait.kind === "runner" && verdicts?.model) {
+  for (const itemId of asked.keys()) if (!current.has(itemId)) asked.delete(itemId);
+  for (const wait of waits) {
+    const verdicts = modelVerdicts?.get(wait.itemId);
+    if (wait.kind !== "runner" || !verdicts?.model) continue;
+    const { agent, model } = verdicts;
     const options = missingModelOptions(verdicts.runners);
-    if (
-      options &&
-      (yield* state.askMissingModelSteps(
-        q,
-        item,
-        new RunnerModelUnavailable("implementer", verdicts.agent, verdicts.model, options, []),
-      ))
-    )
-      return;
+    const face = JSON.stringify([wait.version, agent, model, options?.toSorted()]);
+    if (!options || asked.get(wait.itemId) === face) continue;
+    await state.store.transaction(function* (q) {
+      const item = yield* getWorkItemSteps(q, wait.itemId, true);
+      if (!item || item.version !== wait.version) return;
+      const missing = new RunnerModelUnavailable("implementer", agent, model, options, []);
+      if (!(yield* state.askMissingModelSteps(q, item, missing))) asked.set(wait.itemId, face);
+    });
   }
-  state.waitFaces().set(wait.itemId, face);
 }
 
 /* Why: The status says what queued work waits for. Only the pull request gets a note of its own. */
@@ -87,11 +71,4 @@ export async function noteQueued(
       if (yield* hasOpenItemJobSteps(q, JOB_KIND.start, item.id)) return;
       yield* queuedNoticeSteps(q, item.id, now);
     });
-}
-
-function sortedWait(wait: ItemWait): ItemWait {
-  const natural = (a: string, b: string) => a.localeCompare(b, "en", { numeric: true });
-  if (wait.kind === "blocked") return { ...wait, blockers: wait.blockers.toSorted(natural) };
-  if (wait.kind === "overlap") return { ...wait, files: wait.files.toSorted(natural) };
-  return wait;
 }
