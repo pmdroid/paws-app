@@ -152,7 +152,7 @@ test("only a refusal from Paws itself is final, and a request too large for the 
     hostname: "127.0.0.1",
     port: 0,
     tls: SERVER_TLS,
-    fetch: () => Response.json({ error: "Runner work is fenced." }, { status }),
+    fetch: () => Response.json({ error: "Runner work is fenced.", code: "fenced" }, { status }),
   });
   const ask = async (origin: string, letter = "a") => {
     const call = {

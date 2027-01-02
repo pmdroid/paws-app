@@ -54,6 +54,7 @@ import {
   runnerAccountEchoed,
   type RunnerHealthResult,
   savedRunnerCommand,
+  runnerRefusal,
 } from "../runner-protocol";
 
 const requestSchema = z.discriminatedUnion("type", [
@@ -550,7 +551,7 @@ export function createRunnerHealth(options: {
       } catch (caughtError2) {
         journalCaught(caughtError2, "runner-health.fetch.json", null);
         return jsonResponse(
-          { error: "Runner health result was rejected." },
+          { error: "Runner health result was rejected.", ...runnerRefusal(caughtError2) },
           runnerFailureStatus(caughtError2),
         );
       }

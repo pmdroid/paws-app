@@ -19,7 +19,7 @@ import { spawnArgv } from "../closeout-spec";
 import { journalCaught } from "../journal";
 import { publicAddress } from "../public-address";
 import { RUNNER_TOOL_LIMITS, redactAgentText, type RunnerTool } from "../runner-protocol";
-import { executableFromArchive, validateToolOutput } from "./tool-safety";
+import { executableFromArchive, toolError, validateToolOutput } from "./tool-safety";
 import { EGRESS_LAUNCHER, openToolEgress } from "./tool-egress";
 import { sealedCheckCommand, type SealedLaunchFile } from "./sealed-launch";
 import { trustedCheckInstall } from "./isolated-guest";
@@ -48,7 +48,7 @@ async function open(raw: string, transport: ToolTransport, signal: AbortSignal) 
     signal.throwIfAborted();
     const address = addresses[0];
     if (!address || !addresses.every(publicAddress))
-      throw new Error(`The tool address ${host} is not on the public internet.`);
+      throw toolError("download", `The tool address ${host} is not on the public internet.`);
     /* Security: The connection goes to the address that was checked, so a second DNS answer can't
      * send it into a private network.
      */
@@ -87,19 +87,19 @@ async function download(
   const response = await open(tool.url, transport, signal);
   if (response.status !== 200 || !response.body) {
     await response.body?.cancel().catch(() => undefined);
-    throw new Error(`Downloading ${tool.name} failed: HTTP ${response.status}.`);
+    throw toolError("download", `Downloading ${tool.name} failed: HTTP ${response.status}.`);
   }
   const chunks: Uint8Array[] = [];
   let size = 0;
   for await (const chunk of response.body) {
     size += chunk.byteLength;
-    if (size > limit) throw new Error(`${tool.name} is larger than ${limit} bytes.`);
+    if (size > limit) throw toolError("size_limit", `${tool.name} is larger than ${limit} bytes.`);
     chunks.push(chunk);
   }
   signal.throwIfAborted();
   const bytes = Buffer.concat(chunks, size);
   if (digest(bytes) !== tool.sha256)
-    throw new Error(`${tool.name} does not match its checksum and was not run.`);
+    throw toolError("checksum", `${tool.name} does not match its checksum and was not run.`);
   return bytes;
 }
 
@@ -162,7 +162,7 @@ export async function runTool(
   const stage = input.tool.stage;
   const platform = process.arch;
   if (stage && platform !== "x64" && platform !== "arm64")
-    throw new Error("This check tool has no download for the runner architecture.");
+    throw toolError("download", "This check tool has no download for the runner architecture.");
   const chosen = stage?.downloads[platform as "x64" | "arm64"];
   const tool = { ...input.tool, ...(chosen ?? {}) };
   if (stage) {
@@ -170,12 +170,15 @@ export async function runTool(
       trustedCheckInstall("/usr/bin/python3");
       trustedCheckInstall("/usr/bin/bwrap");
     } catch {
-      throw new Error("The check tool could not start in its isolated environment.");
+      throw toolError("sandbox", "The check tool could not start in its isolated environment.");
     }
     for (const path of stage.refuseCandidateFiles ?? []) {
       try {
         lstatSync(join(input.cwd, path));
-        throw new Error("The checkout contains a scanner configuration not allowed by this check.");
+        throw toolError(
+          "configuration",
+          "The checkout contains a scanner configuration not allowed by this check.",
+        );
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
       }
@@ -303,15 +306,19 @@ export async function runTool(
   }
   signal.throwIfAborted();
   if (egress?.failed())
-    throw new Error("The check tool could not reach an approved HTTPS destination.");
+    throw toolError(
+      "https_destination",
+      "The check tool could not reach an approved HTTPS destination.",
+    );
   if (
     !ran.started ||
     (stage && (ran.stderr.startsWith("bwrap:") || ran.stderr.startsWith("paws sealed launch:")))
   )
-    throw new Error(`${tool.name} could not start in its isolated environment.`);
-  if (ran.timedOut) throw new Error(`${tool.name} ran longer than ${tool.timeoutSeconds} seconds.`);
+    throw toolError("sandbox", `${tool.name} could not start in its isolated environment.`);
+  if (ran.timedOut)
+    throw toolError("timed_out", `${tool.name} ran longer than ${tool.timeoutSeconds} seconds.`);
   if (ran.stdoutBytes.length > limits.outputBytes)
-    throw new Error(`${tool.name} wrote more than ${limits.outputBytes} bytes.`);
+    throw toolError("size_limit", `${tool.name} wrote more than ${limits.outputBytes} bytes.`);
   if (ran.exitCode === null) throw new Error(`${tool.name} was stopped by a signal.`);
   return {
     exitCode: ran.exitCode,

@@ -1,0 +1,3 @@
+ALTER TABLE "question" ADD COLUMN "commits" jsonb;--> statement-breakpoint
+ALTER TABLE "execution" ADD COLUMN "reason_code" text;--> statement-breakpoint
+ALTER TABLE "execution" ADD CONSTRAINT "execution_check_reason_code" CHECK ("execution"."reason_code" IS NULL OR "execution"."reason_code" IN ('timed_out', 'checksum', 'download', 'size_limit', 'configuration', 'history', 'https_destination', 'output_format', 'shared_runner', 'sandbox', 'no_issue_vm'));

@@ -1,15 +1,20 @@
 import { expect, test } from "bun:test";
-import { rmSync } from "node:fs";
-import type { AcpEvent } from "../src/acp";
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { eq, isNotNull, ne } from "drizzle-orm";
+import type { AcpEvent } from "../src/acp";
 import {
+  CommitAttributionRejected,
   FakeClock,
   JOB_KIND,
+  rejectedAttribution,
   SavedWorkRewritten,
   WAIT_REASONS,
   type CloseoutHelpCause,
 } from "../src/core";
 import {
+  answeredItemQuestionCommitsSteps,
   claimNextJob,
   enqueueJob,
   FLOW_QUEUE,
@@ -21,6 +26,7 @@ import {
   putWorkspaceUser,
   recordItemPullRequest,
   recordSessionActivitySteps,
+  runnerAnswer,
   saveCheckpoint,
   sessionFinishedSteps,
   syncWorkspaceMember,
@@ -52,7 +58,7 @@ import type { MergeStep } from "../src/merge/step";
 import { definePlugin, type CodeHost } from "../src/plugins";
 import { handlePluginSettings } from "../src/settings";
 import { fullAgentTranscript } from "../src/runner-transcripts";
-import { findOpenQuestion, getQuestion } from "../src/questions";
+import { askSteps, findOpenQuestion, getQuestion } from "../src/questions";
 import { ownParts } from "../src/workflows/own-steps";
 import { fakeVmProvider } from "./fake-vm-provider";
 import { BEFORE_MERGE, withFlow } from "./flow-run";
@@ -79,6 +85,27 @@ import {
   runWithFault,
   signedOut,
 } from "./transient-faults-support";
+import {
+  attributionReturnHandoff,
+  FOREIGN_COMMITS_REASON,
+  foreignCommitsQuestion,
+  KEEP_FOREIGN_COMMITS,
+} from "../src/loop/attribution-return";
+import { startupFailure } from "../src/loop/session-activity";
+import { toolFailure } from "../src/loop/stage-tool";
+import { AgentSignInError, RunnerRequestError } from "../src/runner-daemon";
+import {
+  RunnerGrantExpired,
+  RunnerWorkFencedError,
+  type RunnerCommand,
+  type RunnerResult,
+  type RunnerToolFailure,
+} from "../src/runner-protocol";
+import { openRunnerRuntime } from "../src/runner-runtime";
+import { commitRejection } from "./commit-rejection";
+import { workRefusal } from "./paws-refusal";
+import { acceptedBundles } from "./run-bundle-fake";
+import { waitFor } from "./wait-for";
 
 /* Invariant: Each story runs twice, once with Paws' words and once with every word below replaced.
    The facts stay the same, so the decisions have to be the same. */
@@ -727,5 +754,156 @@ test("each cause of a Closeout question offers and does the same with other word
       "Retry Closeout": ["verifying", [JOB_KIND.reverify], null],
       Stop: ["failed", [], null],
     },
+  });
+}, 60_000);
+
+const COMMIT = "c".repeat(40);
+
+/* Why: A turn that gets no sign-in, and whose result then meets each answer that Paws can refuse it with. */
+async function refusedTurn(words: Words) {
+  const root = mkdtempSync(join(tmpdir(), "paws-words-runner-"));
+  const own = { runnerUid: process.getuid!() };
+  for (const name of ["spool", "results"]) mkdirSync(join(root, name), { mode: 0o700 });
+  const at = Date.now();
+  let clock = 0;
+  const calls: string[] = [];
+  const refuse = async (error: Error) => {
+    const { status, method, path, reason, code } = await workRefusal(error);
+    return new RunnerRequestError(status, method, path, 1, words.changed ? OTHER : reason, code);
+  };
+  const command = {
+    ...{ id: "command", type: "run", runnerId: "runner", workspaceId: "ws", runId: "run" },
+    ...{ itemId: "item", generation: 1, issuedAt: at, expiresAt: at + 60 * MINUTE },
+    ...{ account: { bindingId: "binding", accountId: "account" }, prompt: "Test" },
+    profile: { agent: "claude", model: null },
+    repository: { id: "acme/app", baseSha: COMMIT },
+  } as RunnerCommand;
+  const runtime = await openRunnerRuntime({
+    ...{ root, home: root, repositoryRoot: join(root, "repositories") },
+    ...{ spool: { root: join(root, "spool"), ...own } },
+    ...{ results: { root: join(root, "results"), ...own } },
+    ...{ now: () => at, monotonic: () => clock, onError: () => {} },
+    networkGit: async () => {},
+    broker: {
+      start: async () => ({ alreadyAdmitted: false }),
+      stop: async () => {},
+      alive: () => true,
+    },
+    daemon: {
+      ...acceptedBundles(),
+      async prepareCredentials() {
+        const error = new AgentSignInError("sign_in_refused");
+        if (words.changed) error.message = OTHER;
+        throw error;
+      },
+      status: () => ({
+        ...{ phase: "paired", runnerId: "runner", workspaceId: "ws", fingerprint: "f" },
+        expiresAt: at + 60 * MINUTE,
+      }),
+      heartbeat: async () => ({
+        leases: [{ runId: "run", generation: 1, expiresAt: at + MINUTE }],
+        fenced: [],
+      }),
+      pollCommands: async () => ({ commands: [command], rejected: [] }),
+      pendingCommands: () => [command],
+      acknowledgeCommand: async () => {},
+      issueRunGrant: async () => ({ token: "token", expiresAt: at + MINUTE }),
+      sendEvent: async () => ({ duplicate: false }),
+      answers: async () => ({ answers: [] }),
+      uploadArtifact: async () => ({ ok: true }),
+      uploadTranscript: async (_run, { offset }) => ({ offset, duplicate: false }),
+      async finishTranscript() {
+        calls.push("finish");
+        if (calls.length < 3) throw await refuse(new RunnerGrantExpired());
+        return { uri: "transcript" };
+      },
+      async postResult(_run, _generation, { authRequired }) {
+        calls.push(authRequired ? "post: signed out" : "post");
+        throw await refuse(new RunnerWorkFencedError("The run is over"));
+      },
+    },
+  });
+  try {
+    await waitFor(async () => {
+      clock += 1_000;
+      await runtime.tick();
+      return calls.some((call) => call.startsWith("post")) && runtime.status().active === null;
+    });
+    for (const _ of [1, 2, 3]) {
+      clock += MINUTE;
+      await runtime.tick();
+    }
+    return calls;
+  } finally {
+    await runtime.stop();
+    rmSync(root, { recursive: true, force: true });
+  }
+}
+
+test.skipIf(process.platform !== "linux" || process.getuid!() === 0)(
+  "a runner that Paws refuses takes the same next step with other words",
+  async () => {
+    expect(await sameDecisions(refusedTurn)).toEqual([
+      ...["finish", "finish", "finish"],
+      "post: signed out",
+    ]);
+  },
+  30_000,
+);
+
+test("a rejected commit and a failed tool lead to the same next step with other words", async () => {
+  const story = async (words: Words) => {
+    const { db, close } = await tempStore();
+    try {
+      const at = 1_000;
+      const item = await startTestWork(db, testIssue("ACME-7"));
+      const said = (text: string) => (words.changed ? OTHER : text);
+      const rejected = (kind: "author" | "coauthor") => {
+        const { message, attribution, identities } = commitRejection(kind, COMMIT);
+        return new CommitAttributionRejected(said(message), attribution, identities);
+      };
+      const errors = [rejected("author"), rejected("coauthor"), new Error(said("It broke."))];
+      const state = { store: db, options: {}, activitySeqs: new Map(), now: () => at };
+      const asker = { itemId: item.id, runId: null, sessionId: item.sessionId! };
+      const body = foreignCommitsQuestion("paws/item", rejected("author"));
+      const { commits } = rejected("author").attribution;
+      const reason = FOREIGN_COMMITS_REASON;
+      await db.transaction((q) =>
+        askSteps(q, asker, "clarification", body, { now: at, reason, commits }),
+      );
+      await words.saved(db);
+      await seed(db, (q) =>
+        q.orm.update(q.t.question).set({ status: "answered", answer: KEEP_FOREIGN_COMMITS }),
+      );
+      const result = (kind?: RunnerToolFailure) =>
+        runnerAnswer({ runId: "run", generation: 1, commandId: "command" }, {
+          errorMessage: said("The scanner does not match its checksum and was not run."),
+          toolFailure: kind,
+        } as RunnerResult);
+      return {
+        startup: await Promise.all(errors.map((error) => startupFailure(state, item.id, error))),
+        back: errors.map((error) => {
+          const { attribution } = rejectedAttribution(error);
+          return attributionReturnHandoff(attribution, error.message) !== null;
+        }),
+        kept: await db.run((q) =>
+          answeredItemQuestionCommitsSteps(q, item.id, reason, KEEP_FOREIGN_COMMITS),
+        ),
+        tools: [result("checksum"), result()].map((came) =>
+          "failed" in came ? toolFailure(came.code).message : null,
+        ),
+      };
+    } finally {
+      await close();
+    }
+  };
+  expect(await sameDecisions(story)).toEqual({
+    startup: [false, false, true],
+    back: [false, true, false],
+    kept: [COMMIT],
+    tools: [
+      "The check tool checksum did not match.",
+      "The runner did not return a complete isolated check tool result.",
+    ],
   });
 }, 60_000);

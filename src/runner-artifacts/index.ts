@@ -23,6 +23,7 @@ import {
   RunnerArtifactChunkSchema,
   type RunnerArtifact,
   type RunnerArtifactChunk,
+  runnerRefusal,
 } from "../runner-protocol";
 import { runnerFailureStatus, type RunnerWork } from "../runner-work";
 import { runnerFileObjectNamesSteps, type Q } from "../db";
@@ -359,7 +360,7 @@ export function createRunnerArtifactStore(options: {
             { status: 422, headers: { "cache-control": "no-store" } },
           );
         return Response.json(
-          { error: "Runner artifact access is denied" },
+          { error: "Runner artifact access is denied", ...runnerRefusal(error) },
           {
             status: error instanceof RunnerArtifactStorageError ? 503 : runnerFailureStatus(error),
             headers: { "cache-control": "no-store" },

@@ -74,13 +74,17 @@ export function* latestRestartEventSteps(q: Q, itemId: string) {
   const { workItemEvent } = q.t;
   const row = yield* q.one(
     q.orm
-      .select({ reason: workItemEvent.reason, version: workItemEvent.version })
+      .select({
+        reason: workItemEvent.reason,
+        version: workItemEvent.version,
+        payloadDigest: workItemEvent.payloadDigest,
+      })
       .from(workItemEvent)
       .where(and(eq(workItemEvent.itemId, itemId), eq(workItemEvent.kind, "restart")))
       .orderBy(desc(workItemEvent.id))
       .limit(1),
   );
-  return row ? { reason: row.reason!, version: row.version } : null;
+  return row ? { ...row, reason: row.reason! } : null;
 }
 
 export function* branchHeldByOtherItemSteps(q: Q, branchName: string, itemId: string) {

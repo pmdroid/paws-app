@@ -244,6 +244,8 @@ export interface RunAgentResult {
   handoverFailure?: "commit" | "snapshot" | "publication";
   failureReason?: RunnerResult["failureReason"];
   missingObjects?: { commit: string; objects: string[] };
+  attribution?: RunnerResult["attribution"];
+  toolFailure?: RunnerResult["toolFailure"];
   transcriptPath?: string;
   authRequired: boolean;
   errorMessage?: string;

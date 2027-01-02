@@ -2152,10 +2152,7 @@ export function createRemoteAgentRunner(options: {
                     { type: "progress", text: event.text + "\n", visible: true, temporary: true },
                     origin,
                   );
-              } else if (
-                event.type === "progress" &&
-                !(event.notice && /^Installed runtimes /.test(event.text))
-              ) {
+              } else if (event.type === "progress") {
                 if (input.postUpdate && !event.notice)
                   await input.postUpdate.post(event.text, origin).catch((caughtError3) => {
                     journalCaught(caughtError3, "runner-backend.forItem.post", itemId);

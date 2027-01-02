@@ -335,8 +335,14 @@ test("commits of a main that moved on are not the agent's", async () => {
   expect(await answer("failed_run", id)).toEqual({ state: "published", head: sha });
 });
 
-const refusedAs = (reason: string) =>
-  ({ state: "refused", reason, message: expect.any(String) }) as unknown as RunPublication;
+const WRONG_AUTHOR = {
+  attribution: { kind: "author", commits: [expect.stringMatching(/^[a-f0-9]{40}$/)] },
+};
+const refusedAs = (reason: string, rejected = {}) =>
+  ({
+    ...{ state: "refused", reason, message: expect.any(String) },
+    ...rejected,
+  }) as unknown as RunPublication;
 
 test("each fault in a bundle is refused with its own reason", async () => {
   const checkout = (at: string) => git(`git switch -q --detach ${at}`);
@@ -396,7 +402,8 @@ test("each fault in a bundle is refused with its own reason", async () => {
   for (const [reason, make] of faults) {
     const id = await make();
     await publish(id);
-    expect(await answer("checkpoint", id)).toEqual(refusedAs(reason));
+    const rejected = reason === "wrong_author" ? WRONG_AUTHOR : {};
+    expect(await answer("checkpoint", id)).toEqual(refusedAs(reason, rejected));
   }
   expect(pushes()).toBe(0);
   expect(tipOf("checkpoint")).toBe("");

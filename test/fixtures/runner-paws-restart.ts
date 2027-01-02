@@ -40,12 +40,13 @@ import { readRunnerJob } from "../../src/runner-execution";
 import type { RunnerCommand, RunnerResult } from "../../src/runner-protocol";
 import { createRunnerResults } from "../../src/runner-results";
 import { openRunnerRuntime } from "../../src/runner-runtime";
-import { createRunnerWork, RUNNER_LIVE_GRACE_MS, runnerFailureStatus } from "../../src/runner-work";
+import { createRunnerWork, RUNNER_LIVE_GRACE_MS } from "../../src/runner-work";
 import { issueWorkspaceBootstrap, workspaceId, workspaceTokenHash } from "../../src/workspace";
 import { githubClient } from "../e2e-harness";
 import { workspaceAdmission } from "../fake-workspace";
 import { runtimeProcess } from "./runner-runtime-process";
 import { ownAgents, ownInferenceProviders } from "../plugin-sources";
+import { workRefusal } from "../paws-refusal";
 import { postedTexts } from "../start-work";
 import { waitFor } from "../wait-for";
 import { forGitHub } from "../github-repository";
@@ -415,13 +416,7 @@ const runtimeOptions: Parameters<typeof openRunnerRuntime>[0] = {
       try {
         return await services.work.issueGrant({ runnerId, runId, ...request });
       } catch (error) {
-        throw new RunnerRequestError(
-          runnerFailureStatus(error),
-          "POST",
-          "/grant",
-          0,
-          String(error),
-        );
+        throw await workRefusal(error as Error, "/grant");
       }
     },
     async sendEvent(event, token) {
