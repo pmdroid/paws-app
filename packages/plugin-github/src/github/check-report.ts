@@ -17,7 +17,7 @@ const runSchema = z.object({
   external_id: z.string().nullish(),
   html_url: z.string().nullish(),
 });
-const runsSchema = z.object({ check_runs: z.array(runSchema) });
+const runsSchema = z.object({ total_count: z.number(), check_runs: z.array(runSchema) });
 type Run = z.infer<typeof runSchema>;
 
 type Target = {
@@ -51,33 +51,51 @@ export function checkReportSignInProblem(
     : null;
 }
 
-export async function writeCheckReport(
-  target: Target,
+export function writeCheckReport(
+  { owner, repo }: Pick<Target, "owner" | "repo">,
   report: CheckReport,
+  signal: AbortSignal | undefined,
+  signIn: (signal: AbortSignal) => Promise<Pick<Target, "client" | "token" | "appId">>,
 ): Promise<{ url: string | null }> {
-  const { owner, repo } = target;
   const row = JSON.stringify([owner.toLowerCase(), repo.toLowerCase(), report.commit, report.key]);
   // Invariant: Two reports for one row never look for it at the same time, or both would create it.
-  return host().inTurn(`check-report:${row}`, target.signal, async (signal) => {
-    const at = { ...target, signal };
-    const last = await newestRun(at, report);
+  return host().inTurn(`check-report:${row}`, signal, async (turn) => {
+    const { client, token, appId } = await signIn(turn.signal);
+    const target = { client, token, appId, owner, repo, signal: turn.signal };
+    const last = await newestRun(target, report);
     // Why: GitHub shows the newest run of a name, and a finished one isn't opened again.
     const reopened = report.state === "running" && last?.status === "completed";
-    const written =
-      last && !reopened
-        ? await send(at, "PATCH", `/check-runs/${last.id}`, body(at, report))
-        : await send(at, "POST", "/check-runs", {
-            name: ROW_NAME,
-            head_sha: report.commit,
-            external_id: report.key,
-            ...body(at, report),
-          });
+    const written = await turn.change(() =>
+      answeredBy(
+        last && !reopened
+          ? send(target, "PATCH", `/check-runs/${last.id}`, body(target, report))
+          : send(target, "POST", "/check-runs", {
+              name: ROW_NAME,
+              head_sha: report.commit,
+              external_id: report.key,
+              ...body(target, report),
+            }),
+      ),
+    );
+    if (written instanceof GitHubHttpError) throw written;
     if (written.status !== 200 && written.status !== 201) throw refusal(target, report, written);
     return { url: read(written, runSchema).html_url ?? null };
   });
 }
 
-function body({ owner, repo }: Target, report: CheckReport) {
+/* Why: With a status below 500 GitHub did nothing, such as for too many requests.
+ * After any other error the row may still change.
+ */
+async function answeredBy(request: Promise<GitHubResponse>) {
+  try {
+    return await request;
+  } catch (error) {
+    if (error instanceof GitHubHttpError && error.status < 500) return error;
+    throw error;
+  }
+}
+
+function body({ owner, repo }: Pick<Target, "owner" | "repo">, report: CheckReport) {
   const { title, text, url, startedAt } = report;
   return {
     ...(report.state === "running"
@@ -107,13 +125,29 @@ async function newestRun(target: Target, report: CheckReport): Promise<Run | nul
   for (let page = 1; page <= MAX_PAGES; page++) {
     const suffix = `/commits/${encodeURIComponent(report.commit)}/check-runs?${query}&page=${page}`;
     const response = await send(target, "GET", suffix);
+    if (response.status === 404) throw await notFound(target, report, response);
     if (response.status !== 200) throw refusal(target, report, response);
-    const { check_runs: runs } = read(response, runsSchema);
+    const { total_count: total, check_runs: runs } = read(response, runsSchema);
     for (const run of runs)
       if (run.external_id === report.key && run.id > (newest?.id ?? 0)) newest = run;
-    if (runs.length < PAGE_SIZE) return newest;
+    if (runs.length < PAGE_SIZE || page * PAGE_SIZE >= total) return newest;
   }
   throw new Error(`GitHub has more check runs of ${report.commit} than Paws reads.`);
+}
+
+/* Why: GitHub answers 404 for a commit that it doesn't know and for a repository that the app can't see. */
+async function notFound(
+  target: Target,
+  { commit }: CheckReport,
+  response: GitHubResponse,
+): Promise<GitHubHttpError> {
+  const name = `${target.owner}/${target.repo}`;
+  const repository = await send(target, "GET", "");
+  if (repository.status === 200)
+    return new GitHubHttpError(response, `${name} has no commit ${commit}.`);
+  return repository.status === 404
+    ? new GitHubHttpError(response, `The GitHub App can't see ${name}. Install it there.`)
+    : new GitHubHttpError(repository);
 }
 
 function send(

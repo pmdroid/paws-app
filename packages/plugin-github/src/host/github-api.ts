@@ -17,6 +17,7 @@ import {
   type GitHubBinding,
   type GitHubClient,
   type GitHubTokenProvider,
+  type TokenPurpose,
 } from "../github";
 import type {
   CodeHostContext,
@@ -121,7 +122,7 @@ type Repository = { owner: string; repo: string };
 export type GitHubAccount = {
   app(): Promise<Omit<GitHubBinding, "tokenProvider">>;
   provider(repository: Repository): Promise<GitHubTokenProvider>;
-  signIn(repository: RepositoryId, call?: HostCall): Promise<SignedIn>;
+  signIn(repository: RepositoryId, call?: HostCall, purpose?: TokenPurpose): Promise<SignedIn>;
 };
 
 function signedInAccount({
@@ -131,14 +132,14 @@ function signedInAccount({
   return {
     app,
     provider,
-    async signIn(repository, { signal } = {}) {
+    async signIn(repository, { signal } = {}, purpose = "merge") {
       signal?.throwIfAborted();
       const { owner, repo } = splitRepository(repository);
       const { client, appId: boundApp } = await app();
       const tokens = await provider({ owner, repo });
       const { token, appId } = tokens.signIn
-        ? await tokens.signIn("merge", signal)
-        : { token: await tokens.tokenFor("merge", signal), appId: boundApp };
+        ? await tokens.signIn(purpose, signal)
+        : { token: await tokens.tokenFor(purpose, signal), appId: boundApp };
       const send: SignedIn["send"] = (method, suffix, body, as = token) =>
         client.request({
           method,

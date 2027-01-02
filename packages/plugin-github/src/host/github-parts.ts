@@ -285,13 +285,19 @@ export function gitHubParts(
         const problem = checkReportProblem(report);
         if (problem) throw new Refusal(problem);
         const at = splitRepository(repository);
-        // Security: The app's own sign-in, also when a member's token opened the pull request.
-        const repo = await account.signIn(repository, call).catch((error: unknown) => {
-          const reason = checkReportSignInProblem(error, at);
-          throw reason ? new Refusal(reason) : error;
+        // Invariant: Gets in line before the sign-in, or a faster token would let a newer report go first.
+        return writeCheckReport(at, report, call?.signal, async (signal) => {
+          // Security: The app's own sign-in, also when a member's token opened the pull request.
+          const signedIn = await account
+            .signIn(repository, { signal }, "check_report")
+            .catch((error: unknown) => {
+              const reason = checkReportSignInProblem(error, at);
+              throw reason ? new Refusal(reason) : error;
+            });
+          if (!signedIn.appId)
+            throw new Refusal("Paws doesn't know which GitHub App it signs in with.");
+          return signedIn;
         });
-        if (!repo.appId) throw new Refusal("Paws doesn't know which GitHub App it signs in with.");
-        return writeCheckReport(repo, report);
       }),
   };
 }

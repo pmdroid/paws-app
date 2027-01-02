@@ -3,6 +3,7 @@ import { describe, expect, test } from "bun:test";
 import { createHmac, generateKeyPairSync } from "node:crypto";
 import { boundGitHubHost, createGitHubCodeHost } from "../packages/plugin-github/src/host";
 import { createDatabaseTurn } from "../src/auth";
+import { readSettingsByPrefixSteps } from "../src/db";
 import { createFakeRepositoryAccess } from "../src/git";
 import { host as services, useHost } from "../packages/plugin-github/src/runtime";
 import { packagedPlugin } from "./packaged-plugin";
@@ -873,6 +874,59 @@ describe("GitHub's check report", () => {
     expect(rows()).toMatchObject([{ status: "completed" }]);
   });
 
+  test("a slow sign-in doesn't let a newer report go first", async () => {
+    const { remote, commit, rows } = reporting();
+    const slow = Promise.withResolvers<void>();
+    let signIns = 0;
+    const token = { token: "provider-token", expiresAt: NOW, appId: "7" };
+    const host = boundGitHubHost(
+      {
+        appId: "",
+        installationId: "",
+        privateKeyPem: "",
+        client: remote.client,
+        tokenProvider: {
+          mode: "app",
+          tokenFor: async () => token.token,
+          signIn: async () => {
+            if (++signIns === 1) await slow.promise;
+            return token;
+          },
+        },
+      },
+      createFakeRepositoryAccess({}),
+    );
+    const running = host.checkReport!("acme/widgets", { ...RUNNING, commit });
+    const passed = host.checkReport!("acme/widgets", { ...finished("passed"), commit });
+    slow.resolve();
+    await Promise.all([running, passed]);
+    expect(rows()).toMatchObject([{ id: 1, conclusion: "success" }]);
+  });
+
+  test.each([
+    ["no answer", 1],
+    ["a refusal", 0],
+  ])("after %s to a new run, the turn is kept: %i", async (kind, kept) => {
+    const previous = services();
+    const { db, close } = await tempStore();
+    useHost({ ...codeHostRuntime, inTurn: createCodeHostTurns(createDatabaseTurn(db)) });
+    try {
+      const { report } = reporting({
+        answer: ({ method, path }) => {
+          if (method !== "POST" || !path.endsWith("/check-runs")) return null;
+          if (kind === "no answer") throw new DOMException("timed out", "TimeoutError");
+          throw new GitHubHttpError(refuse(429, "Too many requests"));
+        },
+      });
+      expect(await report(RUNNING)).toMatchObject({ state: "unavailable" });
+      const turns = await db.run((q) => readSettingsByPrefixSteps(q, "code-host-turn:"));
+      expect(turns.size).toBe(kept);
+    } finally {
+      useHost(previous);
+      await close();
+    }
+  });
+
   test("two Paws processes with one database make one run", async () => {
     const previous = services();
     const { db, close } = await tempStore();
@@ -1014,6 +1068,39 @@ describe("GitHub's check report", () => {
       state: "refused",
       message: `acme/widgets has no commit ${HEAD}.`,
     });
+  });
+
+  test.each([
+    [200, `acme/widgets has no commit ${HEAD}.`],
+    [404, "The GitHub App can't see acme/widgets. Install it there."],
+  ])("a 404 is told apart by the repository's own answer: %i", async (status, message) => {
+    const { report } = reporting({
+      answer: ({ path }) => {
+        if (path.includes("/check-runs?")) return refuse(404, "Not Found");
+        return path === "/repos/acme/widgets" ? refuse(status, "Not Found") : null;
+      },
+    });
+    expect(await report(RUNNING, { commit: HEAD })).toEqual({ state: "refused", message });
+  });
+
+  test("it asks only for the permission to write checks", async () => {
+    const { remote, report } = reporting();
+    await report(RUNNING);
+    const asked = remote.requests.filter(({ path }) => path.endsWith("/access_tokens"));
+    expect(asked).toMatchObject([{ body: { permissions: { checks: "write", metadata: "read" } } }]);
+    expect(Object.keys((asked[0]!.body as { permissions: object }).permissions)).toHaveLength(2);
+  });
+
+  test("ten full pages that hold every run are enough", async () => {
+    const { remote, commit, report, rows } = reporting();
+    const row = { name: "Paws", app: "paws", appId: 7, status: "in_progress" } as const;
+    remote.runs.runs[commit] = Array.from({ length: 1000 }, (_, id) => ({
+      ...row,
+      id: id + 1,
+      external_id: "work-1",
+    }));
+    expect(await report(finished("passed"))).toMatchObject({ state: "ready" });
+    expect(rows().filter(({ status }) => status === "completed")).toMatchObject([{ id: 1000 }]);
   });
 
   test("a rate limit says when to try again", async () => {

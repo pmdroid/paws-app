@@ -6,6 +6,7 @@ import { signAppJwt } from "./jwt";
 import {
   ACTIONS_RERUN_PERMISSIONS,
   AGENT_READ_PERMISSIONS,
+  CHECK_REPORT_PERMISSIONS,
   INSTALLATION_PERMISSIONS,
   MAX_TOKEN_TTL_MS,
   TOKEN_TTL_SKEW_MS,
@@ -35,7 +36,13 @@ const OPTIONAL_PERMISSIONS: Record<string, string>[] = [
 const GRANTED_OPTIONAL_TTL_MS = 60 * 60 * 1000;
 const grantedOptional = new Map<string, { optional: Record<string, string>; at: number }>();
 
-export type TokenAccess = "read" | "write" | "agent_read" | "actions_write" | "actions_read";
+export type TokenAccess =
+  | "read"
+  | "write"
+  | "agent_read"
+  | "actions_write"
+  | "actions_read"
+  | "checks_write";
 
 const ACTIONS_READ_PERMISSIONS = { actions: "read", metadata: "read" };
 
@@ -76,6 +83,7 @@ export async function mintInstallationToken(input: {
   else if (input.access === "agent_read") response = await request(AGENT_READ_PERMISSIONS);
   else if (input.access === "actions_read") response = await request(ACTIONS_READ_PERMISSIONS);
   else if (input.access === "actions_write") response = await request(ACTIONS_RERUN_PERMISSIONS);
+  else if (input.access === "checks_write") response = await request(CHECK_REPORT_PERMISSIONS);
   else {
     const cached = grantedOptional.get(input.installationId);
     const known =
@@ -148,6 +156,14 @@ export function assertScopedToken(
   }
   if (!isRecord(body.permissions))
     throw new GitHubTokenError("installation token permissions are missing");
+  if (access === "checks_write") {
+    if (body.permissions.checks !== "write")
+      throw new GitHubTokenError("checks permission must be write");
+    const expected: Record<string, string> = CHECK_REPORT_PERMISSIONS;
+    if (Object.entries(body.permissions).some(([key, value]) => expected[key] !== value))
+      throw new GitHubTokenError("check report token grants unexpected permissions");
+    return { token: body.token, expiresAt };
+  }
   if (access === "agent_read" || access === "actions_write" || access === "actions_read") {
     const expected: Record<string, string> =
       access === "agent_read"

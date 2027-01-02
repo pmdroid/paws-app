@@ -14,6 +14,14 @@ export type * from "./repository-host";
 
 type Labels = Readonly<Record<string, string>>;
 
+export type CodeHostTurn = Readonly<{
+  signal: AbortSignal;
+  /* Invariant: Every request that changes something goes through here. It is sent only while this process
+   * still has the turn. Without an answer it may still arrive, so nobody gets the turn for a while.
+   */
+  change<T>(send: () => Promise<T>): Promise<T>;
+}>;
+
 export interface CodeHostRuntime {
   log(line: string): void;
   caught(error: unknown, operation: string, itemId: string | null, expected?: string): void;
@@ -33,12 +41,12 @@ export interface CodeHostRuntime {
     scrub: (text: string) => string,
   ): GitExec;
   /* Invariant: One at a time for each key, also between Paws processes that share a database. Calls of one
-   * process keep their order. `act` has to stop when its signal does.
+   * process keep their order. `act` has to stop when the turn's signal does.
    */
   inTurn<T>(
     key: string,
     signal: AbortSignal | undefined,
-    act: (signal: AbortSignal) => Promise<T>,
+    act: (turn: CodeHostTurn) => Promise<T>,
   ): Promise<T>;
 }
 

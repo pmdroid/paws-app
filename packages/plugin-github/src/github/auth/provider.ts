@@ -18,6 +18,7 @@ function ownAccess(purpose: TokenPurpose): TokenAccess | undefined {
   if (purpose === "ci_rerun") return "actions_write";
   if (purpose === "ci_read") return "actions_read";
   if (purpose === "agent_read") return "agent_read";
+  if (purpose === "check_report") return "checks_write";
   return undefined;
 }
 

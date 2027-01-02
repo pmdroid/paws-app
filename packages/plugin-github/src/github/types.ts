@@ -41,6 +41,9 @@ export const ACTIONS_RERUN_PERMISSIONS = {
   metadata: "read",
 } as const;
 
+/* Security: Only what the check report needs, so an app that may write checks never fails on another permission. */
+export const CHECK_REPORT_PERMISSIONS = { checks: "write", metadata: "read" } as const;
+
 export type GitHubMethod = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
 
 export interface GitHubClient {

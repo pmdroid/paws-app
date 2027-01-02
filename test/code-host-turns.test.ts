@@ -84,3 +84,66 @@ test("a stopped call doesn't wait for the turn", async () => {
   held.resolve();
   await first;
 });
+
+test("a call that stops waiting in line leaves it at once, and nobody overtakes", async () => {
+  const held = Promise.withResolvers<void>();
+  const inTurn = createCodeHostTurns();
+  const order: string[] = [];
+  const first = inTurn("row", undefined, async () => {
+    await held.promise;
+    order.push("first");
+  });
+  const stop = new AbortController();
+  const second = inTurn("row", stop.signal, async () => void order.push("second"));
+  const third = inTurn("row", undefined, async () => void order.push("third"));
+  stop.abort(new Error("stopped"));
+  await expect(second).rejects.toThrow("stopped");
+  expect(order).toEqual([]);
+  held.resolve();
+  await Promise.all([first, third]);
+  expect(order).toEqual(["first", "third"]);
+});
+
+test("a holder that lost its turn changes nothing", async () => {
+  const sent: string[] = [];
+  const taken = Promise.withResolvers<void>();
+  const resume = Promise.withResolvers<void>();
+  const paused = createCodeHostTurns(createDatabaseTurn(db))("row", undefined, async (turn) => {
+    taken.resolve();
+    await resume.promise;
+    await turn.change(async () => void sent.push("old"));
+  });
+  await taken.promise;
+  const next = createCodeHostTurns(createDatabaseTurn(db, { abandonedMs: 20, pollMs: 1 }));
+  await next("row", undefined, async (turn) => {
+    resume.resolve();
+    await expect(paused).rejects.toThrow("is over");
+    await turn.change(async () => void sent.push("new"));
+  });
+  expect(sent).toEqual(["new"]);
+});
+
+test("time that passed before the turn arrived counts", async () => {
+  const late = createCodeHostTurns(async () => ({
+    since: performance.now() - 30_000,
+    isHeld: async () => true,
+    release: async () => {},
+  }));
+  const sent: string[] = [];
+  const act = late("row", undefined, (turn) => turn.change(async () => void sent.push("late")));
+  await expect(act).rejects.toThrow();
+  expect(sent).toEqual([]);
+});
+
+test("a change without an answer keeps the turn until it counts as abandoned", async () => {
+  const inTurn = createCodeHostTurns(createDatabaseTurn(db, { abandonedMs: 20, pollMs: 1 }));
+  const lost = inTurn("row", undefined, (turn) =>
+    turn.change(async () => {
+      throw new Error("no answer");
+    }),
+  );
+  await expect(lost).rejects.toThrow("no answer");
+  expect(await turnRows()).toHaveProperty("size", 1);
+  expect(await inTurn("row", undefined, async () => "worked")).toBe("worked");
+  expect(await turnRows()).toEqual(new Map());
+});

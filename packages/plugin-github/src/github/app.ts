@@ -6,7 +6,7 @@ export type InstallationToken = {
 
 export type MintTokenInput = {
   signal?: AbortSignal;
-  access?: "read" | "write" | "agent_read" | "actions_write" | "actions_read";
+  access?: "read" | "write" | "agent_read" | "actions_write" | "actions_read" | "checks_write";
   installationId: string;
   repository: string;
 };
