@@ -1,11 +1,10 @@
-import type { Page } from "@playwright/test";
 import type {
   IssueDetailResponse,
   StatusIssueVm,
   StatusIssueVmAttempt,
 } from "../../src/dashboard/src/contract";
 import { fullStatusFixture, issueResource } from "../../src/dashboard/test/fixtures";
-import { showIssueView, statusApi, type Screen } from "./screen";
+import { waitForIssueView, statusApi, type Screen } from "./screen";
 
 const ID = "ENG-104";
 const QUEUED = Date.parse("2026-10-09T21:34:00.000Z");
@@ -153,7 +152,6 @@ function failed() {
   return { now, api: detail(now, issueVm, [vm]) };
 }
 
-const detailed = async (page: Page) => await showIssueView(page, "detailed");
 const READY = ".work-progress, [data-issue-vm-page]";
 
 const scenarios: [string, { now: string; api: Record<string, unknown> }][] = [
@@ -162,28 +160,12 @@ const scenarios: [string, { now: string; api: Record<string, unknown> }][] = [
   ["vmlistedwaiting", listed(0)],
   ["vmlistedpackages", listed(3)],
 ];
-const SIMPLE = new Set(["vmwaiting", "vmfailed"]);
-
-export default scenarios.flatMap(([scenario, { now, api }]) => [
-  ...(SIMPLE.has(scenario)
-    ? [
-        {
-          name: `issue-vm-${scenario}-simple`,
-          path: `/issues/${ID}`,
-          api,
-          now,
-          widths: [1440, 390],
-          ready: READY,
-        },
-      ]
-    : []),
-  {
-    name: `issue-vm-${scenario}-detailed`,
-    path: `/issues/${ID}`,
-    api,
-    now,
-    widths: [1440, 390],
-    ready: READY,
-    act: detailed,
-  },
-]) satisfies Screen[];
+export default scenarios.map(([scenario, { now, api }]) => ({
+  name: `issue-vm-${scenario}-detailed`,
+  path: `/issues/${ID}`,
+  api,
+  now,
+  widths: [1440, 390],
+  ready: READY,
+  act: waitForIssueView,
+})) satisfies Screen[];

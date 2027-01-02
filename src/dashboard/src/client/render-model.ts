@@ -10,6 +10,7 @@ import type {
   SetupResponse,
 } from "../contract";
 import type { CloseoutView } from "./closeout";
+import type { IssueTab } from "./issue-layout";
 import type { MediaInfo } from "./evidence";
 import type { MergeLanes } from "./merge-queue";
 import { PAGES } from "./navigation";
@@ -37,8 +38,9 @@ export interface RenderModel {
   engineUrl: string | null;
   closeout?: CloseoutView;
   issueViewMode?: "simple" | "detailed";
-  issueFullTranscript?: boolean;
+  issueTab?: IssueTab;
   issueRailDefault?: boolean;
+  issueToolbar?: (actions: string) => void;
   mediaInfo?: ReadonlyMap<string, MediaInfo>;
 }
 

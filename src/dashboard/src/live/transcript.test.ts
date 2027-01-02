@@ -172,3 +172,18 @@ test("the transcript route answers JSON entries when the page asks for them", as
   expect(hidden.status).toBe(404);
   await close();
 });
+
+test("adjacent runner progress and agent text keep their own authors", () => {
+  const notice = { event: { type: "progress", text: "Running review." } };
+  const source = Buffer.from(
+    [message("Before"), notice, message("After"), message(" review")]
+      .map((row) => JSON.stringify(row))
+      .join("\n"),
+  );
+  const entries = [...parseTranscript([source], new Date(0).toISOString(), {})];
+  expect(entries.map((row) => [row.text, row.pawsUpdate])).toEqual([
+    ["Before", undefined],
+    ["Running review.", true],
+    ["After review", undefined],
+  ]);
+});

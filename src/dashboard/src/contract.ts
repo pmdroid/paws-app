@@ -402,6 +402,7 @@ export interface StatusActivity {
 }
 
 export interface TranscriptEntry extends StatusActivity {
+  pawsUpdate?: boolean;
   session: number;
   turnEnded?: true;
 }
@@ -1027,6 +1028,7 @@ export interface StatusSessionTimeline {
     body: string;
     at: string;
     personMessage?: boolean;
+    pawsUpdate?: boolean;
     /* Invariant: Who wrote a person message and the words alone; absent when a saved row names nobody. */
     message?: { name: string; text: string; queued: boolean };
   }[];
@@ -2463,6 +2465,7 @@ function readSessionTimeline(input: unknown, path: string): StatusSessionTimelin
       return {
         kind: oneOf(string(activity, "kind", at), SESSION_ACTIVITY_KINDS, `${at}.kind`),
         ...(optionalBoolean(activity, "personMessage") ? { personMessage: true } : {}),
+        ...(optionalBoolean(activity, "pawsUpdate") ? { pawsUpdate: true } : {}),
         ...(activity.message === undefined
           ? {}
           : { message: readPersonMessage(activity.message, `${at}.message`) }),

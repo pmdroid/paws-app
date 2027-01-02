@@ -1,4 +1,4 @@
-import { Square, Pause, Play } from "lucide-react";
+import { Square, Pause, Play, RotateCcw } from "lucide-react";
 import { issueIcon } from "./issue-icons";
 import { journalCaught } from "../journal";
 import { renderMarkup } from "./theme";
@@ -50,23 +50,58 @@ export function createExecutionControls(reload: () => Promise<void>) {
   const none = new Map<string, string>();
   function paint() {
     if (!root) return;
-    root.hidden = actions.length === 0 && !notice;
+    const mobile = root.closest("#issue-toolbar") !== null;
+    // Why: A persistent runner notice in the sticky header would cover the issue on phones.
+    const status = mobile ? document.getElementById("issue-control-status") : null;
+    if (status) {
+      const text = [notice, message].filter(Boolean).join(" ");
+      if (status.textContent !== text) status.textContent = text;
+    }
+    root.hidden = actions.length === 0 && (mobile || !notice);
     if (root.hidden) return;
-    const detailed = root.closest('.issue-layout[data-issue-view="detailed"]') !== null;
+    const detailed = mobile || root.closest('.issue-layout[data-issue-view="detailed"]') !== null;
     const label = (action: string) => {
+      if (pending === action)
+        return action === "pause"
+          ? "Pausing…"
+          : action === "clear_stuck_agent"
+            ? "Clearing…"
+            : "Resuming…";
+      if (mobile) {
+        const icon = action === "pause" ? Pause : action === "clear_stuck_agent" ? RotateCcw : Play;
+        const text = action === "pause" ? "Pause" : action === "resume" ? "Resume" : LABELS[action];
+        return issueIcon(icon) + `<span>${text}</span>`;
+      }
       if (detailed && action === "pause") return issueIcon(Pause) + "Pause";
       if (detailed && action === "resume") return issueIcon(Play) + "Resume";
       return LABELS[action];
     };
-    const html = `<div class="row wrap" aria-label="Item execution controls" aria-busy="${Boolean(pending)}">${actions
+    const starting = root.dataset["starting"] === "true";
+    const stopLabel = detailed
+      ? starting
+        ? "Cancel run"
+        : "Stop agent"
+      : actions.includes("resume_now")
+        ? "Stop"
+        : "Stop this item";
+    const confirm = `<p>${starting ? "Cancel this run before the agent starts?" : "Stop this item and keep its branch?"}</p><button class="btn sm" type="button" data-control="stop"${pending ? ' disabled=""' : ""}>${pending === "stop" ? "Stopping…" : "Confirm stop"}</button>`;
+    const buttons = actions
       .filter((action) => action !== "stop")
-      .map(
-        (action) =>
-          `<button class="btn sm" type="button" data-control="${action}"${pending ? ' disabled=""' : ""}>${pending === action ? `${action === "pause" ? "Pausing" : action === "clear_stuck_agent" ? "Clearing" : "Resuming"}…` : label(action)}</button>`,
-      )
-      .join(
-        "",
-      )}${actions.includes("stop") ? `<details${confirming ? ' open=""' : ""}><summary class="btn sm">${detailed ? issueIcon(Square) + (root.dataset["starting"] === "true" ? "Cancel run" : "Stop agent") : actions.includes("resume_now") ? "Stop" : "Stop this item"}</summary><p>${root.dataset["starting"] === "true" ? "Cancel this run before the agent starts?" : "Stop this item and keep its branch?"}</p><button class="btn sm" type="button" data-control="stop"${pending ? ' disabled=""' : ""}>${pending === "stop" ? "Stopping…" : "Confirm stop"}</button></details>` : ""}</div>${notice ? `<p class="muted">${esc(notice)}</p>` : ""}<p class="muted" role="status">${esc(message)}</p>`;
+      .map((action) => {
+        const accessible =
+          mobile && pending !== action
+            ? ` aria-label="${LABELS[action]}" title="${LABELS[action]}"`
+            : "";
+        return `<button class="btn sm" type="button" data-control="${action}"${accessible}${pending ? ' disabled=""' : ""}>${label(action)}</button>`;
+      })
+      .join("");
+    const stop = actions.includes("stop")
+      ? `<details${confirming ? ' open=""' : ""}><summary class="btn sm" title="${stopLabel}">${detailed ? issueIcon(Square) : ""}<span>${stopLabel}</span></summary>${mobile ? `<div class="stop-confirm">${confirm}</div>` : confirm}</details>`
+      : "";
+    const feedback = mobile
+      ? ""
+      : `${notice ? `<p class="muted">${esc(notice)}</p>` : ""}<p class="muted" role="status">${esc(message)}</p>`;
+    const html = `<div class="row wrap" aria-label="Item execution controls" aria-busy="${Boolean(pending)}">${buttons}${stop}</div>${feedback}`;
     if (painted === html) return;
     painted = html;
     renderMarkup(root, html);
@@ -84,6 +119,7 @@ export function createExecutionControls(reload: () => Promise<void>) {
       ...(shownVersion === null ? {} : { version: shownVersion }),
     };
     const acceptedGeneration = generation;
+    if (root?.closest("#issue-toolbar")) confirming = false;
     pending = action;
     message = "";
     paint();
@@ -117,6 +153,9 @@ export function createExecutionControls(reload: () => Promise<void>) {
   return {
     mount(element: HTMLElement, engineUrl: string | null, source: string | undefined) {
       if (root !== element) painted = "";
+      // Why: A tab click can repaint the header before the browser sends the toggle event.
+      else if (element.closest("#issue-toolbar"))
+        confirming = element.querySelector("details")?.open ?? false;
       root = element;
       const selected = element.dataset["item"] ?? "";
       const selectedWorkItem = element.dataset["workItem"] ?? "";

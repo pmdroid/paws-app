@@ -930,48 +930,29 @@ span.evidence-meta:has(> span),
 .check-terminal {
   min-width: 0;
   overflow: hidden;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  background: #171221;
-  color: #f5f1ff;
-}
-.terminal-toolbar {
-  padding: 0.4rem 0.6rem;
-  background: #251e33;
-  border-bottom: 1px solid #101317;
-  font-size: 0.75rem;
+  container: terminal / inline-size;
+  border: 1px solid var(--g3);
+  border-radius: var(--radius-m);
+  background: var(--g0);
+  color: var(--g8);
 }
 .check-terminal .out {
   margin: 0;
+  padding: var(--s-3);
   border: 0;
   border-radius: 0;
-  background: #171221;
-  color: #f5f1ff;
+  background: var(--g0);
+  color: inherit;
+  font:
+    12px/1.65 var(--font-mono),
+    monospace;
+  overflow: auto;
   max-height: 22rem;
 }
-.check-terminal [role="note"] {
-  padding: 0.5rem 0.85rem;
-  border-top: 1px dashed #70617e;
-  color: #c9bbdf;
-}
-.check-terminal .ansi-fg-1,
-.check-terminal .ansi-fg-9 {
-  color: #ff8188;
-}
-.check-terminal .ansi-fg-2,
-.check-terminal .ansi-fg-10 {
-  color: #6fe6a0;
-}
-.check-terminal .ansi-fg-3,
-.check-terminal .ansi-fg-11 {
-  color: #f5d66c;
-}
-.check-terminal .ansi-fg-4,
-.check-terminal .ansi-fg-12 {
-  color: #9dbdff;
-}
-.check-terminal .ansi-fg-7 {
-  color: #f5f1ff;
+.check-terminal > .issue-meta {
+  margin: 0;
+  padding: var(--s-4);
+  text-align: center;
 }
 @media (max-width: 900px) {
   .check-row .chk {
@@ -4702,9 +4683,17 @@ div:has(> #content .notebooks-page) {
   border-top: 1px solid var(--g3);
 }
 .github-ci-log {
+  margin: 0;
   padding: var(--s-3) var(--s-4) var(--s-3) calc(var(--s-4) + 18px + var(--s-3));
 }
+.github-ci-log summary {
+  color: var(--g8);
+  font-size: var(--t-meta);
+  cursor: pointer;
+}
 .github-ci-log pre {
+  max-height: min(36vh, 22rem);
+  overflow: auto;
   margin-top: var(--s-1);
   border: 0;
   border-radius: var(--radius-m);
@@ -4739,7 +4728,18 @@ div:has(> #content .notebooks-page) {
     padding-inline: var(--s-2);
   }
   .github-ci-row {
-    grid-template-columns: 18px minmax(0, 1fr) 48px minmax(48px, 85px) auto;
+    grid-template-columns: 18px minmax(0, 1fr) auto auto;
+    row-gap: var(--s-1);
+  }
+  .github-ci-row > .issue-meta {
+    grid-area: 2 / 2;
+    text-align: start;
+  }
+  .github-ci-row > .issue-meta:empty {
+    display: none;
+  }
+  .github-ci-log {
+    padding: var(--s-2);
   }
 }
 
@@ -4981,14 +4981,6 @@ div:has(> #content .costs-page) {
   }
 }
 
-.issue-mode-recent > div {
-  display: flex;
-  align-items: baseline;
-  gap: var(--s-2);
-}
-.issue-mode-recent time {
-  white-space: nowrap;
-}
 .issue-mode-links a {
   color: var(--accent);
   text-decoration: underline;
@@ -5090,20 +5082,9 @@ div:has(> #content .costs-page) {
     padding-block: var(--s-2);
   }
 }
-.issue-vm-setup :is(.issue-vm-lede, .issue-vm-replacement) {
+.issue-vm-setup .issue-vm-replacement {
   margin-block: var(--s-2);
   color: var(--g8);
-}
-.issue-vm-attempt {
-  margin-block-start: var(--s-3);
-}
-.issue-vm-attempt-heading {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--s-2);
-  font-size: var(--t-body);
-  font-weight: 500;
 }
 .issue-vm-attempt-meta,
 .issue-vm-step :is(.issue-vm-step-at, .issue-vm-step-time) {

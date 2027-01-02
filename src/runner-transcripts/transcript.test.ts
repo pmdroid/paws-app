@@ -107,9 +107,13 @@ test("each line that opens a session begins the next one, and the same words els
   ).toEqual([
     [1, "Classifying"],
     [1, "Before any start"],
-    [1, "Starting on runner-a.\nFirst work"],
-    [2, "Continuing the agent's session on runner-a.\nFollow-up\nStarting on the tests."],
-    [3, "Starting a new session on runner-b; runner-a is unavailable.\nFresh start"],
+    [1, "Starting on runner-a.\n"],
+    [1, "First work"],
+    [2, "Continuing the agent's session on runner-a.\n"],
+    [2, "Follow-up\n"],
+    [2, "Starting on the tests."],
+    [3, "Starting a new session on runner-b; runner-a is unavailable.\n"],
+    [3, "Fresh start"],
   ]);
 });
 

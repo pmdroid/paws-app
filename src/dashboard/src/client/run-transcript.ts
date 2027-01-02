@@ -15,7 +15,11 @@ export function parseTranscript(body: unknown): TranscriptEntry[] | null {
     )
       return null;
     entries.push({
-      ...{ at: entry.at, kind: entry.kind, text: entry.text, session: entry.session },
+      at: entry.at,
+      kind: entry.kind,
+      text: entry.text,
+      session: entry.session,
+      ...(entry.pawsUpdate === true ? { pawsUpdate: true } : {}),
       ...(entry.turnEnded === true ? { turnEnded: true } : {}),
     });
   }
@@ -42,6 +46,7 @@ function same(a: TranscriptEntry[], b: TranscriptEntry[]): boolean {
       return (
         entry.at === next.at &&
         entry.kind === next.kind &&
+        entry.pawsUpdate === next.pawsUpdate &&
         entry.text === next.text &&
         entry.session === next.session &&
         entry.turnEnded === next.turnEnded

@@ -7,6 +7,7 @@ type TranscriptEntry = {
   at: string;
   text: string;
   session: number;
+  pawsUpdate?: boolean;
   kind: "system" | "tool" | "elicitation" | "err";
   turnEnded?: true;
 };
@@ -150,11 +151,18 @@ function* parseTranscript(
           text = `Agent turn ended: ${event.stopReason}`;
         if (typeof text !== "string" || !text.length || (!chunk && !text.trim())) continue;
         const entryText = text;
-        if (chunk && message && pending) pending.text += entryText;
+        // Why: Runner progress and agent text share a kind but must never join into one message.
+        const pawsUpdate = event.type === "progress" && kind === "system";
+        if (chunk && message && pending && !pawsUpdate && !pending.pawsUpdate)
+          pending.text += entryText;
         else {
           if (pending) yield { ...pending, text: redactTranscriptText(pending.text, env) };
           pending = {
-            ...{ at, kind, text: entryText, session: session() },
+            at,
+            kind,
+            text: entryText,
+            session: session(),
+            ...(pawsUpdate ? { pawsUpdate } : {}),
             ...(event.type === "prompt_complete" ? { turnEnded: true } : {}),
           };
         }

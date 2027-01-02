@@ -3,6 +3,7 @@ import { fullStatusFixture, pageData } from "../../test/fixtures";
 import type {
   ItemState,
   StatusCheck,
+  StatusCiRound,
   StatusCloseoutAttempt,
   StatusItem,
   StatusVerdict,
@@ -189,7 +190,9 @@ test("the check list distinguishes every state, failed first, with attempts and 
   const html = issueViewChecks(v, emptyCloseoutView(), null, "2026-12-20T17:50:00.000Z", true);
   const order = [...html.matchAll(/data-check-progress="([a-z]+)"/g)].map((match) => match[1]);
   expect(order).toEqual(["failed", "inconclusive", "running", "pending", "passed", "skipped"]);
-  expect(html).toContain("1 failed, 1 inconclusive, 1 passed");
+  expect(html).toContain("Attempt 1 of 3");
+  expect(html).not.toContain("1 failed, 1 inconclusive, 1 passed");
+  expect(html).not.toContain("data-check-attempt=");
   expect(html).toContain("attempt 2");
   expect(html).toContain("Paws sends the findings to the agent and checks again: round 1 of 3.");
   const stale = issueViewChecks(v, emptyCloseoutView(), null, "2026-12-20T17:50:00.000Z", true, {
@@ -260,6 +263,54 @@ test("an issue in the merge queue says so once, in its status", () => {
   expect(html).toContain('data-means="waiting"');
   expect(html).not.toContain('id="issue-outcome"');
   expect(html).not.toMatch(/>Merge now<|>Request changes</);
+});
+
+function ciRound(fields: Partial<StatusCiRound> = {}): StatusCiRound {
+  return {
+    itemId: "ENG-1",
+    runId: null,
+    round: 1,
+    head: HEAD,
+    next: "agent",
+    fix: 1,
+    fixLimit: 3,
+    recordedAt: "2026-12-20T17:10:00.000Z",
+    checks: [
+      {
+        name: "unit",
+        state: "failed",
+        url: null,
+        startedAt: null,
+        completedAt: null,
+        logTail: null,
+        logSource: null,
+      },
+    ],
+    ...fields,
+  };
+}
+
+test("merge repairs show the affected files or failed check before the brief", () => {
+  for (const reason of ["conflict", "ci"] as const) {
+    const html = page("ENG-102", (item, data) => {
+      data.issue!.statusParts.rounds = [{ cause: reason, round: 1, most: 3, outcome: null }];
+      data.issue!.request = { description: "Export the report.", acceptanceCriteria: "" };
+      if (reason === "conflict") {
+        item.held = { reason: "overlap", blockers: ["ENG-8"], files: ["report.ts"] };
+      } else {
+        const round = ciRound({ itemId: item.id });
+        round.checks[0]!.logTail = "expected <header>";
+        data.issue!.ciRounds = [round];
+      }
+    });
+    const marker = reason === "ci" ? "Fix 1 of 3" : "<code>report.ts</code>";
+    expect(html).toContain(marker);
+    expect(html.indexOf(marker)).toBeLessThan(html.indexOf("Export the report."));
+    if (reason === "ci") {
+      expect(html).toContain('<details class="github-ci-log"');
+      expect(html).toContain("expected &lt;header&gt;");
+    } else expect(html.match(/id="issue-outcome"/g)).toHaveLength(1);
+  }
 });
 
 test("a merged issue renders no live controls", () => {
