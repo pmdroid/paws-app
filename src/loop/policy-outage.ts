@@ -1,11 +1,12 @@
 import { dashboardPath, dashboardUrl } from "../dashboard-links";
 import {
-  activeItemQuestionsSteps,
   endPolicyOutageSteps,
   getPolicyOutageSteps,
   getWorkItemSteps,
+  itemQuestionRowsSteps,
   localRepositorySteps,
   lockPolicyOutageQuestionsSteps,
+  policyOutageReason,
   recordPolicyOutageSteps,
   setPolicyOutageQuestionSteps,
   type Db,
@@ -22,7 +23,7 @@ import { cancelQuestionSteps, getQuestionSteps } from "../questions";
 import { askSteps } from "./operations";
 
 const CLOSEOUT_POLICY_PATH = ".agents/closeout.yaml";
-const CLOSEOUT_QUESTION = "The Closeout policy on ";
+const SETTINGS_QUESTION_END = "This question settles by itself once the file loads again.";
 
 export type MainPolicyError = {
   message: string;
@@ -82,7 +83,9 @@ export async function holdForPolicyOutage(
       journal(
         `${policyOutageLabel(recorded.path)} on main of ${input.repository} does not load: ${policyOutageCause(recorded, input.codeHost)}`,
       );
-    if (!item || !(yield* askableSteps(q, recorded))) return recorded;
+    if (!item) return recorded;
+    if (recorded.path !== REPOSITORY_CONFIG_PATH && !(yield* askableSteps(q, recorded)))
+      return recorded;
     yield* askAboutPolicySteps(q, recorded, item, input.now);
     return (yield* getPolicyOutageSteps(q, input.repository))!;
   });
@@ -115,8 +118,9 @@ export async function policyLoads(
   return ended;
 }
 
+// Why: A folder's name and a load error are free text, but neither is ever at the end of a question.
 function asksAbout(body: string, path: string): boolean {
-  return body.startsWith(CLOSEOUT_QUESTION) === (path !== REPOSITORY_CONFIG_PATH);
+  return body.endsWith(SETTINGS_QUESTION_END) === (path === REPOSITORY_CONFIG_PATH);
 }
 
 function* settleQuestionsSteps(
@@ -154,12 +158,12 @@ export function policyOutageQuestion(
 ): string {
   const error = outage.error.replace(/ on main$|\.$/, (end) => (end === "." ? "" : ` on ${main}`));
   if (outage.path === REPOSITORY_CONFIG_PATH)
-    return `${name} has no usable \`${outage.path}\` on ${main} (${error}); Paws starts it once ${main} has one. Please fix and commit \`${outage.path}\` on ${main}. This question settles by itself once the file loads again.`;
+    return `${name} has no usable \`${outage.path}\` on ${main} (${error}); Paws starts it once ${main} has one. Please fix and commit \`${outage.path}\` on ${main}. ${SETTINGS_QUESTION_END}`;
   const changed = outage.changedBy
     ? `Commit ${outage.changedBy} last changed it on ${main}.`
     : `Paws could not tell which commit last changed it on ${main}.`;
   return [
-    `${CLOSEOUT_QUESTION}${main} of ${name} doesn't load, so Closeout can't judge any change there. Accepted pull requests wait in the merge queue instead of going back to Closeout.`,
+    `The Closeout policy on ${main} of ${name} doesn't load, so Closeout can't judge any change there. Accepted pull requests wait in the merge queue instead of going back to Closeout.`,
     `Please fix \`${outage.policyPath}\` on ${main}. ${changed} This question settles by itself once the policy on ${main} loads again, and the merge queue goes on.`,
     "Load error:",
     "```",
@@ -202,6 +206,13 @@ export async function policyOutageNote(
 }
 
 function* askableSteps(q: Q, outage: PolicyOutage): Steps<boolean> {
+  if (!(yield* unaskedSteps(q, outage))) return false;
+  if (outage.path !== REPOSITORY_CONFIG_PATH) return true;
+  const open = yield* lockPolicyOutageQuestionsSteps(q, outage.repository, null);
+  return !open.some(({ body }) => asksAbout(body, outage.path));
+}
+
+function* unaskedSteps(q: Q, outage: PolicyOutage): Steps<boolean> {
   if (outage.questionId === null) return true;
   return (yield* getQuestionSteps(q, outage.questionId))?.status === "cancelled";
 }
@@ -216,15 +227,23 @@ function* askAboutPolicySteps(
   if (!current || current.cancelRequested) return;
   if (outage.path === REPOSITORY_CONFIG_PATH && current.state !== "queued") return;
   const body = policyOutageQuestion(outage, yield* policyPlaceSteps(q, outage.repository));
-  for (const { id, kind } of yield* activeItemQuestionsSteps(q, current.id)) {
-    if (kind !== "policy-outage") continue;
-    const open = yield* getQuestionSteps(q, id);
-    if (!open || !asksAbout(open.body, outage.path)) continue;
-    if (open.body === body) {
-      yield* setPolicyOutageQuestionSteps(q, outage.repository, { id, itemId: current.id });
+  const unasked = yield* unaskedSteps(q, outage);
+  for (const asked of yield* itemQuestionRowsSteps(q, current.id)) {
+    if (asked.kind !== "policy-outage" || asked.cancelledAt !== null) continue;
+    if (!asksAbout(asked.body, outage.path)) continue;
+    if (asked.status === "answered") {
+      if (outage.path === REPOSITORY_CONFIG_PATH && asked.createdAt >= outage.startedAt) return;
+      continue;
+    }
+    if (asked.body === body) {
+      if (unasked)
+        yield* setPolicyOutageQuestionSteps(q, outage.repository, {
+          id: asked.id,
+          itemId: current.id,
+        });
       return;
     }
-    yield* cancelQuestionSteps(q, id, now);
+    yield* cancelQuestionSteps(q, asked.id, now);
   }
   const asked = yield* askSteps(
     q,
@@ -236,12 +255,13 @@ function* askAboutPolicySteps(
     },
     "policy-outage",
     body,
-    { reason: "policy_outage", now },
+    { reason: policyOutageReason(outage.repository), now },
   );
-  yield* setPolicyOutageQuestionSteps(q, outage.repository, {
-    id: asked.question.id,
-    itemId: current.id,
-  });
+  if (unasked)
+    yield* setPolicyOutageQuestionSteps(q, outage.repository, {
+      id: asked.question.id,
+      itemId: current.id,
+    });
 }
 
 function* questionLinkSteps(

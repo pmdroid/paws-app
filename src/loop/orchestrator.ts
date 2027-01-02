@@ -83,6 +83,7 @@ import {
   listPolicyOutagesSteps,
   getPolicyOutageSteps,
   policyOutageBindingSteps,
+  queuedRepositoryItemIdsSteps,
   listRepositoryCandidates,
   reviewerFaultHolds,
   recordReviewerFaultSteps,
@@ -415,6 +416,7 @@ import {
   type CloseoutRoute,
   candidatePolicyDigests,
   diskMirrorMain,
+  trustedMirrorMain,
   readMainPolicy,
   neededStages,
   type NeededStage,
@@ -9225,6 +9227,20 @@ export class Orchestrator {
     });
   }
 
+  // Why: An outage holds later work before a start reads the file, so nothing else asks on it.
+  private async askHeldItems(repository: string, message: string, main: string): Promise<void> {
+    for (const id of await this.store.run((q) => queuedRepositoryItemIdsSteps(q, repository))) {
+      const item = await this.store.run((q) => getWorkItemSteps(q, id));
+      if (item?.state !== "queued" || (await this.rulesCommit(id)) !== undefined) continue;
+      await holdForPolicyOutage(this.store, {
+        item,
+        repository,
+        unreadable: { path: REPOSITORY_CONFIG_PATH, message, main, commit: null },
+        now: this.now(),
+      });
+    }
+  }
+
   async checkPolicyBlocks(): Promise<void> {
     const outages = new Map(
       (await this.store.run(listPolicyOutagesSteps)).map((row) => [
@@ -9278,7 +9294,10 @@ export class Orchestrator {
             }
             this.policyReadRetries.delete(key);
             await policyLoads(this.store, repository, this.now(), path);
-          } else this.policyReadRetries.delete(key);
+          } else {
+            this.policyReadRetries.delete(key);
+            if (outage) await this.askHeldItems(repository, message, file.mainCommit ?? "");
+          }
           continue;
         }
         if (!binding) continue;
@@ -9994,8 +10013,16 @@ export class Orchestrator {
   private async loadedRepositoryFile(key: string, mirror: string) {
     const loaded = this.loadedRepositoryFiles.get(key);
     if (!loaded) return undefined;
-    const main = await diskMirrorMain(mirror).catch(() => null);
+    const main = await trustedMirrorMain(mirror).catch(() => null);
     return main?.ok && main.commit === loaded.commit ? loaded.file : undefined;
+  }
+
+  private keepRepositoryFile(key: string, commit: string, file: RepositoryConfig) {
+    this.loadedRepositoryFiles.delete(key);
+    if (!file.error) this.loadedRepositoryFiles.set(key, { commit, file });
+    for (const oldest of this.loadedRepositoryFiles.keys())
+      if (this.loadedRepositoryFiles.size > MAX_LOADED_FILES)
+        this.loadedRepositoryFiles.delete(oldest);
   }
 
   private async readRepositoryFile(
@@ -10018,7 +10045,15 @@ export class Orchestrator {
       const file = await this.options.readRepositoryConfig(path, commit, signal);
       signal?.throwIfAborted();
       const main = commit === undefined ? file.mainCommit : undefined;
-      if (main && !file.error) this.loadedRepositoryFiles.set(key, { commit: main, file });
+      if (main) this.keepRepositoryFile(key, main, file);
+      // Why: A rate limit says when to ask again, and only a wait keeps to it.
+      if (
+        commit === undefined &&
+        file.kind === "unavailable" &&
+        !file.mainRefused &&
+        !file.retryAfterMs
+      )
+        return (await this.loadedRepositoryFile(key, path)) ?? file;
       if (itemId && main)
         await this.recordMirrorPolicy(itemId, repository, path, main, readAt, false);
       return file;
@@ -13266,6 +13301,7 @@ const ACCEPTED_ON_REMOTE =
   "The branch on GitHub already has the work Closeout accepted, so Paws sent it to the merge queue. End your turn now without further changes.";
 const LINEAR_RATE_LIMITED = /Linear GraphQL: RATELIMITED/;
 const FOREIGN_PULL_REASON = "foreign_pull";
+const MAX_LOADED_FILES = 64;
 const FOLDER_LOOK_MS = 60_000;
 const RATE_LIMIT_RETRY_MS = 5_000;
 const STALE_ADMISSION_KEEP_MS = 10 * 60_000;

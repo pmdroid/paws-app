@@ -178,13 +178,14 @@ describe("questions of one outage", () => {
     remoteUrl: "https://github.com/acme/monorepo",
   };
 
-  async function askOn(paths: Record<string, MainPolicyError>) {
+  async function askOn(paths: Record<string, MainPolicyError>, bound = true) {
     const { db, close } = await tempStore();
     open.push(close);
     for (const [id, unreadable] of Object.entries(paths)) {
       await insertQueuedItem(db, { id, sessionKey: `ses-${id}`, now: 0 });
-      await bindWorkItemRepository(db, id, binding);
-      await db.transaction((q) => setPolicyOutageQuestionSteps(q, REPOSITORY, null));
+      if (bound) await bindWorkItemRepository(db, id, binding);
+      if (unreadable === BROKEN)
+        await db.transaction((q) => setPolicyOutageQuestionSteps(q, REPOSITORY, null));
       await hold(db, id, 10, unreadable);
     }
     return db;
@@ -219,6 +220,47 @@ describe("questions of one outage", () => {
     expect(await getQuestion(db, answered.id)).toEqual(before);
   });
 
+  test("an item that is not bound yet settles too, and one asked by an older Paws", async () => {
+    const db = await askOn({ "ENG-1": SETTINGS, "ENG-2": SETTINGS, "ENG-3": SETTINGS }, false);
+    await bindWorkItemRepository(db, "ENG-3", binding);
+    await seed(db, (q) =>
+      q.orm
+        .update(q.t.question)
+        .set({ reason: "policy_outage" })
+        .where(eq(q.t.question.itemId, "ENG-3")),
+    );
+    await policyLoads(db, REPOSITORY, 30, SETTINGS.path);
+    expect(await statuses(db)).toEqual({
+      "ENG-1": "cancelled",
+      "ENG-2": "cancelled",
+      "ENG-3": "cancelled",
+    });
+  });
+
+  test("an answer while the file is still broken asks that item nothing new", async () => {
+    const db = await askOn({ "ENG-1": SETTINGS });
+    const [first] = await questions(db);
+    await db.transaction((q) =>
+      answerQuestionSteps(q, first!.id, { answer: "Fixed", answeredBy: "ada", now: 20 }),
+    );
+    await hold(db, "ENG-1", 30, SETTINGS);
+    expect(await statuses(db)).toEqual({ "ENG-1": "answered" });
+  });
+
+  test("a folder named like a Closeout question still asks about its settings", async () => {
+    const db = await askOn({ "ENG-1": SETTINGS });
+    const [first] = await questions(db);
+    const body = first!.body.replace(REPOSITORY, "The Closeout policy on call");
+    await seed(db, (q) =>
+      q.orm.update(q.t.question).set({ body }).where(eq(q.t.question.id, first!.id)),
+    );
+    await db.transaction((q) => endPolicyOutageSteps(q, REPOSITORY, SETTINGS.path));
+    await policyLoads(db, REPOSITORY, 30);
+    expect(await statuses(db)).toEqual({ "ENG-1": "open" });
+    await policyLoads(db, REPOSITORY, 30, SETTINGS.path);
+    expect(await statuses(db)).toEqual({ "ENG-1": "cancelled" });
+  });
+
   test("questions left from an ended outage settle, and ones about the other file stay", async () => {
     const db = await askOn({ "ENG-1": SETTINGS });
     await db.transaction((q) => endPolicyOutageSteps(q, REPOSITORY, SETTINGS.path));
@@ -233,7 +275,6 @@ describe("questions of one outage", () => {
   test("a second ask on the same item reuses its open question", async () => {
     const db = await askOn({ "ENG-1": SETTINGS });
     const [first] = await questions(db);
-    await db.transaction((q) => setPolicyOutageQuestionSteps(q, REPOSITORY, null));
     await hold(db, "ENG-1", 20, SETTINGS);
     expect(await questions(db)).toHaveLength(1);
     expect(await getPolicyOutage(db, REPOSITORY)).toMatchObject({
@@ -294,13 +335,13 @@ describe("settings that break just as work starts", () => {
       "name a probe that isn't there",
       "version: 1\n" + AGENTS + "probes: [{ id: x, probe: gone.ts, summary: Gone, failOn: P1 }]\n",
     ],
-  ])("one question asks for settings that %s", async (_, yaml) => {
+  ])("each queued item asks once for settings that %s", async (_, yaml) => {
     const { db, orchestrator, policy, files } = await queueWith({
       ".agents/paws.yaml": yaml,
       ".agents/closeout.yaml": POLICY,
     });
     await orchestrator.reconcileExecution();
-    await waitFor(async () => (await questions(db)).length > 0);
+    await waitFor(async () => (await questions(db)).length > 1);
     for (let look = 0; look < 2; look++) {
       await holdForPolicyOutage(db, { repository: REPOSITORY, unreadable: policy, now: 6 });
       await orchestrator.checkPolicyBlocks();
@@ -308,14 +349,16 @@ describe("settings that break just as work starts", () => {
     }
 
     const asked = await questions(db);
-    expect(asked).toHaveLength(1);
-    expect(asked[0]!.body).toContain("Please fix and commit `.agents/paws.yaml` on main");
-    expect(asked[0]!.body).toContain(policy.message);
-    expect((await getQuestion(db, asked[0]!.id))?.status).toBe("open");
+    expect(asked.map(({ itemId }) => itemId).sort()).toEqual(["ENG-1", "ENG-2"]);
+    for (const { id, body } of asked) {
+      expect(body).toContain("Please fix and commit `.agents/paws.yaml` on main");
+      expect(body).toContain(policy.message);
+      expect((await getQuestion(db, id))?.status).toBe("open");
+    }
 
     files[".agents/paws.yaml"] = "version: 1\n" + AGENTS;
     await orchestrator.checkPolicyBlocks();
-    expect((await getQuestion(db, asked[0]!.id))?.status).toBe("cancelled");
+    for (const { id } of asked) expect((await getQuestion(db, id))?.status).toBe("cancelled");
     expect(await getPolicyOutage(db, REPOSITORY)).toBeNull();
   });
 
@@ -372,23 +415,24 @@ describe("settings that break just as work starts", () => {
       ".agents/closeout.yaml": POLICY,
     });
     await orchestrator.reconcileExecution();
-    await waitFor(async () => (await questions(db)).length > 0);
-    const [first] = await questions(db);
+    await waitFor(async () => (await questions(db)).length > 1);
+    const before = await questions(db);
 
     files[".agents/paws.yaml"] = "version: 1\n" + AGENTS + "probes: [{ id: x }]\n";
     await orchestrator.checkPolicyBlocks();
-    expect((await getQuestion(db, first!.id))?.status).toBe("cancelled");
+    for (const { id } of before) expect((await getQuestion(db, id))?.status).toBe("cancelled");
     const policy = await readMainPolicy("/mirror", main, createFakeGitReader(files));
     if (!("ok" in policy)) throw new Error("The Closeout policy loads");
     await holdForPolicyOutage(db, { repository: REPOSITORY, unreadable: policy, now: Date.now() });
     await orchestrator.reconcileExecution();
-    await waitFor(async () => (await questions(db)).length > 1);
+    await waitFor(async () => (await questions(db)).length > 3);
     await orchestrator.checkPolicyBlocks();
-    const asked = await questions(db);
+    const asked = (await questions(db)).filter(({ id }) => !before.some((old) => old.id === id));
     expect(asked).toHaveLength(2);
-    const second = asked.find((question) => question.id !== first!.id)!;
-    expect(second.body).toContain(policy.message);
-    expect((await getQuestion(db, second.id))?.status).toBe("open");
+    for (const { id, body } of asked) {
+      expect(body).toContain(policy.message);
+      expect((await getQuestion(db, id))?.status).toBe("open");
+    }
   });
 
   test("an item that waits to merge asks when the queued item with the question left", async () => {
@@ -412,7 +456,7 @@ describe("settings that break just as work starts", () => {
     expect((await getQuestion(db, second.id))?.status).toBe("open");
   });
 
-  test("another waiting item gets the question when the first one leaves", async () => {
+  test("a waiting item keeps its question when another one leaves", async () => {
     const { db, orchestrator } = await queueWith({
       ".agents/paws.yaml": "version: 1\n" + AGENTS + "probes: [{ id: x }]\n",
       ".agents/closeout.yaml": POLICY,
@@ -430,7 +474,7 @@ describe("settings that break just as work starts", () => {
         now: Date.now(),
       });
     await again();
-    expect(await questions(db)).toHaveLength(1);
+    expect(await questions(db)).toHaveLength(2);
     await db.transaction((q) => cancelItemQuestionsSteps(q, first!.itemId, Date.now()));
     await again();
     await again();

@@ -146,6 +146,32 @@ export function* setPolicyOutageQuestionSteps(
   );
 }
 
+export function* queuedRepositoryItemIdsSteps(q: Q, repository: string): Steps<string[]> {
+  const { workItem: item, workItemRepository: repo } = q.t;
+  const rows = yield* q.all(
+    q.orm
+      .select({ id: item.id })
+      .from(item)
+      .innerJoin(repo, eq(repo.itemId, item.id))
+      .where(
+        and(
+          eq(item.state, "queued"),
+          eq(item.cancelRequested, 0),
+          eq(sql`lower(${repositoryIdSql(repo)})`, repository.toLowerCase()),
+        ),
+      )
+      .orderBy(asc(item.id)),
+  );
+  return rows.map(({ id }) => id);
+}
+
+const POLICY_OUTAGE = "policy_outage";
+
+// Why: An item can ask before it is bound to a repository, so the question itself names it.
+export function policyOutageReason(repository: string): string {
+  return `${POLICY_OUTAGE}:${repository.toLowerCase()}`;
+}
+
 export function* lockPolicyOutageQuestionsSteps(
   q: Q,
   repository: string,
@@ -156,6 +182,7 @@ export function* lockPolicyOutageQuestionsSteps(
     .select({ id: repo.itemId })
     .from(repo)
     .where(eq(sql`lower(${repositoryIdSql(repo)})`, repository.toLowerCase()));
+  // Why: Questions of an older Paws name no repository, so only the repository of their item tells.
   return yield* q.all(
     q.orm
       .select({ id: question.id, body: question.body })
@@ -166,7 +193,8 @@ export function* lockPolicyOutageQuestionsSteps(
           inArray(question.status, ["open", "queued"]),
           isNull(question.cancelledAt),
           or(
-            inArray(question.itemId, bound),
+            eq(question.reason, policyOutageReason(repository)),
+            and(eq(question.reason, POLICY_OUTAGE), inArray(question.itemId, bound)),
             questionId === null ? undefined : eq(question.id, questionId),
           ),
         ),
