@@ -232,7 +232,11 @@ function steps(snapshot: IssueDetailResponse, run?: StatusRun) {
             : q?.status === "cancelled"
               ? "Question cancelled"
               : "Question asked",
-        note || reason?.replaceAll("_", " ") || "",
+        note ||
+          (reason === "link:rounds"
+            ? "Review findings"
+            : reason?.replace(/^link:/, "").replaceAll("_", " ")) ||
+          "",
         at,
       );
       checksAt = undefined;

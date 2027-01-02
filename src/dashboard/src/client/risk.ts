@@ -1,5 +1,7 @@
 import type { RiskList, StatusItemRisk } from "../contract";
 import { esc } from "./format";
+import { ChevronDown } from "lucide-react";
+import { issueIcon } from "./issue-icons";
 
 const LISTS: Record<RiskList, string> = {
   "built-in": "Paws built-in globs",
@@ -8,7 +10,7 @@ const LISTS: Record<RiskList, string> = {
   "rule-files": "the choice of who approves Paws' rule files",
 };
 
-export function riskCard(risk: StatusItemRisk | null | undefined): string {
+export function riskCard(risk: StatusItemRisk | null | undefined, inHistory = false): string {
   if (!risk) return "";
   const tier =
     risk.tier === "high"
@@ -29,7 +31,13 @@ export function riskCard(risk: StatusItemRisk | null | undefined): string {
         )
         .join("")}</ul>`
     : "";
-  return `<section id="risk-tier" class="card risk-card" aria-labelledby="risk-heading"><div class="row wrap"><h2 id="risk-heading">Risk</h2>${tier}</div><p>${summary}</p>${paths}${risk.approval || risk.tier === "high" ? `<p>${esc(risk.approval ?? "Manual approval required")}</p>` : ""}<p class="risk-review">${securityReviewLine(risk)}</p><p class="muted">A person approves changes to files in every <code>.agents</code>, <code>.paws</code> and <code>.rulecheck</code> folder, and to files that the Closeout policy loads from elsewhere, before the merge, unless <code>merge.rule_files</code> in the repository's <code>.agents/paws.yaml</code> leaves them to the checks. A check in <code>.agents/closeout.yaml</code> can ask about other files before the pull request opens.</p></section>`;
+  const content = `<p>${summary}</p>${paths}${risk.approval || risk.tier === "high" ? `<p>${esc(risk.approval ?? "Manual approval required")}</p>` : ""}<p class="risk-review">${securityReviewLine(risk)}</p><p class="muted">A person approves changes to files in every <code>.agents</code>, <code>.paws</code> and <code>.rulecheck</code> folder, and to files that the Closeout policy loads from elsewhere, before the merge, unless <code>merge.rule_files</code> in the repository's <code>.agents/paws.yaml</code> leaves them to the checks. A check in <code>.agents/closeout.yaml</code> can ask about other files before the pull request opens.</p>`;
+  const title = `<h2 id="risk-heading">Risk</h2>${tier}`;
+  if (inHistory) {
+    const open = risk.tier === "high" || risk.approval || risk.securityReview?.state === "failed";
+    return `<details id="risk-tier" class="work-disclosure"${open ? " open" : ""}><summary>${title}${issueIcon(ChevronDown)}</summary>${content}</details>`;
+  }
+  return `<section id="risk-tier" class="card risk-card" aria-labelledby="risk-heading"><div class="row wrap">${title}</div>${content}</section>`;
 }
 
 export function riskReason(risk: StatusItemRisk): string {

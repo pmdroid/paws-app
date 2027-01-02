@@ -5797,7 +5797,7 @@ export class Orchestrator {
     progress: async ({ itemId, ...origin }, text) => {
       const item = await this.store.run((q) => getWorkItemSteps(q, itemId));
       if (!item) return;
-      await this.updateHook(item)
+      await this.updateHook(item, "paws")
         .post(text, origin)
         .catch((error: unknown) =>
           journalCaught(error, "orchestrator.reviewerEvents.progress", itemId),
@@ -10343,7 +10343,7 @@ export class Orchestrator {
     };
   }
 
-  private updateHook(item: WorkItemRecord): PostUpdateHook {
+  private updateHook(item: WorkItemRecord, source: "paws" | "agent" = "agent"): PostUpdateHook {
     return {
       post: async (text, origin, visible, temporary) => {
         const posts = this.progressPostState();
@@ -10356,7 +10356,7 @@ export class Orchestrator {
             ? `update:${item.id}:${origin.runId}:${origin.generation}:${origin.sequence}`
             : `update:${item.id}:${this.now()}`;
           await this.post(item, visible ? "action" : "thought", line, key, {
-            author: "agent",
+            ...(source === "agent" ? { author: source } : {}),
             temporary,
           });
           await this.flush();

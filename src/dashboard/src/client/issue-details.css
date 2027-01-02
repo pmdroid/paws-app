@@ -103,6 +103,10 @@ dialog#issue-details .issue-rail > section:first-child > h2:first-child {
   margin: 0;
   padding: 3px 0 3px 2px;
 }
+.issue-layout .work-request li.indented {
+  margin-inline-start: var(--s-4);
+  list-style-type: circle;
+}
 .issue-layout .work-request li::marker {
   color: var(--g6);
 }

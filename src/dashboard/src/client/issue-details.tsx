@@ -20,23 +20,30 @@ export function mobileDetails() {
 }
 
 function inlineText(text: string) {
-  return text
-    .split(/(`[^`\n]+`)/)
-    .map((part, i) => (i % 2 ? <code key={i}>{part.slice(1, -1)}</code> : part));
+  return text.split(/(`[^`\n]+`|\*\*[^*\n]+\*\*)/).map((part, i) => {
+    if (i % 2 === 0) return part;
+    return part.startsWith("`") ? (
+      <code key={i}>{part.slice(1, -1)}</code>
+    ) : (
+      <strong key={i}>{part.slice(2, -2)}</strong>
+    );
+  });
 }
 
 // Why: Tracker descriptions are plain text with Markdown. Keep unrecognized markup as text.
-function descriptionBlocks(text: string) {
+export function descriptionBlocks(text: string) {
   if (/^\s*(?:```|~~~)/m.test(text)) return <p>{text}</p>;
   return text.split(/\r?\n(?:[ \t]*\r?\n)+/).map((block, index) => {
     const heading = /^#{1,6}[ \t]+(.+)$/.exec(block);
     if (heading) return <h3 key={index}>{inlineText(heading[1]!)}</h3>;
     const lines = block.split(/\r?\n/);
-    if (lines.every((line) => /^[-*•]\s+/.test(line)))
+    if (lines.every((line) => /^\s*[-*•]\s+/.test(line)))
       return (
         <ul key={index}>
           {lines.map((line, i) => (
-            <li key={i}>{inlineText(line.replace(/^[-*•]\s+/, ""))}</li>
+            <li key={i} className={/^\s/.test(line) ? "indented" : undefined}>
+              {inlineText(line.replace(/^\s*[-*•]\s+/, ""))}
+            </li>
           ))}
         </ul>
       );
@@ -57,7 +64,9 @@ export function originalRequest(request: StatusRequest | undefined) {
             <h3>Acceptance criteria</h3>
             <ul>
               {criteria.map((line, i) => (
-                <li key={i}>{inlineText(line.replace(/^[-*•]\s+/, ""))}</li>
+                <li key={i} className={/^\s/.test(line) ? "indented" : undefined}>
+                  {inlineText(line.replace(/^\s*[-*•]\s+/, ""))}
+                </li>
               ))}
             </ul>
           </div>

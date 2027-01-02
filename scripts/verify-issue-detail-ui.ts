@@ -8,6 +8,7 @@ import {
   issueResource,
   workStep,
 } from "../src/dashboard/test/fixtures";
+import decisions from "../test/dashboard-screens/issue-decision";
 import closeout from "../test/dashboard-screens/issue-closeout";
 import { localSessionResponse } from "../test/local-session";
 
@@ -33,6 +34,7 @@ const question = {
 };
 snapshot.questions = [question];
 const detail = issueResource(snapshot, id);
+detail.statusParts.detail = question.body;
 detail.statusParts.steps = [
   workStep({
     id: "implement",
@@ -46,6 +48,15 @@ detail.request = {
   acceptanceCriteria: "The export must include a header.",
 };
 detail.costItemId = "work-103";
+detail.risk = {
+  tier: null,
+  head: null,
+  base: null,
+  classifiedAt: null,
+  paths: [],
+  securityReview: null,
+};
+
 detail.session = {
   messageItemId: id,
   pawsOnly: false,
@@ -96,7 +107,7 @@ const server = Bun.serve({
       check.liveTail =
         Array.from({ length: 4096 }, (_, i) =>
           i === 720 ? "(fail) writes the archive" : "(pass) export " + i,
-        ).join("\n") + "\n4096 of 5000 tests complete";
+        ).join("\n") + "\n(pass) export 4096";
       return Response.json(data);
     }
     return (
@@ -152,6 +163,7 @@ try {
     await expect(chat).toHaveCount(0);
     const card = page.locator("#issue-questions");
     await expect(card.getByText(prompt, { exact: true })).toBeVisible();
+    await expect(page.locator(".work-progress")).not.toContainText(prompt);
     const context = card.locator(".issue-ask-background summary");
     const why = card.getByText(explanation, { exact: true });
     await expect(why).toBeHidden();
@@ -250,6 +262,12 @@ try {
     const paws = page.getByLabel("Paws updates", { exact: true });
     const review = chat.getByText("Codex review started");
     await expect(review).toBeVisible();
+    const author = chat.locator(".issue-paws-update > b").first();
+    expect(
+      await author.evaluate(
+        (el) => el.clientHeight <= Math.ceil(parseFloat(getComputedStyle(el).lineHeight)),
+      ),
+    ).toBe(true);
     await paws.uncheck();
     await expect(review).toHaveCount(0);
     await expect(chat.getByText("Export it.")).toBeVisible();
@@ -314,6 +332,12 @@ try {
     await expect(page.locator("#issue-history .history-list")).toBeVisible();
     await expect(page.getByRole("heading", { name: "History", exact: true })).toHaveCount(0);
     await expect(page.getByText(/Every event/)).toHaveCount(0);
+    const risk = page.locator("#issue-history #risk-tier");
+    await expect(risk.locator("summary")).toContainText("Not classified");
+    await expect(risk.locator("p").first()).toBeHidden();
+    await risk.locator("summary").click();
+    await expect(risk.locator("p").first()).toBeVisible();
+    await risk.locator("summary").click();
     const events = page.locator(".history-list > li summary").first();
     await events.click();
     const log = page.locator("#issue-history [data-log]");
@@ -374,20 +398,49 @@ try {
     await expect(logs.locator(".issue-attempt")).toHaveText("Attempt 1 of 3");
     await expect(logs.locator(".attempt-bars > span")).toHaveCount(3);
     await expect(logs.locator(".attempt-bars > span").first()).toHaveClass("current");
+    await expect(
+      page.locator(".work-evidence > .issue-checks + .issue-setup:not([open])"),
+    ).toHaveCount(1);
+    await expect(logs.getByText("Reused from agent", { exact: true })).toHaveCount(1);
+    const earlier = page.locator("#issue-agent-checks");
+    await expect(earlier.locator(".issue-fold")).toHaveCount(2);
+    await expect(earlier.locator("summary").filter({ hasText: "install" })).toHaveCount(0);
+    const agentToggle = page.locator("#issue-setup-toggle");
+    await expect(agentToggle).toContainText("2 of 2 passed");
+    await agentToggle.click();
+    const lint = earlier.locator(".issue-fold").filter({ hasText: "lint" });
+    await lint.locator("summary").click();
+    await expect(lint.locator(".check-terminal .output-command")).toHaveText("$ bun run lint");
+    await expect(lint.locator("pre")).toHaveText("No warnings");
+    await lint.locator('[data-stream="stderr"]').click();
+    await expect(lint.locator("pre")).toHaveText("Lint complete");
+    await agentToggle.click();
     const runningCheck = logs.locator('[data-check-progress="running"] > summary');
-    await expect(logs.locator("#issue-live-output")).toBeVisible();
-    await expect(logs.locator(".issue-live-log .output-command")).toHaveText("$ bun test");
+    await expect(
+      runningCheck.locator('.check-duration [data-closeout-clock="elapsed"]'),
+    ).toHaveCount(1);
+    const liveLog = logs.locator(
+      '[data-check-progress="running"] > .issue-fold-body > .check-terminal',
+    );
+    await expect(liveLog.locator(".output-command")).toHaveText("$ bun test");
+    await expect(liveLog.getByRole("progressbar")).toBeVisible();
+    const runningHeader = (await runningCheck.boundingBox())!;
+    const liveBox = (await liveLog.boundingBox())!;
+    expect(Math.abs(liveBox.y - runningHeader.y - runningHeader.height)).toBeLessThan(1);
     await expect(page.locator(".work-evidence > .issue-checks").first()).toHaveCSS(
       "border-top-width",
       "0px",
     );
     await runningCheck.click();
-    await expect(logs.locator("#issue-live-output")).toHaveCount(0);
+    await expect(logs.locator('.check-reader[data-live="true"]')).toHaveCount(0);
     await expect(logs.locator("#issue-closeout-body")).toBeVisible();
     await runningCheck.click();
     const reader = logs.locator(".check-reader");
     await expect(reader.locator("[data-line]")).toHaveCount(150);
-    await expect(logs.getByRole("progressbar")).toHaveAttribute("value", "4096");
+    const progress = logs.getByRole("progressbar", { name: "Running tests" });
+    await expect(progress).toBeVisible();
+    expect(await progress.getAttribute("aria-valuenow")).toBeNull();
+    await expect(logs.locator(".check-counts")).toHaveCount(0);
     await reader.getByRole("button", { name: "Pause" }).click();
     await reader.getByRole("button", { name: "Previous lines" }).click();
     await expect(reader.locator("[data-line]").first()).toHaveAttribute("data-line", "3798");
@@ -411,6 +464,16 @@ try {
     await expect(search).toHaveValue("");
     await expect(reader.locator("[data-line]").last()).toHaveAttribute("data-line", "4097");
     await page.screenshot({ path: join(out, `checks-${width}.png`) });
+    const reused = logs.locator("summary").filter({ hasText: "Reused from agent" });
+    await reused.click();
+    await expect(logs.locator("details.issue-fold[open]")).toHaveCount(1);
+    await expect(runningCheck).toHaveAttribute("data-open", "false");
+    await expect(reused).toHaveAttribute("data-open", "true");
+    const header = (await reused.boundingBox())!;
+    const logBox = (await logs.locator(".check-terminal").boundingBox())!;
+    expect(Math.abs(logBox.y - header.y - header.height)).toBeLessThan(1);
+    await runningCheck.click();
+    await expect(logs.locator("details.issue-fold[open]")).toHaveCount(1);
     await issue.click();
     await page.locator("#issue-tab-checks").click();
     await expect(logs.locator("#issue-closeout-body")).toBeVisible();
@@ -485,6 +548,28 @@ try {
       "true",
     );
     await page.screenshot({ path: join(out, `failed-${width}.png`) });
+    const rounds = decisions.find((screen) => screen.name === "issue-decision-rounds-detailed")!;
+    await page.route("**/api/issues/ENG-103", (route) =>
+      route.fulfill({ json: rounds.api!["/api/issues/ENG-103"] }),
+    );
+    await page.goto(base + rounds.path);
+    const decision = page.locator("#review-rounds");
+    await expect(decision.getByRole("heading")).toBeInViewport({ ratio: 1 });
+    await expect(page.locator(".work-progress a")).toHaveCount(0);
+    const stepToggle = page.getByRole("button", { name: "Issue stages" });
+    await expect(stepToggle).toHaveAttribute("aria-expanded", "false");
+    await stepToggle.click();
+    await expect(page.locator("#issue-stages strong")).toHaveText("The fixes need another look.");
+    await stepToggle.click();
+    if (width === 390) await page.setViewportSize({ width: 320, height: 640 });
+    await expect(decision.getByRole("button", { name: "Rethink approach" })).toBeInViewport({
+      ratio: 1,
+    });
+    await expect(page.locator("#issue-stages")).toBeHidden();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
+      true,
+    );
+    await page.screenshot({ path: join(out, `decision-${page.viewportSize()!.width}.png`) });
     expect(errors).toEqual([]);
     await page.close();
     console.log(`Issue detail passed at ${width}px`);

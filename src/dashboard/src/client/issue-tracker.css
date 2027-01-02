@@ -28,6 +28,7 @@
 }
 .work-progress-summary {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--s-2);
 }
@@ -42,7 +43,8 @@
   border-radius: var(--radius-m);
 }
 .work-progress-copy {
-  flex: 1;
+  overflow-wrap: anywhere;
+  flex: 1 1 min(195px, 65%);
   min-width: 0;
 }
 .issue-layout .work-progress-copy h2 {
@@ -65,12 +67,6 @@
   color: var(--accent-fg);
   font-weight: 500;
 }
-.work-progress-metric {
-  font-size: var(--t-meta);
-  font-weight: 500;
-  color: var(--g8);
-  font-variant-numeric: tabular-nums;
-}
 .work-progress-icon .ds-glyph {
   color: inherit;
 }
@@ -81,7 +77,8 @@
   list-style: none;
   margin: var(--s-3) 0 0;
   padding: 0;
-  columns: 260px;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 330px), 1fr));
   column-gap: 28px;
 }
 .issue-layout .work-progress li {
@@ -90,7 +87,8 @@
   gap: 8px;
   margin: 0;
   padding: 3px 0;
-  break-inside: avoid;
+  min-width: 0;
+  overflow-wrap: anywhere;
   color: var(--g7);
   font-size: var(--t-meta);
   line-height: 1.5;
@@ -142,6 +140,9 @@
   .issue-fold:is(:last-child, :has(.check-terminal), :has(+ .issue-fold-note)) {
   border-bottom: 0;
 }
+.issue-layout .work-evidence .issue-fold:has(+ .issue-fold[open]) {
+  border-color: transparent;
+}
 .work-evidence .issue-folds > .issue-fold-note:not(:last-child) {
   margin-block: 0;
   padding-bottom: var(--s-2);
@@ -153,100 +154,121 @@
 .issue-layout .work-evidence .issue-checks #issue-closeout-body {
   padding-bottom: 14px;
 }
-.work-stages-toggle {
+.work-progress-copy p:empty {
   display: none;
 }
+.work-progress-detail {
+  max-width: 80ch;
+  color: var(--g8);
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.issue-layout .work-progress-detail :is(p, h3, ul) {
+  margin: var(--s-2) 0 0;
+  font-size: var(--t-body);
+}
+.work-stages-toggle,
 .work-progress-jump {
-  cursor: pointer;
   display: inline-flex;
   align-items: center;
+  flex: none;
   gap: var(--s-1);
+  max-width: 100%;
   min-height: var(--control);
-  color: var(--accent-fg);
+  cursor: pointer;
   font-weight: 500;
+  white-space: nowrap;
+}
+.work-stages-toggle {
+  color: var(--g7);
+  font-size: var(--t-meta);
+  border-radius: var(--radius-s);
+}
+.work-stages-toggle:hover,
+.work-progress-jump {
+  color: var(--accent-fg);
+}
+.work-stages-toggle:focus-visible {
+  outline: 2px solid var(--ring);
+}
+.work-stages-toggle[aria-expanded="true"] > svg {
+  transform: rotate(180deg);
+}
+.work-step-strip {
+  display: none;
 }
 .work-progress-jump:hover {
   text-decoration: underline;
 }
+.work-progress-summary > .btn {
+  max-width: 100%;
+  height: auto;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
 @container issue-summary (min-width: 800px) {
-  .issue-layout .work-progress:has(#issue-stages) {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) minmax(460px, 56%);
+  .work-stages-toggle:has(.work-step-strip) {
+    flex: 1 0 60%;
+    min-width: 0;
+  }
+  .work-step-strip {
+    display: flex;
+    flex: 1;
+    min-width: 0;
+  }
+  .work-step-strip + .work-stages-label {
+    display: none;
+  }
+  .work-step-strip > span {
+    display: flex;
     align-items: center;
-    gap: var(--s-5);
+    gap: 5px;
+    white-space: normal;
+    overflow-wrap: normal;
+    text-wrap: balance;
+    text-align: left;
+    line-height: 1.35;
   }
-  .work-progress-summary:has(.work-progress-jump) .work-progress-copy {
-    flex: initial;
-    margin-inline-end: var(--s-2);
+  .work-step-strip > span:not(:last-child) {
+    flex-grow: 1;
   }
-  .issue-layout .work-progress ol {
-    margin: 0;
+  .work-step-strip > span:not(:last-child)::after {
+    content: "";
+    margin-inline: 5px 10px;
+    flex: 1 0 10px;
+    height: 2px;
+    background: var(--g3);
+  }
+  .work-step-strip > [data-tone="ok"]::after {
+    background: color-mix(in srgb, var(--ok-text) 40%, transparent);
+  }
+  .work-step-strip .ds-glyph {
+    flex: none;
+  }
+  .work-step-strip [data-current] {
+    color: var(--phase-color);
+    font-weight: 600;
   }
 }
 @container issue-summary (max-width: 490px) {
   .issue-layout .work-progress {
     padding-bottom: var(--s-2);
   }
-  .work-stages-toggle {
-    display: grid;
-    flex: none;
-    place-items: center;
-    color: var(--g7);
-    cursor: pointer;
-  }
-  .work-stages-toggle:focus-visible {
-    outline: none;
-  }
-  .work-stages-toggle:focus-visible::before {
-    outline: 2px solid var(--ring);
-    border-radius: var(--radius-s);
-  }
-  .work-stages-toggle::before {
-    content: "";
-    position: absolute;
-    inset: 0;
-  }
-  .work-stages-toggle[aria-expanded="true"] svg {
-    transform: rotate(180deg);
-  }
-  .work-progress:has(.work-stages-toggle[aria-expanded="false"]) #issue-stages {
-    display: none;
-  }
-  .work-progress-summary {
-    display: grid;
-    grid-template-columns: auto minmax(0, 1fr) auto;
-    row-gap: var(--s-1);
+  .work-stages-toggle,
+  .work-progress-jump {
+    min-height: 36px;
+    font-size: var(--t-meta);
   }
   .work-progress-copy {
-    display: contents;
+    flex-basis: 45%;
   }
   .issue-layout .work-progress-copy h2 {
-    position: relative;
-    flex-wrap: nowrap;
-    grid-column: 2 / -1;
-    gap: var(--s-1);
-    min-height: 36px;
     font-size: var(--t-body);
   }
-  .work-progress-copy p {
-    grid-column: 1 / -1;
-  }
-  .work-progress-jump {
-    min-height: 36px;
-  }
-  .work-progress-metric,
-  .work-progress-jump {
-    grid-column: 3;
-    grid-row: 1;
-    font-size: var(--t-meta);
-    white-space: nowrap;
-  }
-  .work-progress-summary:has(.work-progress-metric, .work-progress-jump) h2 {
-    grid-column: 2;
-  }
-  .work-progress-summary > .btn {
-    grid-column: 1 / -1;
-    justify-self: start;
+  .work-progress-summary > .btn,
+  .work-progress-summary > .work-progress-jump {
+    margin-inline-start: auto;
   }
 }
 
@@ -277,6 +299,7 @@
   padding-bottom: var(--s-3);
 }
 .work-evidence > .issue-setup {
+  flex: 1 0 100%;
   min-width: 0;
   margin: 0;
 }

@@ -231,3 +231,34 @@ test("Paws progress and review notices stay distinct from the coding agent's mes
   expect(example("codex").match(/data-agent-mark="code"/g)).toHaveLength(3);
   expect(example("external")).toContain('data-feed-icon="agent"');
 });
+
+test("a mirrored progress post keeps its runner attribution even when its session copy lacks a flag", () => {
+  const body = "Running codex exec review of abcdef1..1234567.";
+  const draw = (reviewer: string, mirrored: boolean, filters: TranscriptGroup[]) =>
+    transcriptPreview({
+      run: {
+        id: "run",
+        agent: "Claude",
+        reviewer,
+        activity: [{ kind: "thought", text: body, at: at(2) }],
+      } as StatusRun,
+      disconnected: false,
+      transcriptHref: null,
+      open: () => false,
+      plain: (text) => text,
+      filters,
+      session: {
+        pawsOnly: false,
+        mirrorQuestions: false,
+        questions: [],
+        activities: [{ kind: "thought", at: at(2), body }],
+      },
+      transcript: mirrored
+        ? [{ kind: "system", at: at(1), text: body, session: 1, pawsUpdate: true }]
+        : [],
+    });
+  expect(draw("Unknown", true, ["paws"]).match(/Codex review started/g)).toHaveLength(1);
+  expect(draw("Codex", false, ["paws"])).toContain("Codex review started");
+  expect(draw("Codex", false, ["messages"])).not.toContain(body);
+  expect(draw("Unknown", false, ["messages"])).toContain(body);
+});

@@ -708,10 +708,16 @@
     margin-top: var(--s-3);
     padding-top: 11px;
   }
-  .issue-review [data-review-panel=""] button:first-child {
-    width: 100%;
+  .issue-page .issue-review [data-review-panel=""]:not([hidden]) {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
-  .issue-review [data-review-panel=""] button:nth-child(2) {
-    flex: 1;
+  .issue-review [data-review-panel=""] button:first-child:nth-last-child(odd) {
+    grid-column: 1 / -1;
+  }
+  .issue-review [data-review-panel=""] button.btn {
+    min-height: 40px;
+    padding-inline: 6px;
+    text-wrap: balance;
   }
 }

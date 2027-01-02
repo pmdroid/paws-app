@@ -560,6 +560,7 @@ const approval = z.object({
 });
 const checkState = z.enum(view.CHECK_STATES);
 const closeoutCheck = z.object({
+  reusedFromAgentAt: text.optional(),
   runner: text.nullish(),
   lastActivityAt: text.nullish(),
   waiting: checkWait.nullish(),
@@ -722,6 +723,10 @@ const vmAttempt = z.object({
   timedOut: z.literal(true).optional(),
 });
 const agentCheck = z.object({
+  command: text.optional(),
+  stdout: text.optional(),
+  stderr: text.optional(),
+  truncated: flag.optional(),
   id: text,
   state: z.enum(["running", "passed", "failed"]),
   startedAt: text,

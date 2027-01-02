@@ -5,7 +5,12 @@ import type {
   StatusQuestion,
   StatusSpendAsk,
 } from "../../src/dashboard/src/contract";
-import { fullStatusFixture, type FullStatus } from "../../src/dashboard/test/fixtures";
+import {
+  fullStatusFixture,
+  workStatus,
+  workStep,
+  type FullStatus,
+} from "../../src/dashboard/test/fixtures";
 import { waitForIssueView, statusApi, type Screen } from "./screen";
 
 const ITEM = "ENG-103";
@@ -294,6 +299,39 @@ export default Object.entries(SCENARIOS).map(([scenario, { full, ready }]) => {
       description: "Expire signed export URLs when a session ends.",
       acceptanceCriteria: "A cached URL must also expire when its session ends.",
     };
+    if (scenario === "rounds") {
+      const step = { id: "check", title: "Check and review it", plugin: null, run: null };
+      detail.issue.status = workStatus({
+        step,
+        means: "person",
+        line: "Waiting for your answer",
+        since: ASKED_AT,
+        act: { kind: "open-work", label: "Open the issue", href: `/dashboard/issues/${ITEM}` },
+      });
+      detail.statusParts = {
+        detail:
+          "**The fixes need another look.** The latest review still found two problems with expiry after signing out.\n\n- Check the expiry time in `links.ts`.\n- Review the cached response path before deciding whether to continue.",
+        steps: [
+          workStep({
+            id: "build",
+            title: "Build it",
+            line: "The change is ready for its checks",
+            means: "done",
+          }),
+          workStep({
+            id: step.id,
+            title: step.title,
+            line: "Waiting for your answer",
+            means: "person",
+            since: ASKED_AT,
+            again: true,
+          }),
+          workStep({ id: "open", title: "Open the pull request" }),
+          workStep({ id: "merge", title: "Merge the commit that passed" }),
+        ],
+        rounds: [{ cause: "findings", round: 1, most: 3, outcome: "asked" }],
+      };
+    }
     if (scenario === "export") {
       detail.issueVmAttempts = [
         {

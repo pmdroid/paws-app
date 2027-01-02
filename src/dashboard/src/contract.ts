@@ -537,6 +537,7 @@ export type StatusCheckWait =
   | { kind: "ci"; check: "test"; head: string; runUrl: string | null; since: string };
 
 export interface StatusCheck {
+  reusedFromAgentAt?: string;
   runner?: string | null;
   lastActivityAt?: string | null;
   waiting?: StatusCheckWait | null;
@@ -983,6 +984,10 @@ function readIssueVmAttempt(input: unknown, path: string): StatusIssueVmAttempt 
 }
 
 export interface StatusAgentCheck {
+  command?: string;
+  stdout?: string;
+  stderr?: string;
+  truncated?: boolean;
   id: string;
   state: "running" | "passed" | "failed";
   startedAt: string;
@@ -1201,6 +1206,10 @@ function readCiRun(input: unknown, path: string) {
 function readAgentCheck(input: unknown, path: string): StatusAgentCheck {
   const body = object(input, path);
   return {
+    ...(body.command === undefined ? {} : { command: string(body, "command", path) }),
+    ...(body.stdout === undefined ? {} : { stdout: string(body, "stdout", path) }),
+    ...(body.stderr === undefined ? {} : { stderr: string(body, "stderr", path) }),
+    ...(body.truncated === true ? { truncated: true } : {}),
     id: string(body, "id", path),
     state: oneOf(string(body, "state", path), ["running", "passed", "failed"], path),
     startedAt: dateString(body, "startedAt", path),
@@ -3380,6 +3389,9 @@ function readCheck(input: unknown, path: string): StatusCheck {
     throw new DashboardContractError(`${path}.detail must be a string or null`);
   }
   return {
+    ...(body.reusedFromAgentAt === undefined
+      ? {}
+      : { reusedFromAgentAt: dateString(body, "reusedFromAgentAt", path) }),
     id: text(body, "id", path),
     kind: oneOf(string(body, "kind", path), CHECK_KINDS, `${path}.kind`),
     state: oneOf(string(body, "state", path), CHECK_STATES, `${path}.state`),

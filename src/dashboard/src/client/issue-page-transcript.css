@@ -692,7 +692,7 @@
 }
 .issue-chat .issue-paws-update {
   display: grid;
-  grid-template-columns: 32px minmax(0, 1fr) auto;
+  grid-template-columns: max-content minmax(0, 1fr) auto;
   align-items: baseline;
   gap: 3px var(--s-2);
   padding: 0;
@@ -702,10 +702,13 @@
   overflow-wrap: anywhere;
 }
 .issue-paws-update > b {
+  min-width: 32px;
+  white-space: nowrap;
   font-weight: 550;
   color: var(--g7);
 }
 .issue-paws-update > time {
+  white-space: nowrap;
   color: var(--g7);
   font-variant-numeric: tabular-nums;
 }

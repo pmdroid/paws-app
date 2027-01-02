@@ -54,10 +54,23 @@ export function agentMark(agent: string, feed = false): string {
   return `<svg class="agent-mark${feed ? " issue-feed-icon" : ""}" data-agent-mark="${icon}" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path fill="currentColor" fill-rule="evenodd" stroke="none" d="${paths[icon]}"/></svg>`;
 }
 
-export function reviewNotice(line: string): string | null {
+function reviewCommand(line: string) {
   const match =
     /^Running (\S+) (?:exec review of|\/code-review) ([0-9a-f]{7}\.\.[0-9a-f]{7})\.$/i.exec(line);
   const agent = match && agentProvider(match[1]!);
   if (!match || !agent) return null;
-  return `<span class="issue-review-agent">${agentMark(agent.id)}${agent.label} review started</span> <code>${match[2]}</code>`;
+  return { agent, range: match[2] };
+}
+
+// Why: Older runs stored reviewer progress as an agent post without a source flag.
+export function matchesReviewer(line: string, reviewer: string) {
+  const review = reviewCommand(line);
+  return !!review && review.agent === agentProvider(reviewer);
+}
+
+export function reviewNotice(line: string): string | null {
+  const review = reviewCommand(line);
+  if (!review) return null;
+  const { agent, range } = review;
+  return `<span class="issue-review-agent">${agentMark(agent.id)}${agent.label} review started</span> <code>${range}</code>`;
 }

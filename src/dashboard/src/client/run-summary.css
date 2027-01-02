@@ -131,6 +131,9 @@
   margin: 0;
   padding: 0 0 18px;
 }
+.run-digest > ol > li:last-child {
+  padding-bottom: var(--s-2);
+}
 .run-digest > ol > li:not(:last-child):before {
   content: "";
   position: absolute;
@@ -376,17 +379,33 @@
   padding: 0;
   box-shadow: none;
 }
-#history-transitions {
-  margin: 0;
+#issue-history .work-disclosure {
   border-top: var(--hair);
-  padding-block: var(--s-2);
 }
-#history-transitions > summary {
-  font-size: var(--t-meta);
+#issue-history .work-disclosure > summary {
+  min-height: 42px;
+}
+#issue-history .work-disclosure > summary h2 {
+  font: inherit;
+  margin: 0;
+}
+#issue-history .work-disclosure[open] {
+  padding-bottom: var(--s-3);
+}
+#issue-history #risk-tier p {
+  margin: var(--s-1) 0;
   color: var(--g8);
-  cursor: pointer;
-  min-height: 30px;
-  align-content: center;
+  max-width: 80ch;
+  font-size: var(--t-body);
+  line-height: 1.5;
+}
+#issue-history #risk-tier .muted {
+  color: var(--g7);
+  font-size: var(--t-meta);
+}
+#issue-history summary:hover,
+.issue-layout .work-evidence summary:hover {
+  text-decoration: none;
 }
 @container run-summary (max-width:510px) {
   .digest-costs {
