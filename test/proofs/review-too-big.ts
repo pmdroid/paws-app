@@ -25,8 +25,7 @@ const commit = (cwd: string): ReturnType<Proof["agent"]> => [
 export default {
   covers: ["src/loop/review-rounds.ts", "src/loop/orchestrator.ts", "src/loop/narrow-back.ts"],
   summary:
-    "A first failed review on a 1,200-line diff asks at once with Split recommended, without counting a 30,000-line path marked -diff; after Allow more rounds the next failed round on the same diff starts a fix round.",
-  publicUrl: "https://paws.example",
+    "A first failed review on a 1,200-line diff asks at once with Split recommended, also without a public address, without counting a 30,000-line path marked -diff; after Allow more rounds the next failed round on the same diff starts a fix round.",
   restoreCandidateCommits: true,
   remoteExecution: storedCandidate.remoteExecution,
   files: {
@@ -81,8 +80,9 @@ items:
       reviews === 1 &&
         commits === 1 &&
         ask.kind === "rounds" &&
-        ask.detail.includes(REASON) &&
-        ask.detail.includes("Recommended: split.") &&
+        ask.link === "" &&
+        ask.rounds?.recommendSplit === REASON &&
+        ask.detail.includes(`Recommended: split. ${REASON}`) &&
         question.options[0] === "Split the issue",
       { reviews, commits, detail: ask.detail, options: question.options },
     );

@@ -6764,8 +6764,8 @@ export class Orchestrator {
     help: CloseoutHelp,
     stop: ReviewStop | null = null,
   ): Promise<boolean> {
-    if (!linkAskAvailable(this.options.publicUrl) || this.questionSession(item) !== sessionId)
-      return false;
+    if (!stop?.tooBig && !linkAskAvailable(this.options.publicUrl)) return false;
+    if (this.questionSession(item) !== sessionId) return false;
     await this.pullCloseoutEvidence(item);
     let rounds: ReviewRounds;
     try {
@@ -6800,10 +6800,13 @@ export class Orchestrator {
     });
     const split = await splitLimit(this.store, item, await this.splitSettings(item));
     const runs = await this.store.run((q) => listCloseoutProgressSteps(q, [item.id]));
-    const recommendSplit = splitRecommendation(
-      { rounds: sized, split },
-      newP1sInLatestRound(runs, item.id, help.head),
-    );
+    const recommendSplit =
+      split && stop?.tooBig
+        ? tooBigReason(stop.tooBig)
+        : splitRecommendation(
+            { rounds: sized, split },
+            newP1sInLatestRound(runs, item.id, help.head),
+          );
     await this.assertJobCurrent(item.id);
     const question = await askReviewRounds(this.store, {
       item,
@@ -6867,9 +6870,8 @@ export class Orchestrator {
     return early ? { early, seen } : spent ? { early: null, seen } : null;
   }
 
-  // Why: Without a link or the Split option the question could not offer what it recommends.
+  // Why: Without the Split option the question could not offer what it recommends.
   private async tooBigToReview(item: WorkItemRecord, result: GateResult): Promise<number | null> {
-    if (!linkAskAvailable(this.options.publicUrl)) return null;
     if ((await splitLimit(this.store, item, await this.splitSettings(item))) === 0) return null;
     const base = result.base || item.checkpoint?.baseSha || "";
     const [size] = await this.candidateSizes(item, base, [result.head]);

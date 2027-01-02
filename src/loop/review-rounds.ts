@@ -40,6 +40,7 @@ export async function askReviewRounds(
       ...(input.findings ? { findings: input.findings } : {}),
       rounds: input.rounds,
       publicUrl: input.publicUrl,
+      linkOptional: input.rounds.tooBig !== undefined,
       now: input.now,
     });
     yield* saveCloseoutRecoverySteps(q, { ...input.help, questionId: question.id });

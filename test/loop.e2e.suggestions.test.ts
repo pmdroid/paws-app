@@ -251,9 +251,10 @@ test("a first failed review on a diff over 1,000 lines asks with Split recommend
   expect(result.questions).toHaveLength(1);
   const [question] = result.questions;
   expect(question).toMatch(/^\*\*The diff on [0-9a-f]{7} is too big to converge in review\.\*\*/);
-  expect(question).toContain("The diff is 1,200 lines, too big to converge in review.");
   expect(question).toMatch(/Diff size per round: [0-9a-f]{7} 1,200 lines in 2 files\./);
-  expect(question).toContain("Recommended: split.");
+  expect(question).toContain(
+    "Recommended: split. The diff is 1,200 lines, too big to converge in review.",
+  );
 }, 120_000);
 
 test("a first failed review on a diff of 900 lines starts a fix round", async () => {
